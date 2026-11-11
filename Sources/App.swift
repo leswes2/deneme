@@ -15,7 +15,12 @@ struct MainTabs: View {
             DIContentView().fadeIn().tabItem { Label("IP", systemImage: "network") }.tag(0)
             PSContentView().fadeIn().tabItem { Label("Port", systemImage: "scope") }.tag(1)
             ExifView().fadeIn().tabItem { Label("EXIF", systemImage: "photo") }.tag(2)
-            SettingsView().fadeIn().tabItem { Label("Ayarlar", systemImage: "gearshape") }.tag(3)
+            QXQueryView().fadeIn().tabItem { Label("Sorgu", systemImage: "magnifyingglass") }.tag(3)
+            SettingsView().fadeIn().tabItem { Label("Ayarlar", systemImage: "gearshape") }.tag(4)
+        }
+        .onChange(of: tab) { _ in
+            Haptics.light()
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
 }
