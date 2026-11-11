@@ -74,7 +74,7 @@ t = rep(t, "@ObservedObject var con = Console.shared", '@ObservedObject var con 
 t = rep(t, ".tint(.red)", ".tint(Color(hex: accentHex))", "DI tint")
 t = rep(t, 'Text("DARK_IP v27.0").font(.headline).foregroundColor(.boldRed)', 'Text("DARK_IP v27.0").font(.headline).foregroundColor(Color(hex: accentHex))', "DI title")
 t = rep(t, "running = true; con.clear()",
-        'running = true; con.clear()\n        if !t.trimmingCharacters(in: .whitespaces).isEmpty { ScanHistory.shared.add(tool: "IP/Domain", target: t) }\n        emit("[*] Tarama zamanÄ±: \\(Stamp.now())", .yellow)', "DI history")
+        'running = true; con.clear()\n        if !t.trimmingCharacters(in: .whitespaces).isEmpty { ScanHistory.shared.add(tool: "IP/Domain", target: t) }\n        emit("[*] Tarama zamani: \\(Stamp.now())", .yellow)', "DI history")
 t = rep(t, "DispatchQueue.main.async { Console.shared.flush(); running = false }",
         "DispatchQueue.main.async { Console.shared.flush(); running = false; Haptics.success() }", "DI haptic")
 t = rep(t, ".font(.system(size: 11, design: .monospaced))", ".font(.system(size: 11, design: .monospaced))\n        .modifier(RowFade())", "DI rowfade", critical=False)
@@ -91,7 +91,7 @@ t = rep(t, ".fixedSize(horizontal: false, vertical: true).id(l.id)", ".fixedSize
 t = rep(t, "lines = []; stats = Stats(); stop = false; running = true; counter = 0",
         'lines = []; stats = Stats(); stop = false; running = true; counter = 0\n        ScanHistory.shared.add(tool: cfg.udp ? "Port UDP" : "Port TCP", target: cfg.target)', "PS history")
 t = rep(t, "task = Task { await self.session(cfg); self.running = false }", "task = Task { await self.session(cfg); self.running = false; Haptics.success() }", "PS haptic")
-t = rep(t, 'add("dark_port v5.0.1 | YapÄ±mcÄ±: leswes2", .header)', 'add("dark_port v5.0.1 | YapÄ±mcÄ±: leswes2", .header)\n        add("Tarama zamanÄ±: \\(Stamp.now())", .dim)', "PS timestamp")
+t = rrep(t, r'(add\("dark_port v5\.0\.1 \| Yap[^"]{1,8}: leswes2", \.header\))', r'\1\n        add("Tarama zamani: \\(Stamp.now())", .dim)', "PS timestamp")
 ps = t
 
 # ---------- DarkExif ----------
@@ -103,7 +103,7 @@ t = rrep(t, r"PhotosPicker\(selection: \$item, matching: \.images, photoLibrary:
          "PhotoPickerButton(onPicked: { d, id in Task { await m.load(d, url: nil, assetID: id) } })", "EX PhotosPicker")
 t = remove_block(t, ".onChange(of: item) { new in", ".navigationViewStyle(.stack)", "EX onChange item")
 t = rrep(t, r"(?m)^([ \t]*)report = r[ \t]*$",
-         r'\1report = r\n\1if !(report?.sections.isEmpty ?? true) { report?.sections[0].rows.append(("Analiz zamanÄ±", Stamp.now())) }\n\1ScanHistory.shared.add(tool: "EXIF", target: url?.lastPathComponent ?? "Galeri fotoÄrafÄ±")', "EX history")
+         r'\1report = r\n\1if !(report?.sections.isEmpty ?? true) { report?.sections[0].rows.append(("Analiz zamani", Stamp.now())) }\n\1ScanHistory.shared.add(tool: "EXIF", target: url?.lastPathComponent ?? "Galeri fotografi")', "EX history")
 t = rep(t, 'busy = false; status = ""', 'busy = false; status = ""; Haptics.success()', "EX haptic")
 t = rrep(t, r"(Text\(f\.text\)\.font\(\.footnote\)\s*\})", r"\1.modifier(RowFade())", "EX rowfade", critical=False)
 ex = t
