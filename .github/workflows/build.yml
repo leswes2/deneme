@@ -1,20 +1,29 @@
 name: Build IPA
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
 jobs:
   build:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen && xcodegen generate
-      - run: |
-          xcodebuild -project DarkTools.xcodeproj -scheme DarkTools \
-            -configuration Release -sdk iphoneos -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            > build.log 2>&1 || { grep -E "error:" build.log | sort -u; exit 1; }
-      - run: |
-          mkdir Payload
-          cp -r build/Build/Products/Release-iphoneos/*.app Payload/
-          zip -r DarkTools.ipa Payload
+      - name: Orijinalleri birlestir
+        run: python3 merge.py
+      - name: XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build (imzasiz)
+        run: |
+          xcodebuild -project DarkTools.xcodeproj -scheme DarkTools -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: IPA olustur
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/DarkTools.app Payload/
+          zip -qr DarkTools.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: DarkTools-ipa
