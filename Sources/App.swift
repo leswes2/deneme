@@ -10,18 +10,56 @@ struct DarkToolsApp: App {
 
 struct MainTabs: View {
     @State private var tab = 0
+    @State private var kbShown = false
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    private let items: [(String, String)] = [
+        ("IP", "network"), ("Port", "scope"), ("EXIF", "photo"),
+        ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Ayarlar", "gearshape")]
+
+    @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
+        c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
+    }
+    private func select(_ i: Int) {
+        if tab == i { return }
+        Haptics.light()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        tab = i
+    }
+    private var bar: some View {
+        let accent = Color(hex: accentHex)
+        return HStack(spacing: 0) {
+            ForEach(0..<items.count, id: \.self) { i in
+                Button { select(i) } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: items[i].1).font(.system(size: 19))
+                        Text(items[i].0).font(.system(size: 10, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .foregroundColor(tab == i ? accent : .gray)
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(.ultraThinMaterial)
+        .overlay(Divider(), alignment: .top)
+    }
+
     var body: some View {
-        TabView(selection: $tab) {
-            DIContentView().fadeIn().tabItem { Label("IP", systemImage: "network") }.tag(0)
-            PSContentView().fadeIn().tabItem { Label("Port", systemImage: "scope") }.tag(1)
-            ExifView().fadeIn().tabItem { Label("EXIF", systemImage: "photo") }.tag(2)
-            QXQueryView().fadeIn().tabItem { Label("Sorgu", systemImage: "magnifyingglass") }.tag(3)
-            SettingsView().fadeIn().tabItem { Label("Ayarlar", systemImage: "gearshape") }.tag(4)
+        ZStack {
+            page(0) { DIContentView() }
+            page(1) { PSContentView() }
+            page(2) { ExifView() }
+            page(3) { QXQueryView() }
+            page(4) { NXNotesView() }
+            page(5) { SettingsView() }
         }
-        .onChange(of: tab) { _ in
-            Haptics.light()
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !kbShown { bar }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in kbShown = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in kbShown = false }
     }
 }
 
