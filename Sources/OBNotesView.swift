@@ -119,7 +119,7 @@ struct OBNotesView: View {
                     } label: { Image(systemName: store.info.encrypted ? "lock.shield" : "ellipsis.circle") }
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button { Haptics.light(); showGraph = true } label: { Image(systemName: "point.3.connected.trianglepath.dot") }
+                    Button { Haptics.light(); showGraph = true } label: { Image(systemName: "network") }
                     Button { openDaily() } label: { Image(systemName: "calendar") }
                     Menu {
                         ForEach(NXTemplate.allCases) { t in
