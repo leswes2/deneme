@@ -108,11 +108,11 @@ final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate
             ])
         }
         var sec = "Bilinmiyor"
-        switch n.securityType {
-        case .open: sec = "Açık (şifresiz)"
-        case .wep: sec = "WEP (çok zayıf)"
-        case .personal: sec = "WPA/WPA2/WPA3 Kişisel"
-        case .enterprise: sec = "Kurumsal (802.1X)"
+        switch n.securityType.rawValue {
+        case 0: sec = "Açık (şifresiz)"
+        case 1: sec = "WEP (çok zayıf)"
+        case 2: sec = "WPA/WPA2/WPA3 Kişisel"
+        case 3: sec = "Kurumsal (802.1X)"
         default: break
         }
         return WifiSection(title: "Wi-Fi ağı", rows: [
