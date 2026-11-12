@@ -15,7 +15,7 @@ struct MainTabs: View {
     private let items: [(String, String)] = [
         ("IP", "network"), ("Port", "scope"), ("EXIF", "photo"),
         ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Kasa", "lock.shield"),
-        ("Ayarlar", "gearshape")]
+        ("Araçlar", "wrench.and.screwdriver"), ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
         c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
@@ -55,7 +55,8 @@ struct MainTabs: View {
             page(3) { QXQueryView() }
             page(4) { NXNotesView() }
             page(5) { VXVaultView() }
-            page(6) { SettingsView() }
+            page(6) { ATAraclarView(active: tab == 6) }
+            page(7) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
