@@ -24,43 +24,68 @@ enum VXPop: Int, Identifiable {
 struct VXVaultView: View {
     @EnvironmentObject private var lock: AppLock
     @ObservedObject private var store = VXStore.shared
+    @ObservedObject private var org = VXOrg.shared
     @AppStorage("vaultGrid") private var grid = true
+    @State private var tab = 0            // 0 Medya, 1 Dosyalar, 2 Çöp
+    @State private var openFolder: UUID?
     @State private var sheet: VXSheet?
     @State private var showImporter = false
     @State private var query = ""
-    @State private var filter = 0
     @State private var selecting = false
     @State private var selected = Set<UUID>()
-    @State private var pendingDelete = Set<UUID>()
-    @State private var askDelete = false
+    @State private var purgeIDs = Set<UUID>()
+    @State private var purgeAll = false
+    @State private var askPurge = false
 
-    private var shown: [VXItem] {
-        store.items.filter { it in
-            let okKind: Bool
-            switch filter {
-            case 1: okKind = it.kind == "image"
-            case 2: okKind = it.kind == "video"
-            case 3: okKind = it.kind == "pdf"
-            case 4: okKind = !["image", "video", "pdf"].contains(it.kind)
-            default: okKind = true
-            }
-            guard okKind else { return false }
-            if query.isEmpty { return true }
-            let q = query.lowercased()
-            return it.name.lowercased().contains(q) || it.typeDesc.lowercased().contains(q)
-                || (it.snippet ?? "").lowercased().contains(q)
+    private var section: String { tab == 0 ? "media" : "files" }
+    private var trashedIDs: Set<UUID> { Set(org.bin.map { $0.id }) }
+
+    private var currentFolder: VXFolder? {
+        guard let id = openFolder else { return nil }
+        return org.folders.first { $0.id == id }
+    }
+
+    private func matches(_ it: VXItem) -> Bool {
+        if query.isEmpty { return true }
+        let q = query.lowercased()
+        return it.name.lowercased().contains(q) || it.typeDesc.lowercased().contains(q)
+            || (it.snippet ?? "").lowercased().contains(q)
+    }
+
+    private var visibleItems: [VXItem] {
+        let t = trashedIDs
+        if tab == 2 { return store.items.filter { t.contains($0.id) && matches($0) } }
+        let live = store.items.filter { !t.contains($0.id) && VXOrg.section($0.kind) == section }
+        if let f = currentFolder {
+            let ids = Set(f.itemIDs)
+            return live.filter { ids.contains($0.id) && matches($0) }
         }
+        if !query.isEmpty { return live.filter { matches($0) } }
+        let inFolders = Set(org.folders.flatMap { $0.itemIDs })
+        return live.filter { !inFolders.contains($0.id) }
+    }
+
+    private var visibleFolders: [VXFolder] {
+        guard tab != 2, openFolder == nil else { return [] }
+        let q = query.lowercased()
+        return org.folders
+            .filter { $0.section == section && (q.isEmpty || $0.name.lowercased().contains(q)) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func count(_ f: VXFolder) -> Int {
+        let t = trashedIDs
+        let ids = Set(store.items.map { $0.id })
+        return f.itemIDs.filter { ids.contains($0) && !t.contains($0) }.count
     }
 
     var body: some View {
         NavigationView {
             VStack(spacing: 0) {
-                Picker("", selection: $filter) {
-                    Text("Hepsi").tag(0)
-                    Text("Foto").tag(1)
-                    Text("Video").tag(2)
-                    Text("PDF").tag(3)
-                    Text("Diğer").tag(4)
+                Picker("", selection: $tab) {
+                    Text("Medya").tag(0)
+                    Text("Dosyalar").tag(1)
+                    Text(org.bin.isEmpty ? "Çöp" : "Çöp (\(org.bin.count))").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 12)
@@ -69,26 +94,42 @@ struct VXVaultView: View {
                 content
                 if selecting { selectBar }
             }
-            .navigationTitle("Kasa")
+            .navigationTitle(currentFolder?.name ?? (tab == 2 ? "Çöp Kutusu" : "Kasa"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button(selecting ? "Bitti" : "Seç") {
-                        selecting.toggle()
-                        selected.removeAll()
-                    }.disabled(store.items.isEmpty)
+                    HStack(spacing: 14) {
+                        if openFolder != nil {
+                            Button {
+                                openFolder = nil
+                                selecting = false
+                                selected.removeAll()
+                            } label: { Label("Geri", systemImage: "chevron.left") }
+                        }
+                        Button(selecting ? "Bitti" : "Seç") {
+                            selecting.toggle()
+                            selected.removeAll()
+                        }.disabled(visibleItems.isEmpty)
+                    }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 16) {
                         Button { grid.toggle() } label: { Image(systemName: grid ? "list.bullet" : "square.grid.2x2") }
-                        Menu {
-                            Button { sheet = .photos } label: { Label("Fotoğraf / Video", systemImage: "photo.on.rectangle") }
-                            Button { showImporter = true } label: { Label("Dosyalar", systemImage: "folder") }
-                        } label: { Image(systemName: "plus") }
+                        if tab == 2 {
+                            Button("Boşalt") { purgeAll = true; askPurge = true }.disabled(org.bin.isEmpty)
+                        } else {
+                            Menu {
+                                Button { sheet = .photos } label: { Label("Fotoğraf / Video", systemImage: "photo.on.rectangle") }
+                                Button { showImporter = true } label: { Label("Dosyalar", systemImage: "folder") }
+                                if openFolder == nil {
+                                    Button { newFolder(with: []) } label: { Label("Yeni klasör", systemImage: "folder.badge.plus") }
+                                }
+                            } label: { Image(systemName: "plus") }
+                        }
                     }
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Dosya ara")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Ara")
         }
         .navigationViewStyle(.stack)
         .sheet(item: $sheet, onDismiss: { store.clearTemp() }) { s in
@@ -110,17 +151,25 @@ struct VXVaultView: View {
             case .failure(let e): store.notice = e.localizedDescription
             }
         }
-        .alert("Silinsin mi?", isPresented: $askDelete) {
-            Button("Sil", role: .destructive) {
-                store.delete(pendingDelete)
-                selected.subtract(pendingDelete)
-                pendingDelete = []
-                if store.items.isEmpty { selecting = false }
+        .alert(purgeAll ? "Çöp boşaltılsın mı?" : "Kalıcı olarak silinsin mi?", isPresented: $askPurge) {
+            Button("Kalıcı sil", role: .destructive) {
+                if purgeAll { org.emptyTrash() } else { org.purge(purgeIDs) }
+                selected.removeAll()
                 Haptics.success()
             }
             Button("Vazgeç", role: .cancel) {}
         } message: {
-            Text("\(pendingDelete.count) dosya kasadan kalıcı olarak silinecek. Bu işlem geri alınamaz.")
+            Text(purgeAll ? "Çöpteki tüm dosyalar kalıcı olarak silinecek. Geri alınamaz."
+                          : "\(purgeIDs.count) dosya kalıcı olarak silinecek. Geri alınamaz.")
+        }
+        .onChange(of: tab) { _ in
+            openFolder = nil
+            selecting = false
+            selected.removeAll()
+            query = ""
+        }
+        .onChange(of: org.folders) { _ in
+            if openFolder != nil && currentFolder == nil { openFolder = nil }
         }
         .onChange(of: lock.locked) { l in
             if l {
@@ -136,13 +185,14 @@ struct VXVaultView: View {
         })
     }
 
+    // MARK: Parçalar
     @ViewBuilder private var banners: some View {
         if let p = store.problem {
             HStack {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
                 Text(p).font(.footnote)
                 Spacer()
-                Button("Tekrar dene") { store.setup() }.font(.footnote)
+                Button("Tekrar dene") { store.setup(); org.load() }.font(.footnote)
             }
             .padding(10)
             .background(Color(UIColor.secondarySystemBackground))
@@ -175,18 +225,33 @@ struct VXVaultView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if shown.isEmpty { empty }
+        if visibleFolders.isEmpty && visibleItems.isEmpty { empty }
         else if grid { gridView }
         else { listView }
+    }
+
+    private var emptyTitle: String {
+        if tab == 2 { return "Çöp kutusu boş" }
+        if !query.isEmpty { return "Sonuç yok" }
+        if currentFolder != nil { return "Klasör boş" }
+        return tab == 0 ? "Medya boş" : "Dosya yok"
+    }
+
+    private var emptyHint: String {
+        if !query.isEmpty { return "" }
+        if tab == 2 { return "Sildiğin dosyalar önce buraya düşer, istersen geri alırsın." }
+        if currentFolder != nil { return "Dosyaları seçip Klasör menüsünden bu klasöre ekleyebilirsin." }
+        return tab == 0 ? "Sağ üstteki + ile fotoğraf ve video ekle."
+                        : "Sağ üstteki + ile PDF, metin ve diğer dosyaları ekle."
     }
 
     private var empty: some View {
         VStack(spacing: 12) {
             Spacer()
-            Image(systemName: "lock.shield").font(.system(size: 54)).foregroundColor(.secondary)
-            Text(store.items.isEmpty ? "Kasa boş" : "Sonuç yok").font(.headline)
-            if store.items.isEmpty {
-                Text("Sağ üstteki + ile fotoğraf, video, PDF ve her türlü dosyayı ekleyebilirsin. Sen silmedikçe kalır.")
+            Image(systemName: tab == 2 ? "trash" : "lock.shield").font(.system(size: 54)).foregroundColor(.secondary)
+            Text(emptyTitle).font(.headline)
+            if !emptyHint.isEmpty {
+                Text(emptyHint)
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -200,7 +265,12 @@ struct VXVaultView: View {
     private var gridView: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 10) {
-                ForEach(shown) { it in
+                ForEach(visibleFolders) { f in
+                    VXFolderTile(folder: f, count: count(f))
+                        .onTapGesture { enter(f) }
+                        .contextMenu { folderActions(f) }
+                }
+                ForEach(visibleItems) { it in
                     VXTile(item: it, selecting: selecting, isOn: selected.contains(it.id))
                         .onTapGesture { tap(it) }
                         .contextMenu { menu(it) }
@@ -212,13 +282,25 @@ struct VXVaultView: View {
 
     private var listView: some View {
         List {
-            ForEach(shown) { it in
+            ForEach(visibleFolders) { f in
+                VXFolderRow(folder: f, count: count(f))
+                    .contentShape(Rectangle())
+                    .onTapGesture { enter(f) }
+                    .contextMenu { folderActions(f) }
+            }
+            ForEach(visibleItems) { it in
                 VXRow(item: it, selecting: selecting, isOn: selected.contains(it.id))
                     .contentShape(Rectangle())
                     .onTapGesture { tap(it) }
                     .contextMenu { menu(it) }
                     .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) { ask([it.id]) } label: { Label("Sil", systemImage: "trash") }
+                        if tab == 2 {
+                            Button(role: .destructive) { askPurgeFor([it.id]) } label: { Label("Kalıcı sil", systemImage: "trash") }
+                            Button { org.restore([it.id]) } label: { Label("Geri al", systemImage: "arrow.uturn.backward") }
+                                .tint(.green)
+                        } else {
+                            Button(role: .destructive) { org.moveToTrash([it.id]) } label: { Label("Çöpe at", systemImage: "trash") }
+                        }
                     }
             }
         }
@@ -228,25 +310,67 @@ struct VXVaultView: View {
     @ViewBuilder private func menu(_ it: VXItem) -> some View {
         Button { open(it) } label: { Label("Aç", systemImage: "eye") }
         Button { share([it.id]) } label: { Label("Dışa aktar", systemImage: "square.and.arrow.up") }
-        Button(role: .destructive) { ask([it.id]) } label: { Label("Sil", systemImage: "trash") }
+        if tab == 2 {
+            Button { org.restore([it.id]); Haptics.success() } label: { Label("Geri yükle", systemImage: "arrow.uturn.backward") }
+            Button(role: .destructive) { askPurgeFor([it.id]) } label: { Label("Kalıcı sil", systemImage: "trash") }
+        } else {
+            Menu { folderMenu([it.id]) } label: { Label("Klasöre taşı", systemImage: "folder") }
+            Button(role: .destructive) { org.moveToTrash([it.id]) } label: { Label("Çöpe at", systemImage: "trash") }
+        }
+    }
+
+    @ViewBuilder private func folderActions(_ f: VXFolder) -> some View {
+        Button { renameFolder(f) } label: { Label("Yeniden adlandır", systemImage: "pencil") }
+        Button { org.removeFolder(f.id) } label: { Label("Klasörü kaldır (dosyalar kalır)", systemImage: "folder.badge.minus") }
+        Button(role: .destructive) {
+            org.moveToTrash(Set(f.itemIDs))
+            org.removeFolder(f.id)
+        } label: { Label("Klasör ve dosyaları çöpe at", systemImage: "trash") }
+    }
+
+    @ViewBuilder private func folderMenu(_ ids: Set<UUID>) -> some View {
+        Button { newFolder(with: ids) } label: { Label("Yeni klasör…", systemImage: "folder.badge.plus") }
+        ForEach(org.folders.filter { $0.section == section }) { f in
+            Button { org.move(ids, to: f.id); selected.removeAll(); Haptics.success() } label: {
+                Label(f.name + " klasörüne ekle", systemImage: "folder")
+            }
+        }
+        if ids.contains(where: { org.folderOf($0) != nil }) {
+            Button { org.move(ids, to: nil); selected.removeAll() } label: {
+                Label("Klasörden çıkar", systemImage: "arrow.up.doc")
+            }
+        }
     }
 
     private var selectBar: some View {
-        HStack {
-            Button(selected.count == shown.count ? "Seçimi kaldır" : "Hepsini seç") {
-                selected = selected.count == shown.count ? [] : Set(shown.map { $0.id })
+        HStack(spacing: 14) {
+            Button(selected.count == visibleItems.count ? "Kaldır" : "Hepsi") {
+                selected = selected.count == visibleItems.count ? [] : Set(visibleItems.map { $0.id })
             }
             Spacer()
-            Button { share(Array(selected)) } label: { Label("Dışa aktar", systemImage: "square.and.arrow.up") }
-                .disabled(selected.isEmpty)
-            Button(role: .destructive) { ask(selected) } label: { Label("Sil (\(selected.count))", systemImage: "trash") }
-                .disabled(selected.isEmpty)
-                .padding(.leading, 12)
+            if tab == 2 {
+                Button { org.restore(selected); selected.removeAll(); Haptics.success() } label: {
+                    Label("Geri al", systemImage: "arrow.uturn.backward")
+                }.disabled(selected.isEmpty)
+                Button(role: .destructive) { askPurgeFor(selected) } label: {
+                    Label("Kalıcı sil", systemImage: "trash")
+                }.disabled(selected.isEmpty)
+            } else {
+                Menu { folderMenu(selected) } label: { Label("Klasör", systemImage: "folder.badge.plus") }
+                    .disabled(selected.isEmpty)
+                Button { share(Array(selected)) } label: { Image(systemName: "square.and.arrow.up") }
+                    .disabled(selected.isEmpty)
+                Button(role: .destructive) { org.moveToTrash(selected); selected.removeAll() } label: {
+                    Label("Çöpe at", systemImage: "trash")
+                }.disabled(selected.isEmpty)
+            }
         }
+        .font(.subheadline)
         .padding(12)
         .background(.ultraThinMaterial)
     }
 
+    // MARK: Eylemler
     private func tap(_ it: VXItem) {
         if selecting {
             if selected.contains(it.id) { selected.remove(it.id) } else { selected.insert(it.id) }
@@ -256,10 +380,31 @@ struct VXVaultView: View {
         }
     }
     private func open(_ it: VXItem) { Haptics.light(); sheet = .detail(it.id) }
-    private func ask(_ ids: Set<UUID>) { pendingDelete = ids; askDelete = true }
+    private func enter(_ f: VXFolder) {
+        Haptics.light()
+        query = ""
+        selecting = false
+        selected.removeAll()
+        openFolder = f.id
+    }
+    private func askPurgeFor(_ ids: Set<UUID>) { purgeIDs = ids; purgeAll = false; askPurge = true }
     private func share(_ ids: [UUID]) {
         store.exportURLs(ids) { urls in
             if urls.isEmpty { store.notice = "Dışa aktarılamadı" } else { sheet = .share(urls) }
+        }
+    }
+    private func newFolder(with ids: Set<UUID>) {
+        VXPrompt.ask(title: "Yeni klasör",
+                     message: ids.isEmpty ? nil : "\(ids.count) dosya klasöre konacak",
+                     ok: "Oluştur") { name in
+            org.createFolder(name: name, section: section, items: ids)
+            selected.removeAll()
+            Haptics.success()
+        }
+    }
+    private func renameFolder(_ f: VXFolder) {
+        VXPrompt.ask(title: "Klasör adı", text: f.name, ok: "Kaydet") { name in
+            org.rename(f.id, to: name)
         }
     }
 }
@@ -358,11 +503,56 @@ struct VXRow: View {
     }
 }
 
+struct VXFolderTile: View {
+    let folder: VXFolder
+    let count: Int
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay(
+                    ZStack {
+                        Color(UIColor.secondarySystemBackground)
+                        VStack(spacing: 4) {
+                            Image(systemName: "folder.fill").font(.system(size: 44)).foregroundColor(.accentColor)
+                            Text("\(count) öğe").font(.caption2).foregroundColor(.secondary)
+                        }
+                    }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .contentShape(RoundedRectangle(cornerRadius: 10))
+            Text(folder.name).font(.caption2.weight(.semibold)).lineLimit(1)
+            Text(" ").font(.system(size: 10))
+        }
+    }
+}
+
+struct VXFolderRow: View {
+    let folder: VXFolder
+    let count: Int
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 30))
+                .foregroundColor(.accentColor)
+                .frame(width: 54, height: 54)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(folder.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text("\(count) öğe").font(.caption).foregroundColor(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 // MARK: - Detay (önizleme + bilgi)
 struct VXDetail: View {
     let itemID: UUID
     @ObservedObject var lock: AppLock
     @ObservedObject private var store = VXStore.shared
+    @ObservedObject private var org = VXOrg.shared
     @Environment(\.presentationMode) private var pm
     @State private var mode = 0
     @State private var plain: URL?
@@ -371,7 +561,7 @@ struct VXDetail: View {
     @State private var failed = false
     @State private var pop: VXPop?
     @State private var shareItems: [URL] = []
-    @State private var askDelete = false
+    @State private var askPurge = false
 
     private var item: VXItem? { store.items.first { $0.id == itemID } }
 
@@ -402,7 +592,18 @@ struct VXDetail: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 16) {
                         Button { shareNow() } label: { Image(systemName: "square.and.arrow.up") }
-                        Button(role: .destructive) { askDelete = true } label: { Image(systemName: "trash") }
+                        if org.isTrashed(itemID) {
+                            Button {
+                                org.restore([itemID])
+                                pm.wrappedValue.dismiss()
+                            } label: { Image(systemName: "arrow.uturn.backward") }
+                            Button(role: .destructive) { askPurge = true } label: { Image(systemName: "trash") }
+                        } else {
+                            Button(role: .destructive) {
+                                org.moveToTrash([itemID])
+                                pm.wrappedValue.dismiss()
+                            } label: { Image(systemName: "trash") }
+                        }
                     }
                 }
             }
@@ -422,14 +623,14 @@ struct VXDetail: View {
                 if let u = plain { VXQuickLook(url: u).ignoresSafeArea() }
             }
         }
-        .alert("Silinsin mi?", isPresented: $askDelete) {
-            Button("Sil", role: .destructive) {
-                store.delete([itemID])
+        .alert("Kalıcı olarak silinsin mi?", isPresented: $askPurge) {
+            Button("Kalıcı sil", role: .destructive) {
+                org.purge([itemID])
                 pm.wrappedValue.dismiss()
             }
             Button("Vazgeç", role: .cancel) {}
         } message: {
-            Text("Bu dosya kasadan kalıcı olarak silinecek.")
+            Text("Bu dosya kalıcı olarak silinecek. Geri alınamaz.")
         }
         .overlay(Group {
             if lock.cover || lock.locked { Color(UIColor.systemBackground).ignoresSafeArea() }
