@@ -53,7 +53,7 @@ struct MainTabs: View {
             page(1) { PSContentView() }
             page(2) { ExifView() }
             page(3) { QXQueryView() }
-            page(4) { NXNotesView() }
+            page(4) { OBNotesRoot() }
             page(5) { VXVaultView() }
             page(6) { ATAraclarView(active: tab == 6) }
             page(7) { SettingsView() }
