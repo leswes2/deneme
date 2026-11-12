@@ -14,8 +14,8 @@ struct MainTabs: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     private let items: [(String, String)] = [
         ("IP", "network"), ("Port", "scope"), ("EXIF", "photo"),
-        ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Ayarlar", "gearshape"),
-        ("Kasa", "lock.shield")]
+        ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Kasa", "lock.shield"),
+        ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
         c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
@@ -54,8 +54,8 @@ struct MainTabs: View {
             page(2) { ExifView() }
             page(3) { QXQueryView() }
             page(4) { NXNotesView() }
-            page(5) { SettingsView() }
-            page(6) { VXVaultView() }
+            page(5) { VXVaultView() }
+            page(6) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
