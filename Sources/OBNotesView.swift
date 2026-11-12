@@ -32,6 +32,7 @@ struct OBNotesView: View {
     @State private var filter = OBFilter.all
     @State private var query = ""
     @State private var openName: String?
+    @State private var showGraph = false
     @State private var confirmEmpty = false
     @State private var importMsg = ""
     @State private var showImportMsg = false
@@ -118,6 +119,7 @@ struct OBNotesView: View {
                     } label: { Image(systemName: store.info.encrypted ? "lock.shield" : "ellipsis.circle") }
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { Haptics.light(); showGraph = true } label: { Image(systemName: "point.3.connected.trianglepath.dot") }
                     Button { openDaily() } label: { Image(systemName: "calendar") }
                     Menu {
                         ForEach(NXTemplate.allCases) { t in
@@ -129,6 +131,9 @@ struct OBNotesView: View {
             .background(
                 NavigationLink(destination: Group { if let n = openName { OBEditorView(store: store, name: n) } },
                                isActive: Binding(get: { openName != nil }, set: { if !$0 { openName = nil; reloadItems() } })) { EmptyView() }
+            )
+            .background(
+                NavigationLink(destination: OBGraphView(store: store), isActive: $showGraph) { EmptyView() }
             )
         }
         .navigationViewStyle(.stack)
