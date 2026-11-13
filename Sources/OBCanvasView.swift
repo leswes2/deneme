@@ -111,6 +111,10 @@ struct OBCardView: View {
         if node.isGroup { groupView } else { cardView }
     }
 
+    private var tint: Color {
+        (obCanvasColor(node.color) ?? Color.clear).opacity(0.2)
+    }
+
     private var groupView: some View {
         let col = obCanvasColor(node.color) ?? Color.gray
         return ZStack(alignment: .topLeading) {
@@ -140,7 +144,7 @@ struct OBCardView: View {
         }
         .padding(10)
         .frame(width: node.w, height: node.h, alignment: .topLeading)
-        .background(Color(white: 0.13))
+        .background(ZStack { Color(white: 0.13); tint })
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderColor, lineWidth: lineWidth))
     }
@@ -217,17 +221,20 @@ struct OBCanvasView: View {
     @State private var pickFile = false
     @State private var showAddMenu = false
     @State private var showNodeMenu = false
+    @State private var showColors = false
     @State private var pendingWorld = CGPoint.zero
     @State private var openNote: String?
 
     @State private var began = false
     @State private var moved = false
     @State private var target: String?
-    @State private var origin = CGPoint.zero
     @State private var lpWork: DispatchWorkItem?
     @State private var lpFired = false
     @State private var zooming = false
     @State private var ignoreDrag = false
+    @State private var resizing = false
+    @State private var resizeOrig = CGSize.zero
+    @State private var dragStarted = false
     @State private var zoomBaseScale: CGFloat = 1
     @State private var zoomBaseOffset = CGSize.zero
     @State private var lastTapID: String?
@@ -297,9 +304,12 @@ struct OBCanvasView: View {
         var best: String?
         var bd: CGFloat = 16
         for e in model.edges {
-            guard let ends = model.edgeEnds(e) else { continue }
-            let d = segDist(p, sp(ends.0), sp(ends.1))
-            if d < bd { bd = d; best = e.id }
+            guard let wpts = model.edgePolyline(e), wpts.count >= 2 else { continue }
+            let pts = wpts.map { sp($0) }
+            for k in 1..<pts.count {
+                let d = segDist(p, pts[k - 1], pts[k])
+                if d < bd { bd = d; best = e.id }
+            }
         }
         return best
     }
@@ -334,26 +344,53 @@ struct OBCanvasView: View {
             }
     }
 
+    private func handlePoint(_ n: OBCNode) -> CGPoint {
+        sp(CGPoint(x: n.x + n.w, y: n.y + n.h))
+    }
+
     private func dragChanged(_ v: DragGesture.Value) {
         if !began {
             began = true
             moved = false
             lpFired = false
             ignoreDrag = false
-            target = hitNode(v.startLocation)
-            if let id = target, let n = model.node(id) { origin = CGPoint(x: n.x, y: n.y) }
-            scheduleLongPress(v.startLocation)
+            resizing = false
+            dragStarted = false
+            if linkFrom == nil, let id = selNode, let n = model.node(id) {
+                let h = handlePoint(n)
+                if hypot(v.startLocation.x - h.x, v.startLocation.y - h.y) < 26 {
+                    resizing = true
+                    target = id
+                    resizeOrig = CGSize(width: n.w, height: n.h)
+                }
+            }
+            if !resizing {
+                target = hitNode(v.startLocation)
+                scheduleLongPress(v.startLocation)
+            }
         }
         if zooming || ignoreDrag { return }
         let d = hypot(v.translation.width, v.translation.height)
         if !moved && d > 6 { moved = true; lpWork?.cancel() }
         guard moved else { return }
+
+        if resizing {
+            if let id = target {
+                if !dragStarted { dragStarted = true; model.beginResize() }
+                model.resize(id,
+                             w: resizeOrig.width + v.translation.width / scale,
+                             h: resizeOrig.height + v.translation.height / scale)
+            }
+            return
+        }
         if let id = target, linkFrom == nil {
-            selNode = id
-            selEdge = nil
-            model.move(id,
-                       x: obSnap(origin.x + v.translation.width / scale),
-                       y: obSnap(origin.y + v.translation.height / scale))
+            if !dragStarted {
+                dragStarted = true
+                selNode = id
+                selEdge = nil
+                model.beginDrag(id)
+            }
+            model.dragBy(dx: v.translation.width / scale, dy: v.translation.height / scale)
         } else {
             offset = CGSize(width: baseOffset.width + v.translation.width,
                             height: baseOffset.height + v.translation.height)
@@ -362,12 +399,15 @@ struct OBCanvasView: View {
 
     private func dragEnded(_ v: DragGesture.Value) {
         lpWork?.cancel()
-        if !moved && !lpFired && !ignoreDrag && !zooming { handleTap(v.startLocation) }
+        if dragStarted { model.endDrag() }
+        if !moved && !lpFired && !ignoreDrag && !zooming && !resizing { handleTap(v.startLocation) }
         baseOffset = offset
         began = false
         moved = false
         target = nil
         lpFired = false
+        resizing = false
+        dragStarted = false
     }
 
     private func scheduleLongPress(_ p: CGPoint) {
@@ -378,7 +418,7 @@ struct OBCanvasView: View {
     }
 
     private func fireLongPress(_ p: CGPoint) {
-        guard began, !moved, !zooming else { return }
+        guard began, !moved, !zooming, !resizing else { return }
         lpFired = true
         Haptics.light()
         if let id = target {
@@ -437,6 +477,56 @@ struct OBCanvasView: View {
         Haptics.success()
     }
 
+    private func applyColor(_ c: String?) {
+        if let id = selNode { model.setColor(id, c, isEdge: false) }
+        else if let e = selEdge { model.setColor(e, c, isEdge: true) }
+        showColors = false
+        Haptics.light()
+    }
+
+    private func addLinked(_ id: String) {
+        let c = model.addLinkedCards(for: id)
+        if c > 0 { Haptics.success() } else { Haptics.error() }
+    }
+
+    private func writeLink(_ id: String) {
+        if model.writeLinkToNote(id) { Haptics.success() } else { Haptics.error() }
+    }
+
+    private func runUndo() {
+        model.undo()
+        selNode = nil
+        selEdge = nil
+        Haptics.light()
+    }
+
+    private func runRedo() {
+        model.redo()
+        selNode = nil
+        selEdge = nil
+        Haptics.light()
+    }
+
+    private func runAutoLayout() {
+        model.autoLayout()
+        selNode = nil
+        selEdge = nil
+        Haptics.success()
+        fit(viewSize)
+    }
+
+    private func styleName(_ s: String) -> String {
+        if s == "elbow" { return "Dirsekli" }
+        if s == "curve" { return "Eğri" }
+        return "Düz"
+    }
+
+    private func sheetTitle(_ t: OBEditTarget) -> String {
+        if t.isEdge { return "Ok etiketi" }
+        if model.node(t.id)?.isGroup == true { return "Grup adı" }
+        return "Kart"
+    }
+
     // MARK: Çizim
     private func card(_ n: OBCNode) -> some View {
         let sel = n.id == selNode
@@ -449,6 +539,14 @@ struct OBCanvasView: View {
             .scaleEffect(scale, anchor: .topLeading)
             .offset(x: n.x * scale + offset.width, y: n.y * scale + offset.height)
             .allowsHitTesting(false)
+    }
+
+    private func lastAngle(_ pts: [CGPoint]) -> CGFloat {
+        let q = pts[pts.count - 1]
+        var k = pts.count - 2
+        while k > 0 && hypot(q.x - pts[k].x, q.y - pts[k].y) < 0.5 { k -= 1 }
+        let p = pts[max(k, 0)]
+        return atan2(q.y - p.y, q.x - p.x)
     }
 
     private func drawEdges(_ ctx: inout GraphicsContext, _ size: CGSize) {
@@ -467,17 +565,17 @@ struct OBCanvasView: View {
             ctx.fill(dots, with: .color(Color.white.opacity(0.12)))
         }
         for e in model.edges {
-            guard let ends = model.edgeEnds(e) else { continue }
-            let p = sp(ends.0)
-            let q = sp(ends.1)
+            guard let wpts = model.edgePolyline(e), wpts.count >= 2 else { continue }
+            let pts = wpts.map { sp($0) }
             let sel = e.id == selEdge
             let col: Color = sel ? accent : (obCanvasColor(e.color) ?? Color.gray)
             var path = Path()
-            path.move(to: p)
-            path.addLine(to: q)
+            path.move(to: pts[0])
+            for k in 1..<pts.count { path.addLine(to: pts[k]) }
             ctx.stroke(path, with: .color(col), lineWidth: sel ? 3 : 1.8)
             if e.arrow {
-                let ang = atan2(q.y - p.y, q.x - p.x)
+                let q = pts[pts.count - 1]
+                let ang = lastAngle(pts)
                 let s = 11 * max(scale, 0.6)
                 let p1 = CGPoint(x: q.x - s * cos(ang - 0.45), y: q.y - s * sin(ang - 0.45))
                 let p2 = CGPoint(x: q.x - s * cos(ang + 0.45), y: q.y - s * sin(ang + 0.45))
@@ -490,7 +588,7 @@ struct OBCanvasView: View {
             }
             if !e.label.isEmpty {
                 let t = Text(e.label).font(.system(size: 11)).foregroundColor(Color.white)
-                ctx.draw(t, at: CGPoint(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2))
+                ctx.draw(t, at: pts[pts.count / 2])
             }
         }
     }
@@ -500,6 +598,17 @@ struct OBCanvasView: View {
             drawEdges(&ctx, size)
         }
         .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var handleLayer: some View {
+        if linkFrom == nil, let id = selNode, let n = model.node(id) {
+            Circle()
+                .fill(accent)
+                .frame(width: 18, height: 18)
+                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                .position(handlePoint(n))
+                .allowsHitTesting(false)
+        }
     }
 
     // MARK: Alt çubuk
@@ -514,30 +623,74 @@ struct OBCanvasView: View {
         }
     }
 
-    @ViewBuilder private var actionBar: some View {
-        if let id = selNode, let n = model.node(id) {
-            HStack(spacing: 18) {
-                if n.type == "file" {
-                    barButton("doc.text", "Aç", false) { openFile(n) }
-                } else {
-                    barButton("pencil", "Düzenle", false) { editing = OBEditTarget(id: id, isEdge: false) }
+    private func barBox<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Color(white: 0.15))
+            .cornerRadius(14)
+            .padding(.bottom, 10)
+    }
+
+    private var colorRow: some View {
+        HStack(spacing: 14) {
+            Button { applyColor(nil) } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color(white: 0.3)))
+            }
+            ForEach(["1", "2", "3", "4", "5", "6"], id: \.self) { c in
+                Button { applyColor(c) } label: {
+                    Circle().fill(obCanvasColor(c) ?? Color.gray).frame(width: 30, height: 30)
                 }
-                barButton("arrow.right", "Ok", false) { linkFrom = id; Haptics.light() }
-                barButton("trash", "Sil", true) { deleteSelected() }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(Color(white: 0.15))
-            .cornerRadius(14)
-            .padding(.bottom, 10)
-        } else if let e = selEdge {
-            HStack(spacing: 18) {
-                barButton("pencil", "Etiket", false) { editing = OBEditTarget(id: e, isEdge: true) }
-                barButton("trash", "Sil", true) { deleteSelected() }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Color(white: 0.15))
+        .cornerRadius(14)
+        .padding(.bottom, 6)
+    }
+
+    @ViewBuilder private var nodeBar: some View {
+        if let id = selNode, let n = model.node(id) {
+            barBox {
+                HStack(spacing: 14) {
+                    if n.type == "file" {
+                        barButton("doc.text", "Aç", false) { openFile(n) }
+                        barButton("link", "Bağlantı", false) { addLinked(id) }
+                    } else {
+                        barButton("pencil", "Düzenle", false) { editing = OBEditTarget(id: id, isEdge: false) }
+                    }
+                    barButton("arrow.right", "Ok", false) { linkFrom = id; Haptics.light() }
+                    barButton("drop.fill", "Renk", false) { showColors.toggle() }
+                    barButton("trash", "Sil", true) { deleteSelected() }
+                }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(Color(white: 0.15))
-            .cornerRadius(14)
-            .padding(.bottom, 10)
+        }
+    }
+
+    @ViewBuilder private var edgeBar: some View {
+        if let eid = selEdge, let e = model.edges.first(where: { $0.id == eid }) {
+            barBox {
+                HStack(spacing: 14) {
+                    barButton("pencil", "Etiket", false) { editing = OBEditTarget(id: eid, isEdge: true) }
+                    barButton("arrow.right", styleName(e.style), false) { model.cycleStyle(eid); Haptics.light() }
+                    barButton("drop.fill", "Renk", false) { showColors.toggle() }
+                    if model.edgeLinkable(e) {
+                        barButton("link", "Nota yaz", false) { writeLink(eid) }
+                    }
+                    barButton("trash", "Sil", true) { deleteSelected() }
+                }
+            }
+        }
+    }
+
+    private var actionBar: some View {
+        VStack(spacing: 0) {
+            if showColors && (selNode != nil || selEdge != nil) { colorRow }
+            nodeBar
+            edgeBar
         }
     }
 
@@ -560,7 +713,7 @@ struct OBCanvasView: View {
     }
 
     // MARK: Gövde
-    var body: some View {
+    private var stage: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 Color.black
@@ -569,6 +722,7 @@ struct OBCanvasView: View {
                 ForEach(groupNodes) { n in card(n) }
                 edgeLayer
                 ForEach(cardNodes) { n in card(n) }
+                handleLayer
                 VStack {
                     topInfo
                     Spacer()
@@ -578,13 +732,14 @@ struct OBCanvasView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
-            .confirmationDialog("Kart ekle", isPresented: $showAddMenu, titleVisibility: .visible) {
+            .confirmationDialog("Ekle", isPresented: $showAddMenu, titleVisibility: .visible) {
                 Button("Metin kartı") {
                     let id = model.addText(at: pendingWorld)
                     selNode = id
                     editing = OBEditTarget(id: id, isEdge: false)
                 }
                 Button("Not kartı") { pickFile = true }
+                Button("Grup") { selNode = model.addGroup(at: pendingWorld) }
                 Button("Vazgeç", role: .cancel) {}
             }
             .onAppear {
@@ -593,40 +748,53 @@ struct OBCanvasView: View {
             }
             .onChange(of: geo.size) { viewSize = $0 }
         }
-        .confirmationDialog("Kart", isPresented: $showNodeMenu, titleVisibility: .hidden) {
-            Button("Düzenle / Aç") { if let id = selNode { primaryAction(id) } }
-            Button("Ok başlat") { linkFrom = selNode }
-            Button("Sil", role: .destructive) { deleteSelected() }
-            Button("Vazgeç", role: .cancel) {}
-        }
-        .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                Button { Haptics.light(); fit(viewSize) } label: { Image(systemName: "viewfinder") }
-                Menu {
-                    Button {
-                        let id = model.addText(at: centerWorld())
-                        selNode = id
-                        editing = OBEditTarget(id: id, isEdge: false)
-                    } label: { Label("Metin kartı", systemImage: "text.alignleft") }
-                    Button { pendingWorld = centerWorld(); pickFile = true } label: { Label("Not kartı", systemImage: "doc.text") }
-                } label: { Image(systemName: "plus") }
+    }
+
+    var body: some View {
+        stage
+            .confirmationDialog("Kart", isPresented: $showNodeMenu, titleVisibility: .hidden) {
+                Button("Düzenle / Aç") { if let id = selNode { primaryAction(id) } }
+                Button("Ok başlat") { linkFrom = selNode }
+                Button("Renk") { showColors = true }
+                Button("Sil", role: .destructive) { deleteSelected() }
+                Button("Vazgeç", role: .cancel) {}
             }
-        }
-        .sheet(item: $editing) { t in
-            OBCanvasTextSheet(title: t.isEdge ? "Ok etiketi" : "Kart", initial: model.textFor(t)) { model.setText(t, $0) }
-        }
-        .sheet(isPresented: $pickFile) {
-            OBCanvasFilePicker(names: store.noteNames.filter { !store.isTrashed($0) }) { nm in
-                selNode = model.addFile(nm, at: pendingWorld)
+            .navigationTitle(name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { runUndo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(model.undoCount == 0)
+                    Button { runRedo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .disabled(model.redoCount == 0)
+                    Button { Haptics.light(); fit(viewSize) } label: { Image(systemName: "viewfinder") }
+                    Menu {
+                        Button {
+                            let id = model.addText(at: centerWorld())
+                            selNode = id
+                            editing = OBEditTarget(id: id, isEdge: false)
+                        } label: { Label("Metin kartı", systemImage: "text.alignleft") }
+                        Button { pendingWorld = centerWorld(); pickFile = true } label: { Label("Not kartı", systemImage: "doc.text") }
+                        Button { selNode = model.addGroup(at: centerWorld()) } label: { Label("Grup", systemImage: "square.grid.2x2") }
+                        Button { runAutoLayout() } label: { Label("Otomatik düzenle", systemImage: "arrow.triangle.branch") }
+                    } label: { Image(systemName: "plus") }
+                }
             }
-        }
-        .onAppear { model.refreshFiles() }
-        .onDisappear { if model.dirty { model.save() } }
-        .background(
-            NavigationLink(destination: Group { if let n = openNote { OBEditorView(store: store, name: n) } },
-                           isActive: Binding(get: { openNote != nil }, set: { if !$0 { openNote = nil } })) { EmptyView() }
-        )
+            .sheet(item: $editing) { t in
+                OBCanvasTextSheet(title: sheetTitle(t), initial: model.textFor(t)) { model.setText(t, $0) }
+            }
+            .sheet(isPresented: $pickFile) {
+                OBCanvasFilePicker(names: store.noteNames.filter { !store.isTrashed($0) }) { nm in
+                    selNode = model.addFile(nm, at: pendingWorld)
+                }
+            }
+            .onChange(of: selNode) { _ in showColors = false }
+            .onChange(of: selEdge) { _ in showColors = false }
+            .onAppear { model.refreshFiles() }
+            .onDisappear { if model.dirty { model.save() } }
+            .background(
+                NavigationLink(destination: Group { if let n = openNote { OBEditorView(store: store, name: n) } },
+                               isActive: Binding(get: { openNote != nil }, set: { if !$0 { openNote = nil } })) { EmptyView() }
+            )
     }
 }
