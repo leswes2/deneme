@@ -7,6 +7,7 @@ final class OBGraphModel: ObservableObject {
     var x = [CGFloat](), y = [CGFloat](), vx = [CGFloat](), vy = [CGFloat]()
     var deg = [Int]()
     var tagOf = [String?]()
+    var hexOf = [String?]()
     var links = [(Int, Int)]()
     var legend = [String]()
     var alpha: CGFloat = 1
@@ -47,13 +48,16 @@ final class OBGraphModel: ObservableObject {
         deg = d
 
         var tg = [String?]()
+        var hx = [String?]()
         var cnt = [String: Int]()
         for nm in list {
             let t = store.index.tags(of: nm).first?.lowercased()
             tg.append(t)
             if let t = t { cnt[t, default: 0] += 1 }
+            hx.append(OBFrontmatter.graphColor(in: store.readNote(nm)))
         }
         tagOf = tg
+        hexOf = hx
         legend = cnt.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { $0.key }
 
         alpha = old.isEmpty ? 1 : 0.3
@@ -132,8 +136,20 @@ struct OBGraphView: View {
     @State private var didFit = false
     @State private var openName: String?
 
+    // Araç çubuğu durumu
+    @State private var selectMode = false
+    @State private var selected = [String]()
+    @State private var showPalette = false
+    @State private var showDelete = false
+
+    /// Alt etiket çubuğunu sekme çubuğunun üstüne almak için boşluk.
+    /// Hâlâ arkada kalıyorsa bu sayıyı büyüt (örn. 80).
+    private let bottomInset: CGFloat = 64
+
     private let timer = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
     private let palette: [Color] = [.blue, .green, .orange, .purple, .cyan, .yellow, .pink, .mint]
+    private let colorChoices = ["#FF3B30", "#FF9500", "#FFD60A", "#34C759",
+                                "#30B0C7", "#0A84FF", "#BF5AF2", "#FF2D92"]
 
     private var accent: Color { Color(hex: accentHex) }
 
@@ -144,6 +160,15 @@ struct OBGraphView: View {
         var h = 0
         for u in t.unicodeScalars { h = (h &* 31 &+ Int(u.value)) & 0x7fffffff }
         return palette[h % palette.count]
+    }
+
+    private func hexColor(_ h: String) -> Color {
+        Color(hex: String(h.drop(while: { $0 == "#" })))
+    }
+
+    private func nodeColor(_ i: Int) -> Color {
+        if i < model.hexOf.count, let h = model.hexOf[i] { return hexColor(h) }
+        return colorFor(model.tagOf[i])
     }
 
     private func screen(_ i: Int, _ size: CGSize) -> CGPoint {
@@ -177,6 +202,7 @@ struct OBGraphView: View {
         baseOffset = offset
     }
 
+    // MARK: Çizim
     private func drawGraph(_ ctx: inout GraphicsContext, _ size: CGSize) {
         let n = model.names.count
         if n == 0 { return }
@@ -195,16 +221,22 @@ struct OBGraphView: View {
         ctx.stroke(edgePath, with: .color(Color.gray.opacity(0.45)), lineWidth: 1)
         ctx.stroke(hotPath, with: .color(accent), lineWidth: 1.6)
 
+        let selSet = Set(selected)
         let showAll = scale >= 0.8
         for i in 0..<n {
             let p = pts[i]
             if p.x < -60 || p.y < -60 || p.x > size.width + 60 || p.y > size.height + 60 { continue }
             let r = radius(i) * scale
             let rect = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
-            ctx.fill(Path(ellipseIn: rect), with: .color(colorFor(model.tagOf[i])))
-            if showAll || model.deg[i] >= 3 {
+            ctx.fill(Path(ellipseIn: rect), with: .color(nodeColor(i)))
+            if selSet.contains(model.names[i]) {
+                let g = r + 4
+                let ring = CGRect(x: p.x - g, y: p.y - g, width: g * 2, height: g * 2)
+                ctx.stroke(Path(ellipseIn: ring), with: .color(.white), lineWidth: 2)
+            }
+            if showAll || model.deg[i] >= 3 || selSet.contains(model.names[i]) {
                 let t = Text(model.names[i]).font(.system(size: 10)).foregroundColor(Color.white.opacity(0.85))
-                ctx.draw(t, at: CGPoint(x: p.x, y: p.y + r + 2), anchor: .top)
+                ctx.draw(t, at: CGPoint(x: p.x, y: p.y + r + 6), anchor: .top)
             }
         }
     }
@@ -213,6 +245,18 @@ struct OBGraphView: View {
         Canvas { ctx, sz in
             _ = t
             drawGraph(&ctx, sz)
+        }
+    }
+
+    // MARK: Hareketler
+    private func tapNode(_ i: Int) {
+        let name = model.names[i]
+        if selectMode {
+            Haptics.light()
+            if let k = selected.firstIndex(of: name) { selected.remove(at: k) } else { selected.append(name) }
+        } else {
+            Haptics.light()
+            openName = name
         }
     }
 
@@ -239,10 +283,7 @@ struct OBGraphView: View {
                 }
             }
             .onEnded { _ in
-                if let i = dragNode, !dragMoved {
-                    Haptics.light()
-                    openName = model.names[i]
-                }
+                if let i = dragNode, !dragMoved { tapNode(i) }
                 if dragNode == nil { baseOffset = offset }
                 model.pinned = nil
                 dragBegan = false
@@ -255,6 +296,163 @@ struct OBGraphView: View {
         MagnificationGesture()
             .onChanged { v in scale = max(0.2, min(4, baseScale * v)) }
             .onEnded { _ in baseScale = scale }
+    }
+
+    // MARK: İşlemler
+    private func toggleSelectMode() {
+        Haptics.light()
+        selectMode.toggle()
+        if !selectMode {
+            selected = []
+            showPalette = false
+        }
+    }
+
+    private func linkSelected() {
+        guard selected.count >= 2 else { return }
+        let first = selected[0]
+        let others = Array(selected.dropFirst())
+        let text = store.readNote(first)
+        let new = OBLinkEdit.addingLinks(others, to: text)
+        if new != text { store.saveNote(first, new) }
+        Haptics.success()
+        model.load(store: store)
+    }
+
+    private func unlinkSelected() {
+        guard selected.count >= 2 else { return }
+        let first = selected[0]
+        let others = Array(selected.dropFirst())
+        let text = store.readNote(first)
+        let new = OBLinkEdit.removingLinks(to: others, from: text)
+        if new != text { store.saveNote(first, new) }
+        Haptics.success()
+        model.load(store: store)
+    }
+
+    private func applyColor(_ hex: String?) {
+        for name in selected {
+            let text = store.readNote(name)
+            if hex == nil && OBFrontmatter.graphColor(in: text) == nil { continue }
+            let new = OBFrontmatter.settingGraphColor(hex, in: text)
+            if new != text { store.saveNote(name, new) }
+        }
+        Haptics.success()
+        showPalette = false
+        model.load(store: store)
+    }
+
+    private func deleteSelected() {
+        for name in selected { store.trash(name) }
+        selected = []
+        Haptics.success()
+        model.load(store: store)
+    }
+
+    private func pressColor() {
+        if selected.isEmpty {
+            if !selectMode { toggleSelectMode() }
+        } else {
+            Haptics.light()
+            showPalette.toggle()
+        }
+    }
+
+    private func pressDelete() {
+        if selected.isEmpty {
+            if !selectMode { toggleSelectMode() }
+        } else {
+            showDelete = true
+        }
+    }
+
+    // MARK: Arayüz parçaları
+    private func toolButton(_ icon: String, active: Bool, dim: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(active ? accent : Color.white.opacity(0.12)))
+                .opacity(dim ? 0.45 : 1)
+        }
+    }
+
+    private var toolColumn: some View {
+        VStack(spacing: 10) {
+            toolButton("arrow.up.and.down.and.arrow.left.and.right", active: !selectMode) {
+                if selectMode { toggleSelectMode() }
+            }
+            toolButton("link", active: selectMode) { toggleSelectMode() }
+            toolButton("drop.fill", active: showPalette, dim: selected.isEmpty) { pressColor() }
+            toolButton("trash", active: false, dim: selected.isEmpty) { pressDelete() }
+            toolButton("arrow.up.left.and.down.right.magnifyingglass", active: false) {
+                Haptics.light()
+                model.alpha = 1
+                fit()
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 26).fill(Color.black.opacity(0.6)))
+        .padding(.trailing, 8)
+    }
+
+    private var topActions: some View {
+        VStack(spacing: 8) {
+            if selectMode && selected.isEmpty {
+                Text("Düğümlere dokunarak seç")
+                    .font(.caption).foregroundColor(.white.opacity(0.8))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+            if selectMode && selected.count == 1 {
+                Text("1 seçili · bağlamak için bir tane daha seç")
+                    .font(.caption).foregroundColor(.white.opacity(0.8))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+            if selectMode && selected.count >= 2 {
+                HStack(spacing: 10) {
+                    Button { linkSelected() } label: {
+                        Text("Bağla (\(selected.count))")
+                            .font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(Capsule().fill(accent))
+                    }
+                    Button { unlinkSelected() } label: {
+                        Text("Bağlantıyı kaldır")
+                            .font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.18)))
+                    }
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var palettePanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                Button { applyColor(nil) } label: {
+                    Text("Otomatik")
+                        .font(.caption.weight(.semibold)).foregroundColor(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                }
+                ForEach(colorChoices, id: \.self) { h in
+                    Button { applyColor(h) } label: {
+                        Circle().fill(hexColor(h)).frame(width: 30, height: 30)
+                            .overlay(Circle().stroke(Color.white.opacity(0.6), lineWidth: 1))
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(0.75)))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 
     private var legendBar: some View {
@@ -271,7 +469,7 @@ struct OBGraphView: View {
                     }.padding(.horizontal, 12)
                 }
             }
-            Text("\(model.names.count) not · \(model.links.count) bağlantı · dokun: aç · sürükle: taşı")
+            Text("\(model.names.count) not · \(model.links.count) bağlantı")
                 .font(.caption2).foregroundColor(.gray)
         }
         .padding(.vertical, 8)
@@ -279,18 +477,37 @@ struct OBGraphView: View {
         .background(Color.black.opacity(0.7))
     }
 
+    private var overlayUI: some View {
+        ZStack {
+            VStack {
+                topActions
+                Spacer()
+            }
+            HStack {
+                Spacer()
+                toolColumn
+            }
+            VStack(spacing: 0) {
+                Spacer()
+                if showPalette && !selected.isEmpty { palettePanel }
+                legendBar
+                Color.clear.frame(height: bottomInset)
+            }
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
                 canvasView(model.tick, geo.size)
+                    .contentShape(Rectangle())
+                    .gesture(panGesture(geo.size).simultaneously(with: zoomGesture))
                 if model.names.isEmpty {
                     Text("Henüz not yok.").foregroundColor(.gray)
                 }
-                VStack { Spacer(); legendBar }
+                overlayUI
             }
-            .contentShape(Rectangle())
-            .gesture(panGesture(geo.size).simultaneously(with: zoomGesture))
             .onAppear { viewSize = geo.size }
             .onChange(of: geo.size) { viewSize = $0 }
         }
@@ -315,6 +532,12 @@ struct OBGraphView: View {
                     if !didFit { didFit = true; fit() }
                 }
             }
+        }
+        .alert("Seçili notlar çöpe atılsın mı?", isPresented: $showDelete) {
+            Button("Çöpe at", role: .destructive) { deleteSelected() }
+            Button("Vazgeç", role: .cancel) {}
+        } message: {
+            Text("\(selected.count) not çöp kutusuna taşınacak.")
         }
         .background(
             NavigationLink(destination: Group { if let n = openName { OBEditorView(store: store, name: n) } },
