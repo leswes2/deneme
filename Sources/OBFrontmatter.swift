@@ -92,4 +92,77 @@ enum OBFrontmatter {
         let p = parse(text)
         return build(tags: tags, created: p.created ?? now(), extra: p.extra, body: p.body)
     }
+
+    // MARK: - Graf düğüm rengi ("graphcolor: #RRGGBB")
+
+    private static func isColorLine(_ l: String) -> Bool {
+        l.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("graphcolor:")
+    }
+
+    /// Notta kayıtlı graf rengini döndürür (yoksa nil).
+    static func graphColor(in text: String) -> String? {
+        let p = parse(text)
+        for l in p.extra where isColorLine(l) {
+            guard let c = l.firstIndex(of: ":") else { continue }
+            let v = String(l[l.index(after: c)...])
+                .trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            if !v.isEmpty { return v }
+        }
+        return nil
+    }
+
+    /// Graf rengini yazar; hex nil ise rengi kaldırır. Diğer alanlar korunur.
+    static func settingGraphColor(_ hex: String?, in text: String) -> String {
+        let p = parse(text)
+        var extra = p.extra.filter { !isColorLine($0) }
+        if let h = hex, !h.isEmpty { extra.append("graphcolor: \(h)") }
+        return build(tags: p.tags, created: p.created ?? now(), extra: extra, body: p.body)
+    }
+}
+
+// MARK: - Bağlantı ekleme / silme yardımcıları
+enum OBLinkEdit {
+    private static func pattern(_ name: String) -> String {
+        "\\[\\[" + NSRegularExpression.escapedPattern(for: name) + "(#[^\\]|]*)?(\\|[^\\]]*)?\\]\\]"
+    }
+
+    static func hasLink(to name: String, in text: String) -> Bool {
+        guard let re = try? NSRegularExpression(pattern: pattern(name), options: [.caseInsensitive]) else { return false }
+        let r = NSRange(text.startIndex..., in: text)
+        return re.firstMatch(in: text, options: [], range: r) != nil
+    }
+
+    /// Eksik olan [[Ad]] bağlantılarını notun sonuna ekler.
+    static func addingLinks(_ names: [String], to text: String) -> String {
+        var add = [String]()
+        for n in names where !hasLink(to: n, in: text) && !add.contains(n) { add.append(n) }
+        if add.isEmpty { return text }
+        var out = text
+        if !out.hasSuffix("\n") { out += "\n" }
+        for n in add { out += "[[\(n)]]\n" }
+        return out
+    }
+
+    /// [[Ad]] bağlantılarını siler; sadece bağlantıdan oluşan satır da kalkar.
+    static func removingLinks(to names: [String], from text: String) -> String {
+        var out = text
+        for n in names {
+            guard let re = try? NSRegularExpression(pattern: pattern(n), options: [.caseInsensitive]) else { continue }
+            var lines = [String]()
+            for line in out.components(separatedBy: "\n") {
+                let r = NSRange(line.startIndex..., in: line)
+                if re.firstMatch(in: line, options: [], range: r) != nil {
+                    let nl = re.stringByReplacingMatches(in: line, options: [], range: r, withTemplate: "")
+                    let tr = nl.trimmingCharacters(in: .whitespaces)
+                    if tr.isEmpty || tr == "-" || tr == "*" { continue }
+                    lines.append(nl)
+                } else {
+                    lines.append(line)
+                }
+            }
+            out = lines.joined(separator: "\n")
+        }
+        return out
+    }
 }
