@@ -240,6 +240,10 @@ struct OBCanvasView: View {
     @State private var lastTapID: String?
     @State private var lastTapTime = Date.distantPast
 
+    /// Alt eylem çubuğunu sekme çubuğunun üstüne almak için boşluk.
+    /// Hâlâ arkada kalıyorsa bu sayıyı büyüt (örn. 90).
+    private let bottomInset: CGFloat = 64
+
     init(store: OBVaultStore, name: String) {
         _store = ObservedObject(wrappedValue: store)
         self.name = name
@@ -728,6 +732,7 @@ struct OBCanvasView: View {
                     Spacer()
                     actionBar
                 }
+                .padding(.bottom, bottomInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
