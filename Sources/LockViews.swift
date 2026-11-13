@@ -10,10 +10,61 @@ struct ShakeEffect: GeometryEffect {
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.5 : 1) }
 }
+struct KeyPressStyle: ButtonStyle {
+    var accent: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay(Circle().fill(accent.opacity(configuration.isPressed ? 0.35 : 0)))
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
 struct PrivacyCover: View {
     var body: some View {
-        Color(.systemBackground).ignoresSafeArea()
-            .overlay(Image(systemName: "lock").font(.system(size: 28)).foregroundColor(.secondary))
+        Color.black.ignoresSafeArea()
+            .overlay(Image(systemName: "lock.fill").font(.system(size: 30)).foregroundColor(Color.white.opacity(0.45)))
+    }
+}
+
+// MARK: - Ortak görünüm parçaları
+struct LockBackground: View {
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    var body: some View {
+        ZStack {
+            Color.black
+            RadialGradient(gradient: Gradient(colors: [Color(hex: accentHex).opacity(0.28), Color.clear]),
+                           center: .top, startRadius: 10, endRadius: 420)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct LockGlyph: View {
+    var symbol = "lock.fill"
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    var body: some View {
+        let accent = Color(hex: accentHex)
+        return ZStack {
+            Circle()
+                .fill(RadialGradient(gradient: Gradient(colors: [accent.opacity(0.45), Color.clear]),
+                                     center: .center, startRadius: 4, endRadius: 70))
+                .frame(width: 140, height: 140)
+            Circle()
+                .fill(Color.white.opacity(0.06))
+                .frame(width: 72, height: 72)
+                .overlay(Circle().stroke(accent.opacity(0.7), lineWidth: 1.5))
+            Image(systemName: symbol)
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundColor(accent)
+        }
+        .frame(height: 110)
+    }
+}
+
+struct LockTitle: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.system(size: 24, weight: .bold, design: .rounded)).foregroundColor(.primary)
     }
 }
 
@@ -31,72 +82,109 @@ struct PinEntry: View {
     var onSubmit: () -> Void
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
 
+    private var accent: Color { Color(hex: accentHex) }
     private var dotCount: Int { min(maxLen, max(minLen, text.count)) }
+    private let keySize: CGFloat = 76
 
     var body: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 26) {
             dots
             keypad
             submitButton
         }
     }
+
     private var dots: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dotCount > 8 ? 9 : 14) {
             ForEach(0..<dotCount, id: \.self) { i in
-                Circle().fill(i < text.count ? Color.primary : Color.clear)
-                    .overlay(Circle().stroke(Color.primary.opacity(0.55), lineWidth: 1))
-                    .frame(width: 12, height: 12)
+                dot(filled: i < text.count)
             }
         }
-        .frame(height: 16)
+        .frame(height: 20)
         .modifier(ShakeEffect(shakes: CGFloat(shake)))
     }
+
+    private func dot(filled: Bool) -> some View {
+        Circle()
+            .fill(filled ? accent : Color.clear)
+            .overlay(Circle().stroke(filled ? accent : Color.primary.opacity(0.4), lineWidth: 1.5))
+            .frame(width: 13, height: 13)
+            .shadow(color: filled ? accent.opacity(0.8) : Color.clear, radius: 6)
+            .scaleEffect(filled ? 1.15 : 1)
+            .animation(Theme.spring, value: filled)
+    }
+
     private var keypad: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 16) {
             ForEach(0..<3, id: \.self) { r in
-                HStack(spacing: 10) {
+                HStack(spacing: 22) {
                     ForEach(1..<4, id: \.self) { c in key(String(r * 3 + c)) }
                 }
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 22) {
                 bioKey
                 key("0")
-                Button { if !text.isEmpty { text.removeLast() } } label: {
-                    Image(systemName: "delete.left").font(.system(size: 20)).foregroundColor(.primary).frame(maxWidth: .infinity, minHeight: 54)
-                }.buttonStyle(PressStyle()).disabled(disabled)
+                deleteKey
             }
         }
-        .frame(maxWidth: 300)
     }
+
+    private var deleteKey: some View {
+        Button {
+            if !text.isEmpty { text.removeLast(); Haptics.light() }
+        } label: {
+            Image(systemName: "delete.left")
+                .font(.system(size: 22))
+                .foregroundColor(.primary)
+                .frame(width: keySize, height: keySize)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(disabled)
+    }
+
     @ViewBuilder private var bioKey: some View {
         if let s = bioSymbol, let f = onBio {
             Button(action: f) {
-                Image(systemName: s).font(.system(size: 22)).foregroundColor(.primary).frame(maxWidth: .infinity, minHeight: 54)
-            }.buttonStyle(PressStyle())
+                Image(systemName: s)
+                    .font(.system(size: 26))
+                    .foregroundColor(accent)
+                    .frame(width: keySize, height: keySize)
+            }
+            .buttonStyle(PressStyle())
         } else {
-            Color.clear.frame(maxWidth: .infinity, minHeight: 54)
+            Color.clear.frame(width: keySize, height: keySize)
         }
     }
+
     private func key(_ d: String) -> some View {
         Button {
             guard text.count < maxLen else { return }
+            Haptics.light()
             text.append(d)
             if autoSubmit && text.count == maxLen { onSubmit() }
         } label: {
-            Text(d).font(.system(size: 26)).foregroundColor(.primary)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(Color(.secondarySystemFill)).cornerRadius(6)
+            Text(d)
+                .font(.system(size: 30, weight: .light))
+                .foregroundColor(.primary)
+                .frame(width: keySize, height: keySize)
+                .background(Circle().fill(Color.primary.opacity(0.09)))
         }
-        .buttonStyle(PressStyle()).disabled(disabled)
+        .buttonStyle(KeyPressStyle(accent: accent))
+        .disabled(disabled)
     }
+
     private var submitButton: some View {
         let ok = text.count >= minLen && !disabled
         return Button(action: onSubmit) {
-            Text(submitTitle).font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color(hex: accentHex).opacity(ok ? 1 : 0.35)).cornerRadius(6)
+            Text(submitTitle)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Capsule().fill(accent.opacity(ok ? 1 : 0.3)))
+                .shadow(color: accent.opacity(ok ? 0.45 : 0), radius: 10, y: 3)
         }
-        .disabled(!ok).frame(maxWidth: 300)
+        .disabled(!ok)
+        .frame(maxWidth: 270)
     }
 }
 
@@ -111,9 +199,10 @@ struct PinCreateFlow: View {
     @State private var shake = 0
 
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 20)
-            Text(confirming ? "PIN'i tekrar gir" : title).font(.title3.weight(.semibold))
+        VStack(spacing: 16) {
+            Spacer(minLength: 10)
+            LockGlyph(symbol: confirming ? "checkmark.shield.fill" : "lock.shield.fill")
+            LockTitle(text: confirming ? "PIN'i tekrar gir" : title)
             Text(msg.isEmpty ? (confirming ? "Aynı PIN'i yeniden gir." : "4–6 haneli bir PIN seç.") : msg)
                 .font(.footnote).foregroundColor(msg.isEmpty ? .secondary : .red)
                 .multilineTextAlignment(.center).frame(minHeight: 34)
@@ -145,23 +234,32 @@ struct RecoveryCodeView: View {
     @State private var saved = false
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
 
+    private var accent: Color { Color(hex: accentHex) }
     private var grouped: String {
         stride(from: 0, to: code.count, by: 4).map { i in String(code.dropFirst(i).prefix(4)) }.joined(separator: " ")
     }
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 20)
-            Text("Kurtarma kodu").font(.title3.weight(.semibold))
-            Text(grouped).font(.system(size: 26, weight: .medium, design: .monospaced))
-                .padding(.vertical, 14).padding(.horizontal, 18)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.5), lineWidth: 1))
+        VStack(spacing: 16) {
+            Spacer(minLength: 10)
+            LockGlyph(symbol: "key.fill")
+            LockTitle(text: "Kurtarma kodu")
+            Text(grouped)
+                .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                .foregroundColor(.primary)
+                .padding(.vertical, 16).padding(.horizontal, 18)
+                .background(RoundedRectangle(cornerRadius: 16).fill(Color.primary.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(accent.opacity(0.6), lineWidth: 1.5))
             Text("PIN'ini unutursan yeni PIN belirlemenin tek yolu bu kod. Bir kez gösterilir; güvenli bir yere yaz. Uygulama yalnızca hash'ini saklar.")
                 .font(.footnote).foregroundColor(.secondary).multilineTextAlignment(.center)
-            Toggle("Kodu not ettim", isOn: $saved).frame(maxWidth: 300)
+            Toggle("Kodu not ettim", isOn: $saved)
+                .toggleStyle(SwitchToggleStyle(tint: accent))
+                .frame(maxWidth: 300)
             Button(action: onDone) {
-                Text("Bitir").font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color(hex: accentHex).opacity(saved ? 1 : 0.35)).cornerRadius(6)
+                Text("Bitir")
+                    .font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Capsule().fill(accent.opacity(saved ? 1 : 0.3)))
+                    .shadow(color: accent.opacity(saved ? 0.45 : 0), radius: 10, y: 3)
             }
             .disabled(!saved).frame(maxWidth: 300)
             Spacer(minLength: 0)
@@ -177,7 +275,7 @@ struct SetupView: View {
     @State private var code = ""
     var body: some View {
         ZStack {
-            Color(.systemBackground).ignoresSafeArea()
+            LockBackground()
             if code.isEmpty {
                 PinCreateFlow(title: "PIN belirle") { p in pin = p; code = PinStore.newRecoveryCode() }.transition(.opacity)
             } else {
@@ -187,6 +285,7 @@ struct SetupView: View {
                 }.transition(.opacity)
             }
         }
+        .environment(\.colorScheme, .dark)
         .animation(Theme.spring, value: code)
     }
 }
@@ -213,9 +312,10 @@ struct LockView: View {
 
     var body: some View {
         ZStack {
-            Color(.systemBackground).ignoresSafeArea()
+            LockBackground()
             content
         }
+        .environment(\.colorScheme, .dark)
         .animation(Theme.spring, value: mode)
         .onReceive(tick) { _ in
             let r = PinStore.remaining()
@@ -255,30 +355,32 @@ struct LockView: View {
     private var lockText: String { String(format: "Çok fazla hatalı deneme. %d:%02d sonra tekrar dene.", remaining / 60, remaining % 60) }
 
     private var pinView: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 20)
-            Image(systemName: "lock").font(.system(size: 28))
-            Text("Kilitli").font(.title3.weight(.semibold))
+        VStack(spacing: 16) {
+            Spacer(minLength: 10)
+            LockGlyph(symbol: "lock.fill")
+            LockTitle(text: "Kilitli")
             Text(remaining > 0 ? lockText : (msg.isEmpty ? "PIN gir" : msg))
                 .font(.footnote).foregroundColor(remaining > 0 || !msg.isEmpty ? .red : .secondary)
                 .multilineTextAlignment(.center).frame(minHeight: 34)
             PinEntry(text: $pin, disabled: remaining > 0, shake: shake,
                      bioSymbol: (bioEnabled && bioAvail) ? Biometrics.symbol : nil, onBio: { runBio() }, submitTitle: "Aç", onSubmit: tryPin)
-            Button("PIN'imi unuttum") { msg = ""; pin = ""; mode = .recovery }.font(.footnote)
+            Button("PIN'imi unuttum") { msg = ""; pin = ""; mode = .recovery }
+                .font(.footnote).foregroundColor(.secondary)
             Spacer(minLength: 0)
         }
         .padding()
     }
     private var recoveryView: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 20)
-            Text("Kurtarma kodu").font(.title3.weight(.semibold))
+        VStack(spacing: 16) {
+            Spacer(minLength: 10)
+            LockGlyph(symbol: "key.fill")
+            LockTitle(text: "Kurtarma kodu")
             Text(remaining > 0 ? lockText : (msg.isEmpty ? "Kurulumda gösterilen 12 haneli kodu gir." : msg))
                 .font(.footnote).foregroundColor(remaining > 0 || !msg.isEmpty ? .red : .secondary)
                 .multilineTextAlignment(.center).frame(minHeight: 34)
             PinEntry(text: $code, maxLen: 12, minLen: 12, disabled: remaining > 0, shake: shake, submitTitle: "Doğrula", onSubmit: tryCode)
             Button("Kodum yok: tüm verileri sil ve sıfırla") { showWipe = true }.font(.footnote).foregroundColor(.red)
-            Button("Geri") { msg = ""; code = ""; mode = .pin }.font(.footnote)
+            Button("Geri") { msg = ""; code = ""; mode = .pin }.font(.footnote).foregroundColor(.secondary)
             Spacer(minLength: 0)
         }
         .padding()
