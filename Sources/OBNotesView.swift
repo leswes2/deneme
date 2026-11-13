@@ -33,6 +33,7 @@ struct OBNotesView: View {
     @State private var query = ""
     @State private var openName: String?
     @State private var showGraph = false
+    @State private var showCanvases = false
     @State private var confirmEmpty = false
     @State private var importMsg = ""
     @State private var showImportMsg = false
@@ -102,6 +103,7 @@ struct OBNotesView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
+                        Button { showCanvases = true } label: { Label("Canvas", systemImage: "square.grid.2x2") }
                         Button { mgr.lock() } label: {
                             Label(store.info.encrypted ? "Kilitle" : "Kasaları göster", systemImage: store.info.encrypted ? "lock" : "square.stack.3d.up")
                         }
@@ -134,6 +136,9 @@ struct OBNotesView: View {
             )
             .background(
                 NavigationLink(destination: OBGraphView(store: store), isActive: $showGraph) { EmptyView() }
+            )
+            .background(
+                NavigationLink(destination: OBCanvasListView(store: store), isActive: $showCanvases) { EmptyView() }
             )
         }
         .navigationViewStyle(.stack)
