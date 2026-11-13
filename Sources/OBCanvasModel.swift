@@ -29,11 +29,19 @@ struct OBCEdge: Identifiable {
     var color: String?
     var arrow = true
     var raw: [String: Any] = [:]
+
+    /// "straight" (düz), "elbow" (dirsekli), "curve" (eğri). raw içinde "obStyle" olarak saklanır.
+    var style: String { (raw["obStyle"] as? String) ?? "straight" }
 }
 
 struct OBEditTarget: Identifiable {
     let id: String
     let isEdge: Bool
+}
+
+struct OBCSnap {
+    var nodes: [OBCNode]
+    var edges: [OBCEdge]
 }
 
 func obSnap(_ v: CGFloat) -> CGFloat { (v / 20).rounded() * 20 }
@@ -55,12 +63,18 @@ func obCanvasColor(_ s: String?) -> Color? {
 final class OBCanvasModel: ObservableObject {
     @Published var nodes = [OBCNode]()
     @Published var edges = [OBCEdge]()
+    @Published private(set) var undoCount = 0
+    @Published private(set) var redoCount = 0
     let store: OBVaultStore
     let path: String
     private(set) var dirty = false
     private var saveWork: DispatchWorkItem?
     private var snippets = [String: String]()
     private var existing = Set<String>()
+    private var undoStack = [OBCSnap]()
+    private var redoStack = [OBCSnap]()
+    private var dragOrigins = [String: CGPoint]()
+    private var dragPrimary: String?
 
     init(store: OBVaultStore, name: String) {
         self.store = store
@@ -162,6 +176,42 @@ final class OBCanvasModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
     }
 
+    // MARK: Geri al / yinele
+    private func checkpoint() {
+        undoStack.append(OBCSnap(nodes: nodes, edges: edges))
+        if undoStack.count > 60 { undoStack.removeFirst() }
+        redoStack = []
+        undoCount = undoStack.count
+        redoCount = 0
+    }
+
+    private func dropCheckpoint() {
+        _ = undoStack.popLast()
+        undoCount = undoStack.count
+    }
+
+    func undo() {
+        guard let s = undoStack.popLast() else { return }
+        redoStack.append(OBCSnap(nodes: nodes, edges: edges))
+        nodes = s.nodes
+        edges = s.edges
+        undoCount = undoStack.count
+        redoCount = redoStack.count
+        refreshFiles()
+        touch()
+    }
+
+    func redo() {
+        guard let s = redoStack.popLast() else { return }
+        undoStack.append(OBCSnap(nodes: nodes, edges: edges))
+        nodes = s.nodes
+        edges = s.edges
+        undoCount = undoStack.count
+        redoCount = redoStack.count
+        refreshFiles()
+        touch()
+    }
+
     // MARK: Dosya kartları
     func fileName(_ f: String) -> String {
         var s = (f as NSString).lastPathComponent
@@ -202,6 +252,7 @@ final class OBCanvasModel: ObservableObject {
     }
 
     func addText(at p: CGPoint) -> String {
+        checkpoint()
         let n = OBCNode(id: newID(), type: "text", x: obSnap(p.x - 120), y: obSnap(p.y - 60), w: 240, h: 120)
         nodes.append(n)
         touch()
@@ -209,6 +260,7 @@ final class OBCanvasModel: ObservableObject {
     }
 
     func addFile(_ name: String, at p: CGPoint) -> String {
+        checkpoint()
         var n = OBCNode(id: newID(), type: "file", x: obSnap(p.x - 130), y: obSnap(p.y - 70), w: 260, h: 140)
         n.file = name + ".md"
         nodes.append(n)
@@ -217,25 +269,99 @@ final class OBCanvasModel: ObservableObject {
         return n.id
     }
 
-    func move(_ id: String, x: CGFloat, y: CGFloat) {
+    func addGroup(at p: CGPoint) -> String {
+        checkpoint()
+        var n = OBCNode(id: newID(), type: "group", x: obSnap(p.x - 200), y: obSnap(p.y - 140), w: 400, h: 280)
+        n.label = "Grup"
+        nodes.append(n)
+        touch()
+        return n.id
+    }
+
+    // Sürükleme: grup taşınınca içindeki kartlar da taşınır
+    func beginDrag(_ id: String) {
+        guard let n = node(id) else { return }
+        checkpoint()
+        dragPrimary = id
+        dragOrigins = [id: CGPoint(x: n.x, y: n.y)]
+        if n.isGroup {
+            let box = n.rect.insetBy(dx: -1, dy: -1)
+            for m in nodes where m.id != id && box.contains(m.rect) {
+                dragOrigins[m.id] = CGPoint(x: m.x, y: m.y)
+            }
+        }
+    }
+
+    func dragBy(dx: CGFloat, dy: CGFloat) {
+        guard let pid = dragPrimary, let o = dragOrigins[pid] else { return }
+        let sx = obSnap(o.x + dx) - o.x
+        let sy = obSnap(o.y + dy) - o.y
+        var arr = nodes
+        for i in arr.indices {
+            if let p = dragOrigins[arr[i].id] {
+                arr[i].x = p.x + sx
+                arr[i].y = p.y + sy
+            }
+        }
+        nodes = arr
+        touch()
+    }
+
+    func endDrag() {
+        dragOrigins = [:]
+        dragPrimary = nil
+    }
+
+    // Yeniden boyutlandırma
+    func beginResize() { checkpoint() }
+
+    func resize(_ id: String, w: CGFloat, h: CGFloat) {
         guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
-        if nodes[i].x == x && nodes[i].y == y { return }
-        nodes[i].x = x
-        nodes[i].y = y
+        nodes[i].w = max(80, obSnap(w))
+        nodes[i].h = max(40, obSnap(h))
         touch()
     }
 
     func deleteNode(_ id: String) {
+        checkpoint()
         nodes.removeAll { $0.id == id }
         edges.removeAll { $0.from == id || $0.to == id }
         touch()
     }
 
     func deleteEdge(_ id: String) {
+        checkpoint()
         edges.removeAll { $0.id == id }
         touch()
     }
 
+    // Renkler (1-6)
+    func setColor(_ id: String, _ c: String?, isEdge: Bool) {
+        checkpoint()
+        if isEdge {
+            if let i = edges.firstIndex(where: { $0.id == id }) { edges[i].color = c }
+        } else {
+            if let i = nodes.firstIndex(where: { $0.id == id }) { nodes[i].color = c }
+        }
+        touch()
+    }
+
+    // Ok türü: düz -> dirsekli -> eğri
+    func cycleStyle(_ id: String) {
+        guard let i = edges.firstIndex(where: { $0.id == id }) else { return }
+        checkpoint()
+        let order = ["straight", "elbow", "curve"]
+        let cur = order.firstIndex(of: edges[i].style) ?? 0
+        let next = order[(cur + 1) % 3]
+        if next == "straight" {
+            edges[i].raw.removeValue(forKey: "obStyle")
+        } else {
+            edges[i].raw["obStyle"] = next
+        }
+        touch()
+    }
+
+    // MARK: Geometri
     func anchor(_ n: OBCNode, _ side: String) -> CGPoint {
         switch side {
         case "top": return CGPoint(x: n.x + n.w / 2, y: n.y)
@@ -245,10 +371,16 @@ final class OBCanvasModel: ObservableObject {
         }
     }
 
-    /// En yakın kenarlardan ok ekler
-    func addEdge(from: String, to: String) {
-        guard let a = node(from), let b = node(to) else { return }
-        if edges.contains(where: { $0.from == from && $0.to == to }) { return }
+    private func dir(_ side: String) -> CGPoint {
+        switch side {
+        case "top": return CGPoint(x: 0, y: -1)
+        case "bottom": return CGPoint(x: 0, y: 1)
+        case "left": return CGPoint(x: -1, y: 0)
+        default: return CGPoint(x: 1, y: 0)
+        }
+    }
+
+    private func bestSides(_ a: OBCNode, _ b: OBCNode) -> (String, String) {
         let sides = ["top", "right", "bottom", "left"]
         var bestA = "right", bestB = "left"
         var bd = CGFloat.greatestFiniteMagnitude
@@ -260,8 +392,22 @@ final class OBCanvasModel: ObservableObject {
                 if d < bd { bd = d; bestA = s1; bestB = s2 }
             }
         }
-        edges.append(OBCEdge(id: newID(), from: from, to: to, fromSide: bestA, toSide: bestB))
-        touch()
+        return (bestA, bestB)
+    }
+
+    @discardableResult
+    private func insertEdge(from: String, to: String) -> Bool {
+        guard let a = node(from), let b = node(to), from != to else { return false }
+        if edges.contains(where: { $0.from == from && $0.to == to }) { return false }
+        let s = bestSides(a, b)
+        edges.append(OBCEdge(id: newID(), from: from, to: to, fromSide: s.0, toSide: s.1))
+        return true
+    }
+
+    /// En yakın kenarlardan ok ekler
+    func addEdge(from: String, to: String) {
+        checkpoint()
+        if insertEdge(from: from, to: to) { touch() } else { dropCheckpoint() }
     }
 
     func edgeEnds(_ e: OBCEdge) -> (CGPoint, CGPoint)? {
@@ -269,6 +415,243 @@ final class OBCanvasModel: ObservableObject {
         return (anchor(a, e.fromSide), anchor(b, e.toSide))
     }
 
+    /// Okun dünya koordinatlarındaki çizgi noktaları (düz / dirsekli / eğri)
+    func edgePolyline(_ e: OBCEdge) -> [CGPoint]? {
+        guard let ends = edgeEnds(e) else { return nil }
+        let p = ends.0
+        let q = ends.1
+        switch e.style {
+        case "elbow":
+            let h1 = (e.fromSide == "left" || e.fromSide == "right")
+            let h2 = (e.toSide == "left" || e.toSide == "right")
+            if h1 && h2 {
+                let mx = (p.x + q.x) / 2
+                return [p, CGPoint(x: mx, y: p.y), CGPoint(x: mx, y: q.y), q]
+            }
+            if !h1 && !h2 {
+                let my = (p.y + q.y) / 2
+                return [p, CGPoint(x: p.x, y: my), CGPoint(x: q.x, y: my), q]
+            }
+            if h1 { return [p, CGPoint(x: q.x, y: p.y), q] }
+            return [p, CGPoint(x: p.x, y: q.y), q]
+        case "curve":
+            let k = max(40, hypot(q.x - p.x, q.y - p.y) * 0.4)
+            let d1 = dir(e.fromSide)
+            let d2 = dir(e.toSide)
+            let c1 = CGPoint(x: p.x + d1.x * k, y: p.y + d1.y * k)
+            let c2 = CGPoint(x: q.x + d2.x * k, y: q.y + d2.y * k)
+            var pts = [CGPoint]()
+            for i in 0...24 {
+                let t = CGFloat(i) / 24
+                let u = 1 - t
+                let ka = u * u * u
+                let kb = 3 * u * u * t
+                let kc = 3 * u * t * t
+                let kd = t * t * t
+                let px = ka * p.x + kb * c1.x + kc * c2.x + kd * q.x
+                let py = ka * p.y + kb * c1.y + kc * c2.y + kd * q.y
+                pts.append(CGPoint(x: px, y: py))
+            }
+            return pts
+        default:
+            return [p, q]
+        }
+    }
+
+    // MARK: Otomatik düzenle (katmanlı, soldan sağa)
+    func autoLayout() {
+        let list = nodes.filter { !$0.isGroup }
+        let n = list.count
+        if n < 2 { return }
+        checkpoint()
+
+        var idx = [String: Int]()
+        for (i, m) in list.enumerated() { idx[m.id] = i }
+        var out = [[Int]](repeating: [], count: n)
+        for e in edges {
+            if let a = idx[e.from], let b = idx[e.to], a != b { out[a].append(b) }
+        }
+
+        let order = Array(0..<n).sorted { (a: Int, b: Int) -> Bool in
+            if list[a].y != list[b].y { return list[a].y < list[b].y }
+            return list[a].x < list[b].x
+        }
+
+        // döngüleri kır
+        var state = [Int](repeating: 0, count: n)
+        var fwd = [[Int]](repeating: [], count: n)
+        func visit(_ u: Int) {
+            state[u] = 1
+            for v in out[u] {
+                if state[v] == 1 { continue }
+                fwd[u].append(v)
+                if state[v] == 0 { visit(v) }
+            }
+            state[u] = 2
+        }
+        for u in order where state[u] == 0 { visit(u) }
+
+        // katmanlar
+        var layer = [Int](repeating: 0, count: n)
+        var changed = true
+        var rounds = 0
+        while changed && rounds <= n {
+            changed = false
+            rounds += 1
+            for u in 0..<n {
+                for v in fwd[u] where layer[v] < layer[u] + 1 {
+                    layer[v] = layer[u] + 1
+                    changed = true
+                }
+            }
+        }
+        var inc = [[Int]](repeating: [], count: n)
+        for u in 0..<n { for v in fwd[u] { inc[v].append(u) } }
+
+        // sütunlar
+        let maxL = layer.max() ?? 0
+        var cols = [[Int]](repeating: [], count: maxL + 1)
+        for i in order { cols[layer[i]].append(i) }
+        var rank = [Int](repeating: 0, count: n)
+        for col in cols {
+            for (r, i) in col.enumerated() { rank[i] = r }
+        }
+        if maxL >= 1 {
+            for l in 1...maxL {
+                var keyed = [(Int, Double)]()
+                for i in cols[l] {
+                    let ps = inc[i]
+                    if ps.isEmpty {
+                        keyed.append((i, Double(rank[i])))
+                    } else {
+                        var s = 0.0
+                        for p in ps { s += Double(rank[p]) }
+                        keyed.append((i, s / Double(ps.count)))
+                    }
+                }
+                keyed.sort { $0.1 < $1.1 }
+                cols[l] = keyed.map { $0.0 }
+                for (r, i) in cols[l].enumerated() { rank[i] = r }
+            }
+        }
+
+        // konumlar
+        let gapX: CGFloat = 100
+        let gapY: CGFloat = 40
+        var colX: CGFloat = 0
+        var newPos = [Int: CGPoint]()
+        for l in 0...maxL {
+            let col = cols[l]
+            var w: CGFloat = 0
+            var total: CGFloat = 0
+            for i in col {
+                w = max(w, list[i].w)
+                total += list[i].h
+            }
+            total += gapY * CGFloat(max(col.count - 1, 0))
+            var y = -total / 2
+            for i in col {
+                newPos[i] = CGPoint(x: colX, y: y)
+                y += list[i].h + gapY
+            }
+            colX += w + gapX
+        }
+
+        var oldBox = CGRect.null
+        for m in list { oldBox = oldBox.union(m.rect) }
+        var newBox = CGRect.null
+        for (i, p) in newPos {
+            newBox = newBox.union(CGRect(x: p.x, y: p.y, width: list[i].w, height: list[i].h))
+        }
+        let dx = oldBox.midX - newBox.midX
+        let dy = oldBox.midY - newBox.midY
+
+        var arr = nodes
+        for k in arr.indices {
+            if let i = idx[arr[k].id], let p = newPos[i] {
+                arr[k].x = obSnap(p.x + dx)
+                arr[k].y = obSnap(p.y + dy)
+            }
+        }
+        nodes = arr
+
+        var es = edges
+        for k in es.indices {
+            if let a = node(es[k].from), let b = node(es[k].to) {
+                let s = bestSides(a, b)
+                es[k].fromSide = s.0
+                es[k].toSide = s.1
+            }
+        }
+        edges = es
+        touch()
+    }
+
+    // MARK: [[wikilink]] bağı
+    private func wikiTargets(_ text: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: "\\[\\[([^\\]\\|#]+)") else { return [] }
+        let ns = text as NSString
+        var out = [String]()
+        let ms = re.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
+        for m in ms {
+            let s = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            if !s.isEmpty && !out.contains(s) { out.append(s) }
+        }
+        return out
+    }
+
+    /// Not kartının içindeki [[bağlantıları]] kart + ok olarak canvas'a getirir. Eklenen ok sayısını döner.
+    func addLinkedCards(for id: String) -> Int {
+        guard let src = node(id), src.type == "file",
+              let real = store.actualName(fileName(src.file)) else { return 0 }
+        let targets = wikiTargets(store.readNote(real))
+        checkpoint()
+        var made = 0
+        var y = src.y
+        for t in targets {
+            guard let name = store.actualName(t), !store.isTrashed(name), name != real else { continue }
+            var targetID: String?
+            for m in nodes where m.type == "file" {
+                if fileName(m.file).lowercased() == name.lowercased() { targetID = m.id; break }
+            }
+            if targetID == nil {
+                var nn = OBCNode(id: newID(), type: "file", x: obSnap(src.x + src.w + 80), y: obSnap(y), w: 240, h: 120)
+                nn.file = name + ".md"
+                nodes.append(nn)
+                y += 160
+                targetID = nn.id
+            }
+            if let tid = targetID, insertEdge(from: id, to: tid) { made += 1 }
+        }
+        if made == 0 {
+            dropCheckpoint()
+        } else {
+            touch()
+            refreshFiles()
+        }
+        return made
+    }
+
+    /// İki ucu da not kartı olan ok mu?
+    func edgeLinkable(_ e: OBCEdge) -> Bool {
+        guard let a = node(e.from), let b = node(e.to) else { return false }
+        return a.type == "file" && b.type == "file"
+    }
+
+    /// Kaynak notun içine [[Hedef]] bağlantısını yazar (yoksa ekler).
+    func writeLinkToNote(_ edgeID: String) -> Bool {
+        guard let e = edges.first(where: { $0.id == edgeID }), edgeLinkable(e),
+              let a = node(e.from), let b = node(e.to),
+              let src = store.actualName(fileName(a.file)),
+              let dst = store.actualName(fileName(b.file)), src != dst else { return false }
+        let text = store.readNote(src)
+        let new = OBLinkEdit.addingLinks([dst], to: text)
+        if new != text { store.saveNote(src, new) }
+        refreshFiles()
+        return true
+    }
+
+    // MARK: Metin
     func textFor(_ t: OBEditTarget) -> String {
         if t.isEdge { return edges.first { $0.id == t.id }?.label ?? "" }
         guard let n = node(t.id) else { return "" }
@@ -281,14 +664,19 @@ final class OBCanvasModel: ObservableObject {
 
     func setText(_ t: OBEditTarget, _ s: String) {
         if t.isEdge {
-            if let i = edges.firstIndex(where: { $0.id == t.id }) { edges[i].label = s; touch() }
+            if let i = edges.firstIndex(where: { $0.id == t.id }) {
+                checkpoint()
+                edges[i].label = s
+                touch()
+            }
             return
         }
         guard let i = nodes.firstIndex(where: { $0.id == t.id }) else { return }
+        if nodes[i].type == "file" { return }
+        checkpoint()
         switch nodes[i].type {
         case "group": nodes[i].label = s
         case "link": nodes[i].url = s
-        case "file": return
         default: nodes[i].text = s
         }
         touch()
