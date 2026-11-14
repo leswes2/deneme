@@ -30,7 +30,7 @@ struct DarkGitHubProView: View {
     private let accent = Color.red
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             ZStack {
                 bg.ignoresSafeArea()
                 ScrollView {
@@ -58,6 +58,7 @@ struct DarkGitHubProView: View {
                 }
             }
         }
+        .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
     }
 
