@@ -273,7 +273,7 @@ struct DarkGitHubView: View {
     @State private var sections: [OSINTSection] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             List {
                 Section {
                     TextField("Hedef GitHub Kullanıcı Adı", text: $username)
@@ -303,6 +303,7 @@ struct DarkGitHubView: View {
             }
             .navigationTitle("GitHub OSINT")
         }
+        .navigationViewStyle(.stack)
     }
 
     private func scan() async {
