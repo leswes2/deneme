@@ -68,6 +68,135 @@ private final class LSPModel: ObservableObject {
     }
 }
 
+// MARK: - Detay kartı
+
+private struct LSPDetailView: View {
+    let result: LWSResult
+    @State private var note = ""
+    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                LSPTheme.bg.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Text("BULUNDU")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(Color.black)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(LSPTheme.found)
+                                .cornerRadius(6)
+                            Text(result.category)
+                                .font(.system(size: 12))
+                                .foregroundColor(LSPTheme.accent)
+                            Spacer()
+                        }
+
+                        ForEach(Array(result.details.enumerated()), id: \.offset) { item in
+                            fieldBox(item.element.0, item.element.1)
+                        }
+
+                        Text("Bir alana basılı tutarak kopyalayabilirsin.")
+                            .font(.system(size: 11))
+                            .foregroundColor(LSPTheme.sub)
+
+                        if !note.isEmpty {
+                            Text(note)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(LSPTheme.accent)
+                        }
+
+                        Button(action: { copyAll() }) {
+                            Text("Hepsini kopyala")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(Color.black)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(LSPTheme.accent)
+                                .cornerRadius(12)
+                        }
+
+                        Button(action: { openProfile() }) {
+                            Text("Profili aç")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(Color.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(LSPTheme.card)
+                                .cornerRadius(12)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .stroke(LSPTheme.line, lineWidth: 1)
+                                )
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationBarTitle(result.name, displayMode: .inline)
+            .navigationBarItems(trailing: Button(action: {
+                presentationMode.wrappedValue.dismiss()
+            }) {
+                Text("Kapat")
+                    .foregroundColor(LSPTheme.accent)
+            })
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func fieldBox(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(LSPTheme.sub)
+            Text(value)
+                .font(.system(size: 15))
+                .foregroundColor(Color.white)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LSPTheme.card)
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(LSPTheme.line, lineWidth: 1)
+        )
+        .contextMenu {
+            Button(action: { copy(value, title + " kopyalandı") }) {
+                Text("Kopyala")
+            }
+        }
+    }
+
+    private func copy(_ text: String, _ message: String) {
+        UIPasteboard.general.string = text
+        note = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            note = ""
+        }
+    }
+
+    private func copyAll() {
+        var lines: [String] = []
+        lines.append(result.name)
+        lines.append("Link: " + result.link)
+        for d in result.details {
+            lines.append(d.0 + ": " + d.1)
+        }
+        copy(lines.joined(separator: "\n"), "Hepsi kopyalandı")
+    }
+
+    private func openProfile() {
+        if let u = URL(string: result.link) {
+            openURL(u)
+        }
+    }
+}
+
 // MARK: - Ana ekran
 
 struct DarkLeswesProView: View {
@@ -77,6 +206,7 @@ struct DarkLeswesProView: View {
     @State private var stateFilter: LSPStateFilter = .all
     @State private var gridMode = true
     @State private var copiedNote = ""
+    @State private var selected: LWSResult? = nil
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -102,6 +232,9 @@ struct DarkLeswesProView: View {
                 }
                 .padding(16)
             }
+        }
+        .sheet(item: $selected) { r in
+            LSPDetailView(result: r)
         }
     }
 
@@ -377,10 +510,27 @@ struct DarkLeswesProView: View {
             .cornerRadius(6)
     }
 
+    private func dataTag() -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: "person.text.rectangle")
+                .font(.system(size: 10, weight: .bold))
+            Text("VERİ")
+                .font(.system(size: 10, weight: .bold))
+        }
+        .foregroundColor(Color.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color(red: 0.25, green: 0.45, blue: 0.95))
+        .cornerRadius(6)
+    }
+
     private func cardView(_ r: LWSResult) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 6) {
                 badge(r.state)
+                if r.hasDetails {
+                    dataTag()
+                }
                 Spacer()
             }
             Text(r.name)
@@ -404,7 +554,7 @@ struct DarkLeswesProView: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(stateColor(r.state).opacity(0.5), lineWidth: 1)
         )
-        .onTapGesture { openLink(r.link) }
+        .onTapGesture { tapped(r) }
         .contextMenu { menu(r) }
     }
 
@@ -423,6 +573,9 @@ struct DarkLeswesProView: View {
                     .lineLimit(2)
             }
             Spacer()
+            if r.hasDetails {
+                dataTag()
+            }
             badge(r.state)
         }
         .padding(12)
@@ -432,7 +585,7 @@ struct DarkLeswesProView: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(LSPTheme.line, lineWidth: 1)
         )
-        .onTapGesture { openLink(r.link) }
+        .onTapGesture { tapped(r) }
         .contextMenu { menu(r) }
     }
 
@@ -451,6 +604,14 @@ struct DarkLeswesProView: View {
     }
 
     // MARK: Eylemler
+
+    private func tapped(_ r: LWSResult) {
+        if r.state == .found && r.hasDetails {
+            selected = r
+        } else {
+            openLink(r.link)
+        }
+    }
 
     private func startScan() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -477,12 +638,19 @@ struct DarkLeswesProView: View {
     private func copyFound() {
         var lines: [String] = []
         for r in model.results where r.state == .found {
-            lines.append(r.name + ": " + r.link)
+            var line = r.name + ": " + r.link
+            if !r.uid.isEmpty {
+                line += " | UID: " + r.uid
+            }
+            if !r.bio.isEmpty {
+                line += " | Bio: " + r.bio
+            }
+            lines.append(line)
         }
         if lines.isEmpty {
             copyText("", "Bulunan profil yok")
             return
         }
-        copyText(lines.joined(separator: "\n"), "\(lines.count) link kopyalandı")
+        copyText(lines.joined(separator: "\n"), "\(lines.count) profil kopyalandı")
     }
 }
