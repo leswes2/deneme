@@ -8,7 +8,8 @@ struct OSINTTool: Identifiable {
 }
 
 private let osintTools: [OSINTTool] = [
-    OSINTTool(id: "github", title: "GitHub", subtitle: "Kullanıcı adı taraması", icon: "person.crop.circle")
+    OSINTTool(id: "github", title: "GitHub", subtitle: "Kullanıcı adı taraması", icon: "person.crop.circle"),
+    OSINTTool(id: "youtube", title: "YouTube", subtitle: "Kanal ve video analizi", icon: "play.rectangle")
 ]
 
 struct OSINTHubView: View {
@@ -85,6 +86,7 @@ struct OSINTHubView: View {
     private func toolView(_ id: String) -> some View {
         switch id {
         case "github": DarkGitHubProView()
+        case "youtube": DarkYouTubeProView()
         default: EmptyView()
         }
     }
