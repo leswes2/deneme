@@ -9,7 +9,8 @@ struct OSINTTool: Identifiable {
 
 private let osintTools: [OSINTTool] = [
     OSINTTool(id: "github", title: "GitHub", subtitle: "Kullanıcı adı taraması", icon: "person.crop.circle"),
-    OSINTTool(id: "youtube", title: "YouTube", subtitle: "Kanal ve video analizi", icon: "play.rectangle")
+    OSINTTool(id: "youtube", title: "YouTube", subtitle: "Kanal ve video analizi", icon: "play.rectangle"),
+    OSINTTool(id: "roblox", title: "Roblox", subtitle: "Oyuncu profili ve envanter", icon: "gamecontroller")
 ]
 
 struct OSINTHubView: View {
@@ -87,6 +88,7 @@ struct OSINTHubView: View {
         switch id {
         case "github": DarkGitHubProView()
         case "youtube": DarkYouTubeProView()
+        case "roblox": DarkRobloxProView()
         default: EmptyView()
         }
     }
