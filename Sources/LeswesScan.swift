@@ -44,6 +44,13 @@ struct LWSSite {
         self.bad = bad
     }
 
+    /// Türkçe harf gibi karakterleri adres için güvenli hale getirir
+    static func encode(_ s: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.insert(charactersIn: "#%[]")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
+    }
+
     func apiURL(_ user: String) -> String {
         return url.replacingOccurrences(of: "{}", with: user)
     }
@@ -54,7 +61,8 @@ struct LWSSite {
     }
 
     func profileURL(_ user: String) -> String {
-        return (link ?? url).replacingOccurrences(of: "{}", with: user)
+        let raw = (link ?? url).replacingOccurrences(of: "{}", with: user)
+        return LWSSite.encode(raw)
     }
 
     /// Adres bir API/JSON ucu gibi görünüyorsa true
@@ -77,6 +85,33 @@ struct LWSResult: Identifiable {
     let state: LWSState
     let note: String
     let link: String
+    // Profil verileri (bulunamazsa boş kalır)
+    var uid: String = ""
+    var handle: String = ""
+    var display: String = ""
+    var bio: String = ""
+    var avatar: String = ""
+    var followers: String = ""
+    var created: String = ""
+    var location: String = ""
+
+    /// Dolu olan alanlar (başlık, değer)
+    var details: [(String, String)] {
+        var list: [(String, String)] = []
+        if !uid.isEmpty { list.append(("UID / ID", uid)) }
+        if !handle.isEmpty { list.append(("Kullanıcı adı", handle)) }
+        if !display.isEmpty { list.append(("Görünen ad", display)) }
+        if !bio.isEmpty { list.append(("Bio", bio)) }
+        if !followers.isEmpty { list.append(("Takipçi", followers)) }
+        if !created.isEmpty { list.append(("Kayıt tarihi", created)) }
+        if !location.isEmpty { list.append(("Konum", location)) }
+        if !avatar.isEmpty { list.append(("Avatar", avatar)) }
+        return list
+    }
+
+    var hasDetails: Bool {
+        return !details.isEmpty
+    }
 }
 
 enum LWSError: LocalizedError {
@@ -90,7 +125,7 @@ enum LWSError: LocalizedError {
     }
 }
 
-// MARK: - Site listesi (138)
+// MARK: - Site listesi
 
 private let lwsSosyal: [LWSSite] = [
     LWSSite("Instagram", "Sosyal", "https://www.instagram.com/{}/",
@@ -133,8 +168,6 @@ private let lwsSosyal: [LWSSite] = [
             200, "<link rel=\"canonical\" href=\"", 404, "<title>Unknown Journal", bad: "."),
     LWSSite("OK.ru", "Sosyal", "https://ok.ru/{}",
             200, "| OK", 404, "class=\"p404_t"),
-
-    // --- Yeni ---
     LWSSite("Mastodon (mstdn.social)", "Sosyal", "https://mstdn.social/@{}",
             200, "profile:username", 404, "The page you are looking for isn't here."),
     LWSSite("Mastodon (infosec.exchange)", "Sosyal", "https://infosec.exchange/@{}",
@@ -156,8 +189,9 @@ private let lwsSosyal: [LWSSite] = [
 private let lwsMedya: [LWSSite] = [
     LWSSite("YouTube", "Medya", "https://www.youtube.com/@{}",
             200, "canonicalBaseUrl", 404, "<title>404 Not Found</title>"),
+    // Twitch: 204 = isim alınmış, 200 = boş. Yön ters çıkarsa kontrol ismi "Belirsiz" der.
     LWSSite("Twitch", "Medya", "https://passport.twitch.tv/usernames/{}",
-            200, "", 204, "", link: "https://www.twitch.tv/{}"),
+            204, "", 200, "", link: "https://www.twitch.tv/{}"),
     LWSSite("Vimeo", "Medya", "https://vimeo.com/{}",
             200, "og:type", 404, "VimeUhOh"),
     LWSSite("SoundCloud", "Medya", "https://soundcloud.com/{}",
@@ -193,8 +227,6 @@ private let lwsMedya: [LWSSite] = [
             200, "href=https://rumble.com/user/", 404, "404 error, this page does not exist"),
     LWSSite("Spotify", "Medya", "https://open.spotify.com/user/{}",
             200, "content=\"profile\"", 404, "Page not found"),
-
-    // --- Yeni ---
     LWSSite("Kick", "Medya", "https://kick.com/api/v2/channels/{}",
             200, "\"slug\":", 404, "", link: "https://kick.com/{}"),
     LWSSite("Giphy", "Medya", "https://giphy.com/channel/{}",
@@ -249,8 +281,6 @@ private let lwsOyun: [LWSSite] = [
     LWSSite("RuneScape", "Oyun", "https://apps.runescape.com/runemetrics/profile/profile?user={}",
             200, "\"name\":", 200, "\"error\":\"NO_PROFILE\"",
             link: "https://apps.runescape.com/runemetrics/app/overview/player/{}"),
-
-    // --- Yeni ---
     LWSSite("Warframe Market", "Oyun", "https://api.warframe.market/v1/profile/{}",
             200, "\"profile\":", 404, "\"error\"", link: "https://warframe.market/profile/{}"),
     LWSSite("GameSpot", "Oyun", "https://www.gamespot.com/profile/{}/",
@@ -310,8 +340,6 @@ private let lwsYazilim: [LWSSite] = [
             200, "\"id\":", 404, "<h1>Oh no! 404!</h1>", link: "https://trello.com/{}"),
     LWSSite("Lobsters", "Yazılım", "https://lobste.rs/u/{}",
             200, "Joined", 404, "The resource you requested was not found, or the story has been deleted."),
-
-    // --- Yeni ---
     LWSSite("Gitee", "Yazılım", "https://gitee.com/{}",
             200, "", 404, ""),
     LWSSite("SourceHut", "Yazılım", "https://sr.ht/~{}/",
@@ -397,8 +425,6 @@ private let lwsDiger: [LWSSite] = [
             link: "https://www.instructables.com/member/{}/"),
     LWSSite("OpenStreetMap", "Diğer", "https://www.openstreetmap.org/user/{}",
             200, "Mapper since:", 404, "does not exist"),
-
-    // --- Yeni ---
     LWSSite("Wikipedia (EN)", "Diğer",
             "https://en.wikipedia.org/w/api.php?action=query&list=users&ususers={}&format=json",
             200, "\"userid\":", 200, "\"missing\"", link: "https://en.wikipedia.org/wiki/User:{}"),
@@ -420,7 +446,201 @@ private let lwsDiger: [LWSSite] = [
             200, "", 404, "")
 ]
 
-let lwsSites: [LWSSite] = lwsSosyal + lwsMedya + lwsOyun + lwsYazilim + lwsDiger
+/// Eski + ek siteler. Aynı isim iki kez varsa ilki kalır.
+let lwsSites: [LWSSite] = {
+    var all: [LWSSite] = lwsSosyal
+    all += lwsMedya
+    all += lwsOyun
+    all += lwsYazilim
+    all += lwsDiger
+    all += lwsSitesExtra
+    var out: [LWSSite] = []
+    var seen = Set<String>()
+    for s in all {
+        if seen.contains(s.name) { continue }
+        seen.insert(s.name)
+        out.append(s)
+    }
+    return out
+}()
+
+// MARK: - Profil verisi kuralları
+
+/// map: alan -> "yol1|yol2" (JSON yolu, nokta ile; dizi için sayı: data.0.id)
+/// Alanlar: uid, handle, display, bio, avatar, followers, created, location
+private struct LWSInfo {
+    var url: String = ""      // boş = tarama cevabını kullan
+    var post: String = ""
+    var html: Bool = false
+    var map: [String: String] = [:]
+}
+
+private func lwsBuildInfoRules() -> [String: LWSInfo] {
+    var d: [String: LWSInfo] = [:]
+
+    d["GitHub"] = LWSInfo(url: "https://api.github.com/users/{}", map: [
+        "uid": "id", "handle": "login", "display": "name", "bio": "bio",
+        "avatar": "avatar_url", "followers": "followers", "created": "created_at", "location": "location"])
+
+    d["Reddit"] = LWSInfo(url: "https://www.reddit.com/user/{}/about.json", map: [
+        "uid": "data.id", "handle": "data.name", "display": "data.subreddit.title",
+        "bio": "data.subreddit.public_description", "avatar": "data.icon_img", "created": "data.created_utc"])
+
+    d["Chess.com"] = LWSInfo(map: [
+        "uid": "player_id", "handle": "username", "display": "name", "avatar": "avatar",
+        "followers": "followers", "created": "joined", "location": "location"])
+
+    d["Dev.to"] = LWSInfo(map: [
+        "uid": "id", "handle": "username", "display": "name", "bio": "summary",
+        "avatar": "profile_image", "created": "joined_at", "location": "location"])
+
+    d["Codeforces"] = LWSInfo(map: [
+        "handle": "result.0.handle", "display": "result.0.firstName", "avatar": "result.0.titlePhoto",
+        "created": "result.0.registrationTimeSeconds", "location": "result.0.country"])
+
+    d["Keybase"] = LWSInfo(map: [
+        "uid": "them.0.id", "handle": "them.0.basics.username", "display": "them.0.profile.full_name",
+        "bio": "them.0.profile.bio", "location": "them.0.profile.location", "created": "them.0.basics.ctime"])
+
+    d["Bluesky"] = LWSInfo(map: [
+        "uid": "did", "handle": "handle", "display": "displayName", "bio": "description",
+        "avatar": "avatar", "followers": "followersCount", "created": "createdAt"])
+
+    d["Lichess"] = LWSInfo(url: "https://lichess.org/api/user/{}", map: [
+        "uid": "id", "handle": "username", "display": "profile.firstName", "bio": "profile.bio",
+        "location": "profile.location", "created": "createdAt", "followers": "nbFollowers"])
+
+    d["Docker Hub"] = LWSInfo(map: [
+        "uid": "id", "handle": "username", "display": "full_name", "location": "location",
+        "created": "date_joined", "avatar": "gravatar_url"])
+
+    let giteaMap: [String: String] = [
+        "uid": "id", "handle": "login", "display": "full_name", "bio": "description",
+        "avatar": "avatar_url", "followers": "followers_count", "created": "created", "location": "location"]
+    d["Codeberg"] = LWSInfo(map: giteaMap)
+    d["Gitea.com"] = LWSInfo(map: giteaMap)
+
+    d["Hacker News"] = LWSInfo(map: [
+        "uid": "id", "handle": "id", "bio": "about", "created": "created"])
+
+    d["Gravatar"] = LWSInfo(map: [
+        "uid": "entry.0.id", "handle": "entry.0.preferredUsername", "display": "entry.0.displayName",
+        "bio": "entry.0.aboutMe", "avatar": "entry.0.thumbnailUrl", "location": "entry.0.currentLocation"])
+
+    d["Wattpad"] = LWSInfo(map: [
+        "handle": "username", "display": "name", "bio": "description", "avatar": "avatar",
+        "followers": "numFollowers", "created": "createDate", "location": "location"])
+
+    d["Kitsu"] = LWSInfo(map: [
+        "uid": "data.0.id", "handle": "data.0.attributes.slug", "display": "data.0.attributes.name",
+        "bio": "data.0.attributes.about", "avatar": "data.0.attributes.avatar.original",
+        "followers": "data.0.attributes.followersCount", "created": "data.0.attributes.createdAt",
+        "location": "data.0.attributes.location"])
+
+    d["Mixcloud"] = LWSInfo(map: [
+        "handle": "username", "display": "name", "bio": "biog", "avatar": "pictures.large",
+        "followers": "follower_count", "created": "created_time", "location": "city"])
+
+    d["Discogs"] = LWSInfo(map: [
+        "uid": "id", "handle": "username", "display": "name", "bio": "profile",
+        "avatar": "avatar_url", "created": "registered", "location": "location"])
+
+    d["Dailymotion"] = LWSInfo(
+        url: "https://api.dailymotion.com/user/{}?fields=id,username,screenname,description,avatar_240_url,followers_total,created_time",
+        map: ["uid": "id", "handle": "username", "display": "screenname", "bio": "description",
+              "avatar": "avatar_240_url", "followers": "followers_total", "created": "created_time"])
+
+    d["Scratch"] = LWSInfo(url: "https://api.scratch.mit.edu/users/{}", map: [
+        "uid": "id", "handle": "username", "bio": "profile.bio", "avatar": "profile.images.90x90",
+        "created": "history.joined", "location": "profile.country"])
+
+    d["Substack"] = LWSInfo(map: [
+        "uid": "id", "handle": "handle", "display": "name", "bio": "bio", "avatar": "photo_url"])
+
+    d["Duolingo"] = LWSInfo(map: [
+        "uid": "users.0.id", "handle": "users.0.username", "display": "users.0.name",
+        "bio": "users.0.bio", "avatar": "users.0.picture"])
+
+    d["TikTok"] = LWSInfo(map: [
+        "handle": "author_unique_id", "display": "author_name"])
+
+    d["Minecraft"] = LWSInfo(map: [
+        "uid": "data.player.id", "handle": "data.player.username", "avatar": "data.player.avatar"])
+
+    d["Roblox"] = LWSInfo(
+        url: "https://users.roblox.com/v1/usernames/users",
+        post: "{\"usernames\":[\"{}\"],\"excludeBannedUsers\":false}",
+        map: ["uid": "data.0.id", "handle": "data.0.name", "display": "data.0.displayName"])
+
+    d["AniList"] = LWSInfo(
+        url: "https://graphql.anilist.co/",
+        post: "{\"query\":\"query($n:String){User(name:$n){id name about avatar{large} createdAt}}\",\"variables\":{\"n\":\"{}\"}}",
+        map: ["uid": "data.User.id", "handle": "data.User.name", "bio": "data.User.about",
+              "avatar": "data.User.avatar.large", "created": "data.User.createdAt"])
+
+    d["Twitch"] = LWSInfo(url: "https://www.twitch.tv/{}", html: true)
+
+    d["Misskey.io"] = LWSInfo(map: [
+        "uid": "id", "handle": "username", "display": "name", "bio": "description",
+        "avatar": "avatarUrl", "followers": "followersCount", "created": "createdAt", "location": "location"])
+
+    d["Imgur"] = LWSInfo(map: [
+        "uid": "id", "handle": "username", "bio": "bio", "avatar": "avatar_url", "created": "created_at"])
+
+    d["Shikimori"] = LWSInfo(map: [
+        "uid": "id", "handle": "nickname", "avatar": "image.x160", "bio": "about"])
+
+    d["freeCodeCamp"] = LWSInfo(map: [:])
+
+    // Mastodon sunucuları
+    let mastodonHosts: [(String, String)] = [
+        ("Mastodon", "mastodon.social"),
+        ("Mastodon (mstdn.social)", "mstdn.social"),
+        ("Mastodon (infosec.exchange)", "infosec.exchange"),
+        ("Mastodon (fosstodon.org)", "fosstodon.org"),
+        ("Mastodon (hachyderm.io)", "hachyderm.io"),
+        ("Mastodon (mas.to)", "mas.to"),
+        ("Mastodon (mastodon.online)", "mastodon.online")
+    ]
+    for h in mastodonHosts {
+        d[h.0] = LWSInfo(url: "https://" + h.1 + "/api/v1/accounts/lookup?acct={}", map: [
+            "uid": "id", "handle": "username", "display": "display_name", "bio": "note",
+            "avatar": "avatar", "followers": "followers_count", "created": "created_at"])
+    }
+
+    // Lemmy sunucuları
+    let lemmyNames = ["Lemmy (lemmy.world)", "Lemmy (lemmy.ml)", "Lemmy (beehaw.org)", "Lemmy (programming.dev)"]
+    for n in lemmyNames {
+        d[n] = LWSInfo(map: [
+            "uid": "person_view.person.id", "handle": "person_view.person.name",
+            "display": "person_view.person.display_name", "bio": "person_view.person.bio",
+            "avatar": "person_view.person.avatar", "created": "person_view.person.published"])
+    }
+
+    // Vikipedi sürümleri
+    let wikiNames = ["Wikipedia (EN)", "Wikipedia (TR)", "Wikipedia (DE)", "Wikipedia (FR)",
+                     "Wikipedia (ES)", "Wikipedia (RU)", "Wikimedia Commons", "Wikidata"]
+    for n in wikiNames {
+        d[n] = LWSInfo(map: [
+            "uid": "query.users.0.userid", "handle": "query.users.0.name",
+            "created": "query.users.0.registration"])
+    }
+
+    // Discourse forumları
+    let discourseNames = ["Discourse Meta", "OpenAI Community", "Rust Users Forum", "Hugging Face Forum",
+                          "Arduino Forum", "Home Assistant Forum", "Python Discuss", "Mozilla Discourse",
+                          "Cloudflare Community", "Ubuntu Discourse", "Obsidian Forum", "freeCodeCamp Forum",
+                          "PyTorch Forum", "Kubernetes Discuss", "NixOS Discourse", "Letsencrypt Forum",
+                          "rclone Forum"]
+    for n in discourseNames {
+        d[n] = LWSInfo(map: [
+            "uid": "user.id", "handle": "user.username", "display": "user.name",
+            "bio": "user.bio_raw", "created": "user.created_at", "location": "user.location"])
+    }
+    return d
+}
+
+private let lwsInfoRules: [String: LWSInfo] = lwsBuildInfoRules()
 
 // MARK: - Yönlendirmeleri takip ETME (profil kontrolü için gerekli)
 
@@ -497,6 +717,9 @@ final class LeswesScan: @unchecked Sendable {
         "cf-browser-verification",
         "unusual traffic from your computer",
         "<title>access denied",
+        "<title>403 forbidden",
+        "<title>too many requests",
+        "<title>error 1015",
         "verify you are human"
     ]
 
@@ -544,7 +767,7 @@ final class LeswesScan: @unchecked Sendable {
 
     // MARK: İstek
 
-    private func makeRequest(_ site: LWSSite, _ url: URL, _ name: String) -> URLRequest {
+    private func makeRequest(_ site: LWSSite, _ url: URL, _ postBody: String?, _ api: Bool) -> URLRequest {
         var req = URLRequest(url: url)
         req.timeoutInterval = 9
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -558,7 +781,7 @@ final class LeswesScan: @unchecked Sendable {
             req.setValue(h.1, forHTTPHeaderField: h.0)
         }
 
-        if site.isAPI {
+        if api {
             req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         } else {
             req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -570,7 +793,7 @@ final class LeswesScan: @unchecked Sendable {
             req.setValue("?1", forHTTPHeaderField: "Sec-Fetch-User")
         }
 
-        if let body = site.postBody(name) {
+        if let body = postBody {
             req.httpMethod = "POST"
             req.httpBody = body.data(using: .utf8)
             req.setValue(site.form ? "application/x-www-form-urlencoded" : "application/json",
@@ -587,16 +810,17 @@ final class LeswesScan: @unchecked Sendable {
         return req
     }
 
-    private func fetch(_ session: URLSession, _ site: LWSSite, _ name: String) async -> (Int, String)? {
-        guard let url = URL(string: site.apiURL(name)) else { return nil }
-        for attempt in 0..<3 {
+    private func fetchRaw(_ session: URLSession, _ site: LWSSite, _ urlString: String,
+                          _ postBody: String?, _ api: Bool, _ attempts: Int) async -> (Int, String)? {
+        guard let url = URL(string: LWSSite.encode(urlString)) else { return nil }
+        for attempt in 0..<attempts {
             if Task.isCancelled { return nil }
-            let req = makeRequest(site, url, name)
+            let req = makeRequest(site, url, postBody, api)
             do {
                 let (data, resp) = try await session.data(for: req)
                 let http = resp as? HTTPURLResponse
                 let code = http?.statusCode ?? 0
-                if (code == 429 || code >= 500) && attempt < 2 {
+                if (code == 429 || code >= 500) && attempt < attempts - 1 {
                     var wait: UInt64 = 1_200_000_000 * UInt64(attempt + 1)
                     if let ra = http?.value(forHTTPHeaderField: "Retry-After"), let secs = Double(ra) {
                         wait = UInt64(min(max(secs, 0.5), 4.0) * 1_000_000_000)
@@ -604,15 +828,19 @@ final class LeswesScan: @unchecked Sendable {
                     try? await Task.sleep(nanoseconds: wait)
                     continue
                 }
-                let text = String(decoding: data.prefix(400_000), as: UTF8.self)
+                let text = String(decoding: data.prefix(300_000), as: UTF8.self)
                 return (code, text)
             } catch {
-                if attempt < 2 {
+                if attempt < attempts - 1 {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
             }
         }
         return nil
+    }
+
+    private func fetch(_ session: URLSession, _ site: LWSSite, _ name: String) async -> (Int, String)? {
+        return await fetchRaw(session, site, site.apiURL(name), site.postBody(name), site.isAPI, 3)
     }
 
     // MARK: Karar
@@ -660,11 +888,255 @@ final class LeswesScan: @unchecked Sendable {
         return LWSResult(name: site.name, category: site.category, state: .unknown, note: note, link: link)
     }
 
-    private func check(_ session: URLSession, _ site: LWSSite, user: String, control: String) async -> LWSResult {
-        let link = site.profileURL(user)
-        if Task.isCancelled {
-            return unknownResult(site, link, "Tarama iptal edildi")
+    // MARK: Profil verisi çıkarma
+
+    private static let fieldKeys: [String] = ["uid", "handle", "display", "bio", "avatar", "followers", "created", "location"]
+
+    private static let genericKeys: [String: [String]] = [
+        "uid": ["id", "uid", "user_id", "userId", "userid", "did", "uuid", "player_id", "fid"],
+        "handle": ["username", "login", "handle", "screen_name", "preferredUsername", "nickname", "slug"],
+        "display": ["display_name", "displayName", "full_name", "fullName", "fullname", "screenname", "realName", "real_name", "name"],
+        "bio": ["bio", "biography", "biog", "description", "about", "aboutMe", "summary", "note"],
+        "avatar": ["avatar_url", "avatarUrl", "avatar", "profile_image", "profile_image_url", "picture", "thumbnailUrl", "icon_img", "photo_url"],
+        "followers": ["followers_count", "followersCount", "followers", "follower_count", "numFollowers", "followers_total"],
+        "created": ["created_at", "createdAt", "created", "created_time", "joined", "joined_at", "date_joined", "registered", "createDate", "published", "registrationTimeSeconds", "created_utc"],
+        "location": ["location", "city", "country", "currentLocation"]
+    ]
+
+    private static func parseJSON(_ text: String) -> Any? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let f = t.first else { return nil }
+        if f != "{" && f != "[" { return nil }
+        guard let data = t.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data, options: [])
+    }
+
+    private static func valueAt(_ root: Any, _ path: String) -> Any? {
+        var cur: Any = root
+        for part in path.split(separator: ".") {
+            let key = String(part)
+            if let arr = cur as? [Any] {
+                guard let i = Int(key), i >= 0, i < arr.count else { return nil }
+                cur = arr[i]
+            } else if let dict = cur as? [String: Any] {
+                guard let v = dict[key] else { return nil }
+                cur = v
+            } else {
+                return nil
+            }
         }
+        if cur is NSNull { return nil }
+        return cur
+    }
+
+    private static func isScalar(_ v: Any) -> Bool {
+        return (v is String) || (v is NSNumber)
+    }
+
+    /// Genişlik öncelikli arama: en yüzeydeki anahtarı bulur
+    private static func findKey(_ root: Any, _ key: String) -> Any? {
+        var queue: [Any] = [root]
+        var head = 0
+        while head < queue.count && head < 3000 {
+            let node = queue[head]
+            head += 1
+            if let dict = node as? [String: Any] {
+                if let v = dict[key], isScalar(v) {
+                    return v
+                }
+                for (_, child) in dict {
+                    if child is [String: Any] || child is [Any] {
+                        queue.append(child)
+                    }
+                }
+            } else if let arr = node as? [Any] {
+                for child in arr.prefix(5) {
+                    if child is [String: Any] || child is [Any] {
+                        queue.append(child)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func dateText(_ d: Double) -> String {
+        var s = d
+        if s > 100_000_000_000 { s = s / 1000 }
+        if s < 100_000_000 { return String(Int64(d)) }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f.string(from: Date(timeIntervalSince1970: s))
+    }
+
+    private static func text(_ v: Any?, _ field: String) -> String {
+        guard let v = v else { return "" }
+        if let s = v as? String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if field == "created" {
+                let chars = Array(t)
+                if chars.count >= 10 && chars[4] == "-" && chars[7] == "-" && chars[0...3].allSatisfy({ $0.isNumber }) {
+                    return String(chars[0..<10])
+                }
+                if chars.count >= 9 && chars.count <= 13 && chars.allSatisfy({ $0.isNumber }) {
+                    if let d = Double(t) { return dateText(d) }
+                }
+            }
+            return t
+        }
+        if let n = v as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return "" }
+            if field == "created" { return dateText(n.doubleValue) }
+            let d = n.doubleValue
+            if d == d.rounded() { return String(n.int64Value) }
+            return String(d)
+        }
+        return ""
+    }
+
+    private static func decode(_ s: String) -> String {
+        var t = s
+        t = t.replacingOccurrences(of: "&nbsp;", with: " ")
+        t = t.replacingOccurrences(of: "&quot;", with: "\"")
+        t = t.replacingOccurrences(of: "&#39;", with: "'")
+        t = t.replacingOccurrences(of: "&#x27;", with: "'")
+        t = t.replacingOccurrences(of: "&apos;", with: "'")
+        t = t.replacingOccurrences(of: "&rsquo;", with: "'")
+        t = t.replacingOccurrences(of: "&hellip;", with: "...")
+        t = t.replacingOccurrences(of: "&lt;", with: "<")
+        t = t.replacingOccurrences(of: "&gt;", with: ">")
+        t = t.replacingOccurrences(of: "&amp;", with: "&")
+        return t
+    }
+
+    private static func tidy(_ s: String, _ maxLen: Int) -> String {
+        var t = decode(s)
+        if t.contains("<") && t.contains(">") {
+            t = t.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        }
+        t = t.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        while t.contains("  ") {
+            t = t.replacingOccurrences(of: "  ", with: " ")
+        }
+        t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.count > maxLen {
+            t = String(t.prefix(maxLen)) + "…"
+        }
+        return t
+    }
+
+    private static func meta(_ html: String, _ key: String) -> String {
+        let k = NSRegularExpression.escapedPattern(for: key)
+        let p1 = "<meta[^>]+(?:property|name)\\s*=\\s*\"" + k + "\"[^>]*?content\\s*=\\s*\"([^\"]*)\""
+        let p2 = "<meta[^>]+content\\s*=\\s*\"([^\"]*)\"[^>]*?(?:property|name)\\s*=\\s*\"" + k + "\""
+        let ns = html as NSString
+        for p in [p1, p2] {
+            if let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) {
+                if let m = re.firstMatch(in: html, options: [], range: NSRange(location: 0, length: ns.length)) {
+                    if m.numberOfRanges > 1 {
+                        let r = m.range(at: 1)
+                        if r.location != NSNotFound {
+                            return ns.substring(with: r)
+                        }
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
+    private func enrich(_ session: URLSession, _ site: LWSSite, _ user: String,
+                        _ base: (Int, String)?, _ res: inout LWSResult) async {
+        let rule = lwsInfoRules[site.name]
+        var body: String = base?.1 ?? ""
+
+        if let rule = rule, !rule.url.isEmpty {
+            let u = rule.url.replacingOccurrences(of: "{}", with: user)
+            var p: String? = nil
+            if !rule.post.isEmpty {
+                p = rule.post.replacingOccurrences(of: "{}", with: user)
+            }
+            let r = await fetchRaw(session, site, u, p, !rule.html, 2)
+            if let r = r {
+                if r.0 >= 200 && r.0 < 300 {
+                    body = r.1
+                }
+            }
+        }
+        if body.isEmpty { return }
+
+        var vals: [String: String] = [:]
+        if let obj = LeswesScan.parseJSON(body) {
+            if let rule = rule {
+                for f in LeswesScan.fieldKeys {
+                    guard let paths = rule.map[f] else { continue }
+                    for p in paths.split(separator: "|") {
+                        let v = LeswesScan.text(LeswesScan.valueAt(obj, String(p)), f)
+                        if !v.isEmpty {
+                            vals[f] = v
+                            break
+                        }
+                    }
+                }
+            } else {
+                for f in LeswesScan.fieldKeys {
+                    let keys = LeswesScan.genericKeys[f] ?? []
+                    for k in keys {
+                        if let v = LeswesScan.findKey(obj, k) {
+                            let t = LeswesScan.text(v, f)
+                            if !t.isEmpty {
+                                vals[f] = t
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        } else if body.lowercased().contains("<meta") {
+            let html = String(body.prefix(200_000))
+            let title = LeswesScan.meta(html, "og:title")
+            if !title.isEmpty { vals["display"] = title }
+            var desc = LeswesScan.meta(html, "og:description")
+            if desc.isEmpty { desc = LeswesScan.meta(html, "description") }
+            if !desc.isEmpty { vals["bio"] = desc }
+            let img = LeswesScan.meta(html, "og:image")
+            if !img.isEmpty { vals["avatar"] = img }
+            let pu = LeswesScan.meta(html, "profile:username")
+            if !pu.isEmpty { vals["handle"] = pu }
+        }
+
+        var uid = LeswesScan.tidy(vals["uid"] ?? "", 80)
+        let handle = LeswesScan.tidy(vals["handle"] ?? "", 60)
+        var display = LeswesScan.tidy(vals["display"] ?? "", 80)
+        let bio = LeswesScan.tidy(vals["bio"] ?? "", 300)
+        var avatar = (vals["avatar"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let followers = LeswesScan.tidy(vals["followers"] ?? "", 20)
+        let created = LeswesScan.tidy(vals["created"] ?? "", 30)
+        let location = LeswesScan.tidy(vals["location"] ?? "", 60)
+
+        if avatar.hasPrefix("//") { avatar = "https:" + avatar }
+        if !avatar.hasPrefix("http") { avatar = "" }
+        if display.lowercased() == handle.lowercased() { display = "" }
+        if display.lowercased() == site.name.lowercased() { display = "" }
+        if uid.count > 80 { uid = "" }
+
+        res.uid = uid
+        res.handle = handle
+        res.display = display
+        res.bio = bio
+        res.avatar = avatar
+        res.followers = followers
+        res.created = created
+        res.location = location
+    }
+
+    // MARK: Site kontrolü
+
+    private func check(_ session: URLSession, _ site: LWSSite, user: String, control: String) async -> LWSResult? {
+        let link = site.profileURL(user)
+        if Task.isCancelled { return nil }
         if !site.bad.isEmpty {
             for ch in user {
                 if site.bad.contains(ch) {
@@ -676,6 +1148,7 @@ final class LeswesScan: @unchecked Sendable {
         async let realFetch = fetch(session, site, user)
         async let ctrlFetch = fetch(session, site, control)
         let (rr, cr) = await (realFetch, ctrlFetch)
+        if Task.isCancelled { return nil }
         let realState = evaluate(site, rr)
         let ctrlState = evaluate(site, cr)
 
@@ -689,13 +1162,18 @@ final class LeswesScan: @unchecked Sendable {
         if realState == .found {
             // Çift doğrulama: ikinci kez kontrol et
             try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return nil }
             let secondFetch = await fetch(session, site, user)
             let second = evaluate(site, secondFetch)
             if second != .found {
                 return unknownResult(site, link, "Sonuç tutarsız çıktı, tekrar dene")
             }
-            return LWSResult(name: site.name, category: site.category, state: .found,
-                             note: "Profil bulundu (2 kez doğrulandı)", link: link)
+            var res = LWSResult(name: site.name, category: site.category, state: .found,
+                                note: "Profil bulundu (2 kez doğrulandı)", link: link)
+            if !Task.isCancelled {
+                await enrich(session, site, user, secondFetch, &res)
+            }
+            return res
         }
         return LWSResult(name: site.name, category: site.category, state: .notFound,
                          note: "Bu isimde profil yok", link: link)
@@ -710,7 +1188,7 @@ final class LeswesScan: @unchecked Sendable {
         // Her taramada temiz bir oturum: çerezsiz, önbelleksiz
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 9
-        cfg.timeoutIntervalForResource = 20
+        cfg.timeoutIntervalForResource = 25
         cfg.httpMaximumConnectionsPerHost = 4
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.urlCache = nil
@@ -722,18 +1200,22 @@ final class LeswesScan: @unchecked Sendable {
 
         var results: [LWSResult] = []
         var index = 0
-        let limit = 12
+        let limit = 16
 
-        await withTaskGroup(of: LWSResult.self) { group in
+        await withTaskGroup(of: LWSResult?.self) { group in
             while index < min(limit, sites.count) {
                 let s = sites[index]
                 index += 1
                 group.addTask { return await self.check(session, s, user: user, control: control) }
             }
             for await r in group {
-                results.append(r)
-                await onResult(r)
-                if index < sites.count {
+                if let r = r {
+                    results.append(r)
+                    await onResult(r)
+                }
+                if Task.isCancelled {
+                    group.cancelAll()
+                } else if index < sites.count {
                     let s = sites[index]
                     index += 1
                     group.addTask { return await self.check(session, s, user: user, control: control) }
