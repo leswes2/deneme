@@ -446,7 +446,7 @@ private let lwsDiger: [LWSSite] = [
             200, "", 404, "")
 ]
 
-/// Eski + ek siteler. Aynı isim iki kez varsa ilki kalır.
+/// Tüm listeler birleşir. Aynı isim iki kez varsa ilki kalır.
 let lwsSites: [LWSSite] = {
     var all: [LWSSite] = lwsSosyal
     all += lwsMedya
@@ -454,6 +454,9 @@ let lwsSites: [LWSSite] = {
     all += lwsYazilim
     all += lwsDiger
     all += lwsSitesExtra
+    all += lwsSitesExtra3
+    all += lwsSitesExtra4
+    all += lwsSitesExtra5
     var out: [LWSSite] = []
     var seen = Set<String>()
     for s in all {
@@ -590,53 +593,11 @@ private func lwsBuildInfoRules() -> [String: LWSInfo] {
     d["Shikimori"] = LWSInfo(map: [
         "uid": "id", "handle": "nickname", "avatar": "image.x160", "bio": "about"])
 
+    d["Modrinth"] = LWSInfo(map: [
+        "uid": "id", "handle": "username", "bio": "bio", "avatar": "avatar_url", "created": "created"])
+
     d["freeCodeCamp"] = LWSInfo(map: [:])
 
-    // Mastodon sunucuları
-    let mastodonHosts: [(String, String)] = [
-        ("Mastodon", "mastodon.social"),
-        ("Mastodon (mstdn.social)", "mstdn.social"),
-        ("Mastodon (infosec.exchange)", "infosec.exchange"),
-        ("Mastodon (fosstodon.org)", "fosstodon.org"),
-        ("Mastodon (hachyderm.io)", "hachyderm.io"),
-        ("Mastodon (mas.to)", "mas.to"),
-        ("Mastodon (mastodon.online)", "mastodon.online")
-    ]
-    for h in mastodonHosts {
-        d[h.0] = LWSInfo(url: "https://" + h.1 + "/api/v1/accounts/lookup?acct={}", map: [
-            "uid": "id", "handle": "username", "display": "display_name", "bio": "note",
-            "avatar": "avatar", "followers": "followers_count", "created": "created_at"])
-    }
-
-    // Lemmy sunucuları
-    let lemmyNames = ["Lemmy (lemmy.world)", "Lemmy (lemmy.ml)", "Lemmy (beehaw.org)", "Lemmy (programming.dev)"]
-    for n in lemmyNames {
-        d[n] = LWSInfo(map: [
-            "uid": "person_view.person.id", "handle": "person_view.person.name",
-            "display": "person_view.person.display_name", "bio": "person_view.person.bio",
-            "avatar": "person_view.person.avatar", "created": "person_view.person.published"])
-    }
-
-    // Vikipedi sürümleri
-    let wikiNames = ["Wikipedia (EN)", "Wikipedia (TR)", "Wikipedia (DE)", "Wikipedia (FR)",
-                     "Wikipedia (ES)", "Wikipedia (RU)", "Wikimedia Commons", "Wikidata"]
-    for n in wikiNames {
-        d[n] = LWSInfo(map: [
-            "uid": "query.users.0.userid", "handle": "query.users.0.name",
-            "created": "query.users.0.registration"])
-    }
-
-    // Discourse forumları
-    let discourseNames = ["Discourse Meta", "OpenAI Community", "Rust Users Forum", "Hugging Face Forum",
-                          "Arduino Forum", "Home Assistant Forum", "Python Discuss", "Mozilla Discourse",
-                          "Cloudflare Community", "Ubuntu Discourse", "Obsidian Forum", "freeCodeCamp Forum",
-                          "PyTorch Forum", "Kubernetes Discuss", "NixOS Discourse", "Letsencrypt Forum",
-                          "rclone Forum"]
-    for n in discourseNames {
-        d[n] = LWSInfo(map: [
-            "uid": "user.id", "handle": "user.username", "display": "user.name",
-            "bio": "user.bio_raw", "created": "user.created_at", "location": "user.location"])
-    }
     return d
 }
 
@@ -664,6 +625,7 @@ private struct LWSProfile {
 
 final class LeswesScan: @unchecked Sendable {
 
+    // Ana kimlikler (masaüstü)
     private static let chromeWin = LWSProfile(
         ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         hints: [
@@ -696,16 +658,39 @@ final class LeswesScan: @unchecked Sendable {
         ua: "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
         hints: [])
 
-    private static let pool: [LWSProfile] = [chromeWin, chromeMac, edgeWin, safariMac]
+    // Yedek kimlikler: site engellerse bunlarla tekrar denenir
+    private static let firefoxWin = LWSProfile(
+        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+        hints: [])
 
-    /// Aynı site için gerçek ve kontrol isteği hep aynı kimliği kullanır
-    private static func profile(for site: LWSSite) -> LWSProfile {
-        if site.ff { return firefoxLinux }
+    private static let chromeAndroid = LWSProfile(
+        ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        hints: [
+            ("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\""),
+            ("sec-ch-ua-mobile", "?1"),
+            ("sec-ch-ua-platform", "\"Android\"")
+        ])
+
+    private static let safariIPhone = LWSProfile(
+        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+        hints: [])
+
+    private static let pool: [LWSProfile] = [chromeWin, chromeMac, edgeWin, safariMac]
+    private static let fallbackPool: [LWSProfile] = [firefoxWin, chromeAndroid, safariIPhone]
+
+    /// variant 0 = normal kimlik. 1 ve 2 = engellenirse denenen yedek kimlikler.
+    /// Aynı site için gerçek ve kontrol isteği aynı variant ile aynı kimliği kullanır.
+    private static func profile(for site: LWSSite, variant: Int) -> LWSProfile {
         var sum = 0
         for u in site.name.unicodeScalars {
             sum += Int(u.value)
         }
-        return pool[sum % pool.count]
+        if variant == 0 {
+            if site.ff { return firefoxLinux }
+            return pool[sum % pool.count]
+        }
+        if variant == 1 && site.ff { return chromeWin }
+        return fallbackPool[(sum + variant) % fallbackPool.count]
     }
 
     private static let blockMarkers: [String] = [
@@ -720,8 +705,36 @@ final class LeswesScan: @unchecked Sendable {
         "<title>403 forbidden",
         "<title>too many requests",
         "<title>error 1015",
-        "verify you are human"
+        "verify you are human",
+        "captcha-delivery.com",
+        "px-captcha",
+        "perimeterx",
+        "sorry, you have been blocked",
+        "ddos protection by",
+        "request blocked",
+        "_incapsula_resource",
+        "please complete the security check",
+        "pardon our interruption",
+        "<title>robot check",
+        "<title>bot verification"
     ]
+
+    private static func isBlockedBody(_ body: String) -> Bool {
+        let head = body.prefix(4000).lowercased()
+        for marker in blockMarkers {
+            if head.contains(marker) { return true }
+        }
+        return false
+    }
+
+    /// Cevap bot koruması / engel gibi görünüyorsa true (yedek kimlikle tekrar denenir)
+    private static func looksBlocked(_ r: (Int, String)?) -> Bool {
+        guard let r = r else { return false }
+        let blockedCodes: [Int] = [401, 403, 406, 418, 429, 451, 503, 999]
+        if blockedCodes.contains(r.0) { return true }
+        if r.0 > 0 && isBlockedBody(r.1) { return true }
+        return false
+    }
 
     static func clean(_ raw: String) throws -> String {
         var u = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -765,15 +778,41 @@ final class LeswesScan: @unchecked Sendable {
         return false
     }
 
+    // MARK: Hata türü
+
+    /// 0 = iptal, -1 zaman aşımı, -2 internet yok, -3 SSL, -4 alan adı yok, -5 diğer
+    private static func errorCode(_ error: Error) -> Int {
+        if error is CancellationError { return 0 }
+        if let e = error as? URLError {
+            switch e.code {
+            case .cancelled:
+                return 0
+            case .timedOut:
+                return -1
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+                return -2
+            case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot,
+                 .clientCertificateRejected, .clientCertificateRequired:
+                return -3
+            case .cannotFindHost, .dnsLookupFailed:
+                return -4
+            default:
+                return -5
+            }
+        }
+        return -5
+    }
+
     // MARK: İstek
 
-    private func makeRequest(_ site: LWSSite, _ url: URL, _ postBody: String?, _ api: Bool) -> URLRequest {
+    private func makeRequest(_ site: LWSSite, _ url: URL, _ postBody: String?, _ api: Bool, _ variant: Int) -> URLRequest {
         var req = URLRequest(url: url)
         req.timeoutInterval = 9
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.httpShouldHandleCookies = false
 
-        let p = LeswesScan.profile(for: site)
+        let p = LeswesScan.profile(for: site, variant: variant)
         req.setValue(p.ua, forHTTPHeaderField: "User-Agent")
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
@@ -781,16 +820,35 @@ final class LeswesScan: @unchecked Sendable {
             req.setValue(h.1, forHTTPHeaderField: h.0)
         }
 
+        let origin: String = {
+            if let scheme = url.scheme, let host = url.host {
+                return scheme + "://" + host
+            }
+            return ""
+        }()
+
         if api {
             req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+            if variant > 0 && !origin.isEmpty {
+                req.setValue(origin + "/", forHTTPHeaderField: "Referer")
+                req.setValue("empty", forHTTPHeaderField: "Sec-Fetch-Dest")
+                req.setValue("cors", forHTTPHeaderField: "Sec-Fetch-Mode")
+                req.setValue("same-origin", forHTTPHeaderField: "Sec-Fetch-Site")
+            }
         } else {
             req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
                          forHTTPHeaderField: "Accept")
             req.setValue("1", forHTTPHeaderField: "Upgrade-Insecure-Requests")
+            req.setValue("no-cache", forHTTPHeaderField: "Pragma")
             req.setValue("document", forHTTPHeaderField: "Sec-Fetch-Dest")
             req.setValue("navigate", forHTTPHeaderField: "Sec-Fetch-Mode")
             req.setValue("none", forHTTPHeaderField: "Sec-Fetch-Site")
             req.setValue("?1", forHTTPHeaderField: "Sec-Fetch-User")
+            if variant > 0 {
+                req.setValue("https://www.google.com/", forHTTPHeaderField: "Referer")
+                req.setValue("cross-site", forHTTPHeaderField: "Sec-Fetch-Site")
+                req.setValue("1", forHTTPHeaderField: "DNT")
+            }
         }
 
         if let body = postBody {
@@ -798,8 +856,7 @@ final class LeswesScan: @unchecked Sendable {
             req.httpBody = body.data(using: .utf8)
             req.setValue(site.form ? "application/x-www-form-urlencoded" : "application/json",
                          forHTTPHeaderField: "Content-Type")
-            if let scheme = url.scheme, let host = url.host {
-                let origin = scheme + "://" + host
+            if !origin.isEmpty {
                 req.setValue(origin, forHTTPHeaderField: "Origin")
                 req.setValue(origin + "/", forHTTPHeaderField: "Referer")
             }
@@ -810,12 +867,15 @@ final class LeswesScan: @unchecked Sendable {
         return req
     }
 
+    /// Dönüş: (HTTP kodu, gövde). Bağlantı hatasında kod eksidir (-1...-5). İptalde nil.
     private func fetchRaw(_ session: URLSession, _ site: LWSSite, _ urlString: String,
-                          _ postBody: String?, _ api: Bool, _ attempts: Int) async -> (Int, String)? {
-        guard let url = URL(string: LWSSite.encode(urlString)) else { return nil }
+                          _ postBody: String?, _ api: Bool, _ attempts: Int, _ variant: Int) async -> (Int, String)? {
+        guard let url = URL(string: LWSSite.encode(urlString)) else { return (-5, "") }
+        var lastError = -5
+        var errorCount = 0
         for attempt in 0..<attempts {
             if Task.isCancelled { return nil }
-            let req = makeRequest(site, url, postBody, api)
+            let req = makeRequest(site, url, postBody, api, variant)
             do {
                 let (data, resp) = try await session.data(for: req)
                 let http = resp as? HTTPURLResponse
@@ -831,16 +891,22 @@ final class LeswesScan: @unchecked Sendable {
                 let text = String(decoding: data.prefix(300_000), as: UTF8.self)
                 return (code, text)
             } catch {
+                let ec = LeswesScan.errorCode(error)
+                if ec == 0 { return nil }
+                lastError = ec
+                errorCount += 1
+                // SSL ve alan adı hatalarında tekrar denemenin faydası yok
+                if ec == -3 || ec == -4 || errorCount >= 2 { break }
                 if attempt < attempts - 1 {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
             }
         }
-        return nil
+        return (lastError, "")
     }
 
-    private func fetch(_ session: URLSession, _ site: LWSSite, _ name: String) async -> (Int, String)? {
-        return await fetchRaw(session, site, site.apiURL(name), site.postBody(name), site.isAPI, 3)
+    private func fetch(_ session: URLSession, _ site: LWSSite, _ name: String, _ variant: Int) async -> (Int, String)? {
+        return await fetchRaw(session, site, site.apiURL(name), site.postBody(name), site.isAPI, 3, variant)
     }
 
     // MARK: Karar
@@ -849,10 +915,9 @@ final class LeswesScan: @unchecked Sendable {
         guard let r = r else { return .unknown }
         let code = r.0
         let body = r.1
-        let head = body.prefix(4000).lowercased()
-        for marker in LeswesScan.blockMarkers {
-            if head.contains(marker) { return .unknown }
-        }
+        if code <= 0 { return .unknown }
+        if code == 429 { return .unknown }
+        if LeswesScan.isBlockedBody(body) { return .unknown }
 
         // 1) Profil var kuralı
         if code == site.eCode && LeswesScan.has(body, site.e) {
@@ -880,8 +945,21 @@ final class LeswesScan: @unchecked Sendable {
     }
 
     private func codeNote(_ r: (Int, String)?) -> String {
-        if let r = r { return "HTTP \(r.0)" }
-        return "bağlantı yok"
+        guard let r = r else { return "iptal" }
+        switch r.0 {
+        case -1: return "zaman aşımı"
+        case -2: return "internet yok"
+        case -3: return "SSL hatası"
+        case -4: return "alan adı bulunamadı"
+        case -5: return "bağlantı hatası"
+        case 0: return "cevap yok"
+        case 401, 403: return "HTTP \(r.0) erişim engeli"
+        case 429: return "HTTP 429 hız sınırı"
+        case 999: return "HTTP 999 bot engeli"
+        case 500...599: return "HTTP \(r.0) sunucu hatası"
+        case 300..<400: return "HTTP \(r.0) yönlendirme"
+        default: return "HTTP \(r.0)"
+        }
     }
 
     private func unknownResult(_ site: LWSSite, _ link: String, _ note: String) -> LWSResult {
@@ -902,6 +980,51 @@ final class LeswesScan: @unchecked Sendable {
         "created": ["created_at", "createdAt", "created", "created_time", "joined", "joined_at", "date_joined", "registered", "createDate", "published", "registrationTimeSeconds", "created_utc"],
         "location": ["location", "city", "country", "currentLocation"]
     ]
+
+    /// Sitenin adresine bakarak profil verisi kuralını bulur (Mastodon, Lemmy, Vikipedi, Discourse, GitLab, Gitea sunucuları otomatik)
+    private static func infoRule(for site: LWSSite) -> LWSInfo? {
+        if let r = lwsInfoRules[site.name] { return r }
+        let u = site.url
+        let probe = u.replacingOccurrences(of: "{}", with: "x")
+        var host = ""
+        if let parsed = URL(string: probe), let h = parsed.host {
+            host = h
+        }
+        if host.isEmpty { return nil }
+
+        if u.contains("/@{}") && site.e == "profile:username" {
+            return LWSInfo(url: "https://" + host + "/api/v1/accounts/lookup?acct={}", map: [
+                "uid": "id", "handle": "username", "display": "display_name", "bio": "note",
+                "avatar": "avatar", "followers": "followers_count", "created": "created_at"])
+        }
+        if u.contains("/api/v3/user?username=") {
+            return LWSInfo(map: [
+                "uid": "person_view.person.id", "handle": "person_view.person.name",
+                "display": "person_view.person.display_name", "bio": "person_view.person.bio",
+                "avatar": "person_view.person.avatar", "created": "person_view.person.published"])
+        }
+        if u.contains("list=users&ususers={}") {
+            return LWSInfo(
+                url: "https://" + host + "/w/api.php?action=query&list=users&ususers={}&usprop=registration&format=json",
+                map: ["uid": "query.users.0.userid", "handle": "query.users.0.name",
+                      "created": "query.users.0.registration"])
+        }
+        if u.hasSuffix("/u/{}.json") {
+            return LWSInfo(map: [
+                "uid": "user.id", "handle": "user.username", "display": "user.name",
+                "bio": "user.bio_raw", "created": "user.created_at", "location": "user.location"])
+        }
+        if u.contains("/api/v4/users?username=") {
+            return LWSInfo(map: [
+                "uid": "0.id", "handle": "0.username", "display": "0.name", "avatar": "0.avatar_url"])
+        }
+        if u.contains("/api/v1/users/{}") {
+            return LWSInfo(map: [
+                "uid": "id", "handle": "login", "display": "full_name", "bio": "description",
+                "avatar": "avatar_url", "followers": "followers_count", "created": "created", "location": "location"])
+        }
+        return nil
+    }
 
     private static func parseJSON(_ text: String) -> Any? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1048,9 +1171,12 @@ final class LeswesScan: @unchecked Sendable {
     }
 
     private func enrich(_ session: URLSession, _ site: LWSSite, _ user: String,
-                        _ base: (Int, String)?, _ res: inout LWSResult) async {
-        let rule = lwsInfoRules[site.name]
-        var body: String = base?.1 ?? ""
+                        _ base: (Int, String)?, _ variant: Int, _ res: inout LWSResult) async {
+        let rule = LeswesScan.infoRule(for: site)
+        var body: String = ""
+        if let b = base, b.0 > 0 {
+            body = b.1
+        }
 
         if let rule = rule, !rule.url.isEmpty {
             let u = rule.url.replacingOccurrences(of: "{}", with: user)
@@ -1058,7 +1184,7 @@ final class LeswesScan: @unchecked Sendable {
             if !rule.post.isEmpty {
                 p = rule.post.replacingOccurrences(of: "{}", with: user)
             }
-            let r = await fetchRaw(session, site, u, p, !rule.html, 2)
+            let r = await fetchRaw(session, site, u, p, !rule.html, 2, variant)
             if let r = r {
                 if r.0 >= 200 && r.0 < 300 {
                     body = r.1
@@ -1069,7 +1195,7 @@ final class LeswesScan: @unchecked Sendable {
 
         var vals: [String: String] = [:]
         if let obj = LeswesScan.parseJSON(body) {
-            if let rule = rule {
+            if let rule = rule, !rule.map.isEmpty {
                 for f in LeswesScan.fieldKeys {
                     guard let paths = rule.map[f] else { continue }
                     for p in paths.split(separator: "|") {
@@ -1145,33 +1271,59 @@ final class LeswesScan: @unchecked Sendable {
             }
         }
 
-        async let realFetch = fetch(session, site, user)
-        async let ctrlFetch = fetch(session, site, control)
-        let (rr, cr) = await (realFetch, ctrlFetch)
-        if Task.isCancelled { return nil }
-        let realState = evaluate(site, rr)
-        let ctrlState = evaluate(site, cr)
+        var variant = 0
+        var rr: (Int, String)? = nil
+        var cr: (Int, String)? = nil
+        var realState: LWSState = .unknown
+        var ctrlState: LWSState = .unknown
+
+        // Engellenirse farklı tarayıcı kimliğiyle en fazla 2 kez daha dene
+        while true {
+            let v = variant
+            async let realFetch = fetch(session, site, user, v)
+            async let ctrlFetch = fetch(session, site, control, v)
+            let pair = await (realFetch, ctrlFetch)
+            if Task.isCancelled { return nil }
+            rr = pair.0
+            cr = pair.1
+            realState = evaluate(site, rr)
+            ctrlState = evaluate(site, cr)
+            if realState != .unknown && ctrlState != .unknown { break }
+            if variant >= 2 { break }
+            if !(LeswesScan.looksBlocked(rr) || LeswesScan.looksBlocked(cr)) { break }
+            variant += 1
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if Task.isCancelled { return nil }
+        }
+        let used = variant
 
         if ctrlState == .found {
             return unknownResult(site, link, "Site her isme 'var' diyor, güvenilir sonuç alınamadı")
         }
         if ctrlState == .unknown || realState == .unknown {
-            return unknownResult(site, link,
-                                 "Site cevap vermedi, engelledi veya beklenmeyen cevap verdi (\(codeNote(rr)) / \(codeNote(cr)))")
+            var why = "Beklenmeyen cevap"
+            if LeswesScan.looksBlocked(rr) || LeswesScan.looksBlocked(cr) {
+                why = "Bot koruması / engel"
+            } else if (rr?.0 ?? 0) <= 0 || (cr?.0 ?? 0) <= 0 {
+                why = "Bağlantı sorunu"
+            }
+            return unknownResult(site, link, why + " (" + codeNote(rr) + " / " + codeNote(cr) + ")")
         }
         if realState == .found {
             // Çift doğrulama: ikinci kez kontrol et
             try? await Task.sleep(nanoseconds: 400_000_000)
             if Task.isCancelled { return nil }
-            let secondFetch = await fetch(session, site, user)
+            let secondFetch = await fetch(session, site, user, used)
             let second = evaluate(site, secondFetch)
             if second != .found {
                 return unknownResult(site, link, "Sonuç tutarsız çıktı, tekrar dene")
             }
+            var noteText = "Profil bulundu (2 kez doğrulandı)"
+            if used > 0 { noteText += " · yedek kimlikle" }
             var res = LWSResult(name: site.name, category: site.category, state: .found,
-                                note: "Profil bulundu (2 kez doğrulandı)", link: link)
+                                note: noteText, link: link)
             if !Task.isCancelled {
-                await enrich(session, site, user, secondFetch, &res)
+                await enrich(session, site, user, secondFetch, used, &res)
             }
             return res
         }
@@ -1188,7 +1340,7 @@ final class LeswesScan: @unchecked Sendable {
         // Her taramada temiz bir oturum: çerezsiz, önbelleksiz
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 9
-        cfg.timeoutIntervalForResource = 25
+        cfg.timeoutIntervalForResource = 35
         cfg.httpMaximumConnectionsPerHost = 4
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.urlCache = nil
@@ -1200,7 +1352,7 @@ final class LeswesScan: @unchecked Sendable {
 
         var results: [LWSResult] = []
         var index = 0
-        let limit = 16
+        let limit = 20
 
         await withTaskGroup(of: LWSResult?.self) { group in
             while index < min(limit, sites.count) {
