@@ -1130,18 +1130,55 @@ final class LeswesScan: @unchecked Sendable {
         return ""
     }
 
+    /// &#064; ve &#x2022; gibi sayısal HTML kodlarını gerçek karaktere çevirir
+    private static func decodeNumeric(_ s: String) -> String {
+        guard let re = try? NSRegularExpression(pattern: "&#([xX]?)([0-9a-fA-F]+);", options: []) else {
+            return s
+        }
+        let ns = s as NSString
+        let matches = re.matches(in: s, options: [], range: NSRange(location: 0, length: ns.length))
+        if matches.isEmpty { return s }
+        var out = ""
+        var last = 0
+        for m in matches {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let isHex = ns.substring(with: m.range(at: 1)).count > 0
+            let digits = ns.substring(with: m.range(at: 2))
+            let code: UInt32? = UInt32(digits, radix: isHex ? 16 : 10)
+            if let c = code, let sc = Unicode.Scalar(c) {
+                out += String(Character(sc))
+            } else {
+                out += ns.substring(with: m.range)
+            }
+            last = m.range.location + m.range.length
+        }
+        out += ns.substring(from: last)
+        return out
+    }
+
     private static func decode(_ s: String) -> String {
         var t = s
+        if t.contains("&#") {
+            t = decodeNumeric(t)
+        }
         t = t.replacingOccurrences(of: "&nbsp;", with: " ")
         t = t.replacingOccurrences(of: "&quot;", with: "\"")
-        t = t.replacingOccurrences(of: "&#39;", with: "'")
-        t = t.replacingOccurrences(of: "&#x27;", with: "'")
         t = t.replacingOccurrences(of: "&apos;", with: "'")
         t = t.replacingOccurrences(of: "&rsquo;", with: "'")
+        t = t.replacingOccurrences(of: "&lsquo;", with: "'")
+        t = t.replacingOccurrences(of: "&ldquo;", with: "\"")
+        t = t.replacingOccurrences(of: "&rdquo;", with: "\"")
+        t = t.replacingOccurrences(of: "&bull;", with: "•")
+        t = t.replacingOccurrences(of: "&middot;", with: "·")
+        t = t.replacingOccurrences(of: "&ndash;", with: "-")
+        t = t.replacingOccurrences(of: "&mdash;", with: "-")
         t = t.replacingOccurrences(of: "&hellip;", with: "...")
         t = t.replacingOccurrences(of: "&lt;", with: "<")
         t = t.replacingOccurrences(of: "&gt;", with: ">")
         t = t.replacingOccurrences(of: "&amp;", with: "&")
+        if t.contains("&#") {
+            t = decodeNumeric(t)
+        }
         return t
     }
 
@@ -1179,6 +1216,19 @@ final class LeswesScan: @unchecked Sendable {
             }
         }
         return ""
+    }
+
+    /// Düzenli ifadenin ilk grubunu döndürür
+    private static func firstMatch(_ text: String, _ pattern: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: []) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, options: [], range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        if m.numberOfRanges < 2 { return nil }
+        let r = m.range(at: 1)
+        if r.location == NSNotFound { return nil }
+        return ns.substring(with: r)
     }
 
     private func enrich(_ session: URLSession, _ site: LWSSite, _ user: String,
@@ -1234,10 +1284,23 @@ final class LeswesScan: @unchecked Sendable {
             }
         } else if body.lowercased().contains("<meta") {
             let html = String(body.prefix(200_000))
-            let title = LeswesScan.meta(html, "og:title")
+            var title = LeswesScan.decode(LeswesScan.meta(html, "og:title"))
+            if let r = title.range(of: " • ") {
+                title = String(title[title.startIndex..<r.lowerBound])
+            }
             if !title.isEmpty { vals["display"] = title }
-            var desc = LeswesScan.meta(html, "og:description")
-            if desc.isEmpty { desc = LeswesScan.meta(html, "description") }
+            var desc = LeswesScan.decode(LeswesScan.meta(html, "og:description"))
+            if desc.isEmpty { desc = LeswesScan.decode(LeswesScan.meta(html, "description")) }
+            if let fol = LeswesScan.firstMatch(desc, "([0-9][0-9.,]*[KkMm]?) Followers") {
+                vals["followers"] = fol
+                if let r = desc.range(of: " on Instagram: ") {
+                    var b = String(desc[r.upperBound...])
+                    b = b.trimmingCharacters(in: CharacterSet(charactersIn: "\"“” "))
+                    desc = b
+                } else if desc.contains("See Instagram photos and videos") {
+                    desc = ""
+                }
+            }
             if !desc.isEmpty { vals["bio"] = desc }
             let img = LeswesScan.meta(html, "og:image")
             if !img.isEmpty { vals["avatar"] = img }
@@ -1246,7 +1309,7 @@ final class LeswesScan: @unchecked Sendable {
         }
 
         var uid = LeswesScan.tidy(vals["uid"] ?? "", 80)
-        let handle = LeswesScan.tidy(vals["handle"] ?? "", 60)
+        var handle = LeswesScan.tidy(vals["handle"] ?? "", 60)
         var display = LeswesScan.tidy(vals["display"] ?? "", 80)
         let bio = LeswesScan.tidy(vals["bio"] ?? "", 300)
         var avatar = (vals["avatar"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1254,6 +1317,19 @@ final class LeswesScan: @unchecked Sendable {
         let created = LeswesScan.tidy(vals["created"] ?? "", 30)
         let location = LeswesScan.tidy(vals["location"] ?? "", 60)
 
+        // "Ad (@kullanici)" biçimini ayır
+        if let r = display.range(of: " (@"), display.hasSuffix(")") {
+            let before = String(display[display.startIndex..<r.lowerBound])
+            let inner = String(display[r.upperBound...].dropLast())
+            if handle.isEmpty { handle = inner }
+            display = before
+        } else if display.hasPrefix("(@") && display.hasSuffix(")") {
+            let inner = String(display.dropFirst(2).dropLast())
+            if handle.isEmpty { handle = inner }
+            display = ""
+        }
+
+        avatar = LeswesScan.decode(avatar)
         if avatar.hasPrefix("//") { avatar = "https:" + avatar }
         if !avatar.hasPrefix("http") { avatar = "" }
         if display.lowercased() == handle.lowercased() { display = "" }
