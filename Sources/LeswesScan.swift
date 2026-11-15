@@ -469,6 +469,7 @@ let lwsSites: [LWSSite] = {
     all += lwsSitesExtra6
     all += lwsSitesExtra7
     all += lwsSitesExtra8
+    all += lwsSitesExtra9
     var out: [LWSSite] = []
     var seen = Set<String>()
     for s in all {
