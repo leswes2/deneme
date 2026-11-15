@@ -483,134 +483,401 @@ let lwsSites: [LWSSite] = {
 
 // MARK: - Profil verisi kuralları
 
-/// map: alan -> "yol1|yol2" (JSON yolu, nokta ile; dizi için sayı: data.0.id)
-/// Alanlar: uid, handle, display, bio, avatar, followers, created, location
+/// Yol (path) yazımı:
+///  "a.b.0.c"      JSON yolu (dizi için sayı)
+///  "a|b"          a boşsa b
+///  "a+b"          ikisini boşlukla birleştir
+///  "a&b"          ikisini ", " ile birleştir
+///  "a~b"          ikisini ": " ile birleştir
+///  "x.[].y"       dizideki her elemanın y değeri (en fazla 10, ", " ile birleşir)
+///  "@yol"         değeri tarih olarak göster
+private struct LWSMore {
+    var url: String = ""
+    var map: [String: String] = [:]
+    var ex: [(String, String)] = []
+    var lk: [String] = []
+}
+
 private struct LWSInfo {
     var url: String = ""      // boş = tarama cevabını kullan
     var post: String = ""
     var html: Bool = false
+    var xml: Bool = false
+    var script: String = ""   // HTML içindeki <script id="..."> JSON'u
+    var scope: [String] = []  // script JSON'unda tam anahtar adımları
+    var headers: [String: String] = [:]
     var map: [String: String] = [:]
+    var ex: [(String, String)] = []   // (başlık, yol) -> Ek bilgi
+    var lk: [String] = []             // yol -> Bağlantılı hesaplar
+    var rx: [(String, String)] = []   // (alan veya başlık, düzenli ifade)
+    var more: [LWSMore] = []          // ikinci/üçüncü istekler ({id} = bulunan kimlik)
 }
 
 private func lwsBuildInfoRules() -> [String: LWSInfo] {
     var d: [String: LWSInfo] = [:]
 
-    d["GitHub"] = LWSInfo(url: "https://api.github.com/users/{}", map: [
+    func mk(_ map: [String: String], _ url: String = "") -> LWSInfo {
+        var r = LWSInfo()
+        r.url = url
+        r.map = map
+        return r
+    }
+
+    // GitHub
+    var gh = LWSInfo()
+    gh.url = "https://api.github.com/users/{}"
+    gh.map = [
         "uid": "id", "handle": "login", "display": "name", "bio": "bio",
-        "avatar": "avatar_url", "followers": "followers", "created": "created_at", "location": "location"])
+        "avatar": "avatar_url", "followers": "followers", "created": "created_at",
+        "location": "location", "email": "email", "company": "company"]
+    gh.ex = [("Web sitesi", "blog"), ("X / Twitter", "twitter_username"),
+             ("Halka açık repo", "public_repos"), ("Gist", "public_gists"),
+             ("Takip edilen", "following"), ("İş arıyor", "hireable"),
+             ("Hesap türü", "type"), ("Son güncelleme", "@updated_at")]
+    gh.lk = ["blog"]
+    var ghOrg = LWSMore()
+    ghOrg.url = "https://api.github.com/users/{}/orgs"
+    ghOrg.ex = [("Kuruluşlar", "[].login")]
+    gh.more = [ghOrg]
+    d["GitHub"] = gh
 
-    d["Reddit"] = LWSInfo(url: "https://www.reddit.com/user/{}/about.json", map: [
+    // Reddit
+    var rd = LWSInfo()
+    rd.url = "https://www.reddit.com/user/{}/about.json"
+    rd.map = [
         "uid": "data.id", "handle": "data.name", "display": "data.subreddit.title",
-        "bio": "data.subreddit.public_description", "avatar": "data.icon_img", "created": "data.created_utc"])
+        "bio": "data.subreddit.public_description", "avatar": "data.icon_img", "created": "data.created_utc"]
+    rd.ex = [("Toplam karma", "data.total_karma"), ("Gönderi karması", "data.link_karma"),
+             ("Yorum karması", "data.comment_karma"), ("Doğrulanmış", "data.verified"),
+             ("Gold", "data.is_gold"), ("Moderatör", "data.is_mod"),
+             ("NSFW profil", "data.subreddit.over_18")]
+    d["Reddit"] = rd
 
-    d["Chess.com"] = LWSInfo(map: [
+    // Chess.com
+    var ch = mk([
         "uid": "player_id", "handle": "username", "display": "name", "avatar": "avatar",
         "followers": "followers", "created": "joined", "location": "location"])
+    ch.ex = [("Unvan", "title"), ("Durum", "status"), ("Son çevrimiçi", "@last_online"),
+             ("Yayıncı", "is_streamer"), ("Twitch", "twitch_url")]
+    var chStats = LWSMore()
+    chStats.url = "https://api.chess.com/pub/player/{}/stats"
+    chStats.ex = [("Rapid", "chess_rapid.last.rating"), ("Blitz", "chess_blitz.last.rating"),
+                  ("Bullet", "chess_bullet.last.rating"), ("Daily", "chess_daily.last.rating")]
+    ch.more = [chStats]
+    d["Chess.com"] = ch
 
-    d["Dev.to"] = LWSInfo(map: [
+    // Dev.to
+    var dv = mk([
         "uid": "id", "handle": "username", "display": "name", "bio": "summary",
         "avatar": "profile_image", "created": "joined_at", "location": "location"])
+    dv.ex = [("GitHub", "github_username"), ("X / Twitter", "twitter_username"),
+             ("Web sitesi", "website_url")]
+    dv.lk = ["website_url"]
+    d["Dev.to"] = dv
 
-    d["Codeforces"] = LWSInfo(map: [
-        "handle": "result.0.handle", "display": "result.0.firstName", "avatar": "result.0.titlePhoto",
-        "created": "result.0.registrationTimeSeconds", "location": "result.0.country"])
+    // Codeforces
+    var cf = mk([
+        "handle": "result.0.handle", "display": "result.0.firstName+result.0.lastName",
+        "avatar": "result.0.titlePhoto", "created": "result.0.registrationTimeSeconds",
+        "location": "result.0.city&result.0.country", "company": "result.0.organization"])
+    cf.ex = [("Rating", "result.0.rating"), ("Rütbe", "result.0.rank"),
+             ("En yüksek rating", "result.0.maxRating"), ("En yüksek rütbe", "result.0.maxRank"),
+             ("Arkadaş sayısı", "result.0.friendOfCount"), ("Katkı", "result.0.contribution"),
+             ("Son görülme", "@result.0.lastOnlineTimeSeconds")]
+    d["Codeforces"] = cf
 
-    d["Keybase"] = LWSInfo(map: [
-        "uid": "them.0.id", "handle": "them.0.basics.username", "display": "them.0.profile.full_name",
-        "bio": "them.0.profile.bio", "location": "them.0.profile.location", "created": "them.0.basics.ctime"])
+    // Keybase (alanlar belgelerle doğrulandı)
+    var kb = LWSInfo()
+    kb.url = "https://keybase.io/_/api/1.0/user/lookup.json?usernames={}&fields=basics,profile,proofs_summary,pictures"
+    kb.map = [
+        "uid": "them.0.id", "handle": "them.0.basics.username_cased|them.0.basics.username",
+        "display": "them.0.profile.full_name", "bio": "them.0.profile.bio",
+        "location": "them.0.profile.location", "created": "them.0.basics.ctime",
+        "avatar": "them.0.pictures.primary.url"]
+    kb.ex = [("Doğrulanmış hesaplar", "them.0.proofs_summary.all.[].proof_type~nametag")]
+    kb.lk = ["them.0.proofs_summary.all.[].service_url"]
+    d["Keybase"] = kb
 
-    d["Bluesky"] = LWSInfo(map: [
+    // Bluesky
+    var bs = mk([
         "uid": "did", "handle": "handle", "display": "displayName", "bio": "description",
         "avatar": "avatar", "followers": "followersCount", "created": "createdAt"])
+    bs.ex = [("Takip edilen", "followsCount"), ("Gönderi", "postsCount")]
+    d["Bluesky"] = bs
 
-    d["Lichess"] = LWSInfo(url: "https://lichess.org/api/user/{}", map: [
-        "uid": "id", "handle": "username", "display": "profile.firstName", "bio": "profile.bio",
-        "location": "profile.location", "created": "createdAt", "followers": "nbFollowers"])
+    // Lichess
+    var li = LWSInfo()
+    li.url = "https://lichess.org/api/user/{}"
+    li.map = [
+        "uid": "id", "handle": "username",
+        "display": "profile.realName|profile.firstName+profile.lastName",
+        "bio": "profile.bio", "location": "profile.location", "created": "createdAt",
+        "followers": "nbFollowers"]
+    li.ex = [("Toplam oyun", "count.all"), ("Unvan", "title"), ("Ülke bayrağı", "profile.flag"),
+             ("Patron", "patron"), ("Son görülme", "@seenAt"),
+             ("Rapid", "perfs.rapid.rating"), ("Blitz", "perfs.blitz.rating"),
+             ("Bullet", "perfs.bullet.rating")]
+    li.lk = ["profile.links"]
+    d["Lichess"] = li
 
-    d["Docker Hub"] = LWSInfo(map: [
+    // Docker Hub
+    var dk = mk([
         "uid": "id", "handle": "username", "display": "full_name", "location": "location",
-        "created": "date_joined", "avatar": "gravatar_url"])
+        "created": "date_joined", "avatar": "gravatar_url", "company": "company"])
+    dk.ex = [("Hesap türü", "type")]
+    dk.lk = ["profile_url"]
+    d["Docker Hub"] = dk
 
-    let giteaMap: [String: String] = [
+    // Gitea / Codeberg
+    var gitea = mk([
         "uid": "id", "handle": "login", "display": "full_name", "bio": "description",
-        "avatar": "avatar_url", "followers": "followers_count", "created": "created", "location": "location"]
-    d["Codeberg"] = LWSInfo(map: giteaMap)
-    d["Gitea.com"] = LWSInfo(map: giteaMap)
+        "avatar": "avatar_url", "followers": "followers_count", "created": "created",
+        "location": "location", "email": "email"])
+    gitea.ex = [("Takip edilen", "following_count"), ("Yıldızlanan repo", "starred_repos_count"),
+                ("Web sitesi", "website")]
+    gitea.lk = ["website"]
+    d["Codeberg"] = gitea
+    d["Gitea.com"] = gitea
 
-    d["Hacker News"] = LWSInfo(map: [
-        "uid": "id", "handle": "id", "bio": "about", "created": "created"])
+    // GitLab (ikinci istekle bio, konum, e-posta vb.)
+    var gl = mk([
+        "uid": "0.id", "handle": "0.username", "display": "0.name", "avatar": "0.avatar_url"])
+    var glMore = LWSMore()
+    glMore.url = "https://gitlab.com/api/v4/users/{id}"
+    glMore.map = [
+        "bio": "bio", "location": "location", "created": "created_at",
+        "email": "public_email", "company": "organization", "followers": "followers"]
+    glMore.ex = [("Pozisyon", "job_title"), ("LinkedIn", "linkedin"), ("X / Twitter", "twitter"),
+                 ("Skype", "skype"), ("Takip edilen", "following"), ("Zamir", "pronouns"),
+                 ("Web sitesi", "website_url")]
+    glMore.lk = ["website_url"]
+    gl.more = [glMore]
+    d["GitLab"] = gl
 
-    d["Gravatar"] = LWSInfo(map: [
+    // Hacker News
+    var hn = mk(["uid": "id", "handle": "id", "bio": "about", "created": "created"])
+    hn.ex = [("Karma", "karma")]
+    d["Hacker News"] = hn
+
+    // Gravatar
+    var gr = mk([
         "uid": "entry.0.id", "handle": "entry.0.preferredUsername", "display": "entry.0.displayName",
-        "bio": "entry.0.aboutMe", "avatar": "entry.0.thumbnailUrl", "location": "entry.0.currentLocation"])
+        "bio": "entry.0.aboutMe", "avatar": "entry.0.thumbnailUrl",
+        "location": "entry.0.currentLocation", "email": "entry.0.emails.[].value",
+        "company": "entry.0.company"])
+    gr.ex = [("Gerçek ad", "entry.0.name.formatted"), ("Meslek", "entry.0.job_title"),
+             ("Telefon", "entry.0.phoneNumbers.[].value"),
+             ("Bağlı hesaplar", "entry.0.accounts.[].shortname~username")]
+    gr.lk = ["entry.0.accounts.[].url", "entry.0.urls.[].value"]
+    d["Gravatar"] = gr
 
-    d["Wattpad"] = LWSInfo(map: [
+    // Wattpad
+    var wp = mk([
         "handle": "username", "display": "name", "bio": "description", "avatar": "avatar",
         "followers": "numFollowers", "created": "createDate", "location": "location"])
+    wp.ex = [("Yayınlanan hikaye", "numStoriesPublished"), ("Takip edilen", "numFollowing"),
+             ("Doğrulanmış", "verified"), ("Cinsiyet", "gender"), ("Web sitesi", "website"),
+             ("Facebook", "facebook"), ("X / Twitter", "twitter")]
+    wp.lk = ["website"]
+    d["Wattpad"] = wp
 
-    d["Kitsu"] = LWSInfo(map: [
+    // Kitsu
+    var kt = mk([
         "uid": "data.0.id", "handle": "data.0.attributes.slug", "display": "data.0.attributes.name",
         "bio": "data.0.attributes.about", "avatar": "data.0.attributes.avatar.original",
         "followers": "data.0.attributes.followersCount", "created": "data.0.attributes.createdAt",
         "location": "data.0.attributes.location"])
+    kt.ex = [("Takip edilen", "data.0.attributes.followingCount"),
+             ("Gönderi", "data.0.attributes.postsCount"),
+             ("Yorum", "data.0.attributes.commentsCount"),
+             ("Doğum günü", "data.0.attributes.birthday"),
+             ("Cinsiyet", "data.0.attributes.gender")]
+    d["Kitsu"] = kt
 
-    d["Mixcloud"] = LWSInfo(map: [
+    // Mixcloud
+    var mc = mk([
         "handle": "username", "display": "name", "bio": "biog", "avatar": "pictures.large",
-        "followers": "follower_count", "created": "created_time", "location": "city"])
+        "followers": "follower_count", "created": "created_time", "location": "city&country"])
+    mc.ex = [("Yükleme sayısı", "cloudcast_count"), ("Takip edilen", "following_count"),
+             ("Pro", "is_pro")]
+    d["Mixcloud"] = mc
 
-    d["Discogs"] = LWSInfo(map: [
+    // Discogs
+    var dc = mk([
         "uid": "id", "handle": "username", "display": "name", "bio": "profile",
         "avatar": "avatar_url", "created": "registered", "location": "location"])
+    dc.ex = [("Satıştaki ürün", "num_for_sale"), ("Koleksiyon", "num_collection"),
+             ("Wantlist", "num_wantlist"), ("Web sitesi", "home_page")]
+    dc.lk = ["home_page"]
+    d["Discogs"] = dc
 
-    d["Dailymotion"] = LWSInfo(
-        url: "https://api.dailymotion.com/user/{}?fields=id,username,screenname,description,avatar_240_url,followers_total,created_time",
-        map: ["uid": "id", "handle": "username", "display": "screenname", "bio": "description",
-              "avatar": "avatar_240_url", "followers": "followers_total", "created": "created_time"])
+    d["Dailymotion"] = mk(
+        ["uid": "id", "handle": "username", "display": "screenname", "bio": "description",
+         "avatar": "avatar_240_url", "followers": "followers_total", "created": "created_time"],
+        "https://api.dailymotion.com/user/{}?fields=id,username,screenname,description,avatar_240_url,followers_total,created_time")
 
-    d["Scratch"] = LWSInfo(url: "https://api.scratch.mit.edu/users/{}", map: [
+    // Scratch
+    var sc = mk([
         "uid": "id", "handle": "username", "bio": "profile.bio", "avatar": "profile.images.90x90",
-        "created": "history.joined", "location": "profile.country"])
+        "created": "history.joined", "location": "profile.country"],
+        "https://api.scratch.mit.edu/users/{}")
+    sc.ex = [("Durum", "profile.status"), ("Scratch Team", "scratchteam")]
+    d["Scratch"] = sc
 
-    d["Substack"] = LWSInfo(map: [
+    d["Substack"] = mk([
         "uid": "id", "handle": "handle", "display": "name", "bio": "bio", "avatar": "photo_url"])
 
-    d["Duolingo"] = LWSInfo(map: [
+    // Duolingo (alanlar tahmine dayalı, boşsa gösterilmez)
+    var du = mk([
         "uid": "users.0.id", "handle": "users.0.username", "display": "users.0.name",
-        "bio": "users.0.bio", "avatar": "users.0.picture"])
+        "bio": "users.0.bio", "avatar": "users.0.picture", "created": "users.0.creationDate"])
+    du.ex = [("Toplam XP", "users.0.totalXp"), ("Günlük seri", "users.0.streak"),
+             ("Diller", "users.0.courses.[].title")]
+    d["Duolingo"] = du
 
-    d["TikTok"] = LWSInfo(map: [
-        "handle": "author_unique_id", "display": "author_name"])
+    // TikTok (sayfadaki gömülü JSON, doğrulandı)
+    var tt = LWSInfo()
+    tt.url = "https://www.tiktok.com/@{}"
+    tt.html = true
+    tt.script = "__UNIVERSAL_DATA_FOR_REHYDRATION__"
+    tt.scope = ["__DEFAULT_SCOPE__", "webapp.user-detail"]
+    var ttMap: [String: String] = [:]
+    ttMap["uid"] = "userInfo.user.id"
+    ttMap["handle"] = "userInfo.user.uniqueId"
+    ttMap["display"] = "userInfo.user.nickname"
+    ttMap["bio"] = "userInfo.user.signature"
+    ttMap["avatar"] = "userInfo.user.avatarLarger"
+    ttMap["followers"] = "userInfo.stats.followerCount"
+    ttMap["created"] = "userInfo.user.createTime"
+    ttMap["location"] = "userInfo.user.region"
+    tt.map = ttMap
+    tt.ex = [("Takip edilen", "userInfo.stats.followingCount"),
+             ("Toplam beğeni", "userInfo.stats.heartCount"),
+             ("Video sayısı", "userInfo.stats.videoCount"),
+             ("Arkadaş", "userInfo.stats.friendCount"),
+             ("Doğrulanmış", "userInfo.user.verified"),
+             ("Özel hesap", "userInfo.user.privateAccount"),
+             ("Ticari hesap", "userInfo.user.commerceUserInfo.commerceUser"),
+             ("Dil", "userInfo.user.language"),
+             ("secUid", "userInfo.user.secUid"),
+             ("Kullanıcı adı değişimi", "@userInfo.user.uniqueIdModifyTime"),
+             ("Ad değişimi", "@userInfo.user.nickNameModifyTime")]
+    tt.lk = ["userInfo.user.bioLink.link"]
+    d["TikTok"] = tt
 
-    d["Minecraft"] = LWSInfo(map: [
-        "uid": "data.player.id", "handle": "data.player.username", "avatar": "data.player.avatar"])
+    // Instagram (web_profile_info, doğrulandı; engellenirse sayfa etiketlerine döner)
+    var ig = LWSInfo()
+    ig.url = "https://i.instagram.com/api/v1/users/web_profile_info/?username={}"
+    ig.headers = ["x-ig-app-id": "936619743392459", "x-requested-with": "XMLHttpRequest",
+                  "Referer": "https://www.instagram.com/"]
+    ig.map = [
+        "uid": "data.user.id", "handle": "data.user.username", "display": "data.user.full_name",
+        "bio": "data.user.biography", "avatar": "data.user.profile_pic_url_hd|data.user.profile_pic_url",
+        "followers": "data.user.edge_followed_by.count", "email": "data.user.business_email"]
+    ig.ex = [("Takip edilen", "data.user.edge_follow.count"),
+             ("Gönderi", "data.user.edge_owner_to_timeline_media.count"),
+             ("Doğrulanmış", "data.user.is_verified"),
+             ("Özel hesap", "data.user.is_private"),
+             ("İşletme hesabı", "data.user.is_business_account"),
+             ("Profesyonel hesap", "data.user.is_professional_account"),
+             ("Kategori", "data.user.category_name"),
+             ("Telefon", "data.user.business_phone_number"),
+             ("Bio linkleri", "data.user.bio_links.[].url")]
+    ig.lk = ["data.user.external_url", "data.user.bio_links.[].url"]
+    d["Instagram"] = ig
 
-    d["Roblox"] = LWSInfo(
-        url: "https://users.roblox.com/v1/usernames/users",
-        post: "{\"usernames\":[\"{}\"],\"excludeBannedUsers\":false}",
-        map: ["uid": "data.0.id", "handle": "data.0.name", "display": "data.0.displayName"])
+    // Steam (XML profil, tahmine dayalı etiketler)
+    var st = LWSInfo()
+    st.url = "https://steamcommunity.com/id/{}?xml=1"
+    st.html = true
+    st.xml = true
+    st.map = [
+        "uid": "steamID64", "handle": "customURL", "display": "steamID", "bio": "summary",
+        "avatar": "avatarFull", "created": "memberSince", "location": "location"]
+    st.ex = [("Gerçek ad", "realname"), ("Durum", "stateMessage"), ("Başlık", "headline"),
+             ("Gizlilik", "privacyState"), ("VAC yasağı (1=var)", "vacBanned"),
+             ("Ticaret yasağı", "tradeBanState"), ("Sınırlı hesap (1=evet)", "isLimitedAccount"),
+             ("Son 2 hafta saat", "hoursPlayed2Wk")]
+    d["Steam"] = st
 
-    d["AniList"] = LWSInfo(
-        url: "https://graphql.anilist.co/",
-        post: "{\"query\":\"query($n:String){User(name:$n){id name about avatar{large} createdAt}}\",\"variables\":{\"n\":\"{}\"}}",
-        map: ["uid": "data.User.id", "handle": "data.User.name", "bio": "data.User.about",
-              "avatar": "data.User.avatar.large", "created": "data.User.createdAt"])
+    // Roblox (kimlikle ikinci istekler)
+    var rb = LWSInfo()
+    rb.url = "https://users.roblox.com/v1/usernames/users"
+    rb.post = "{\"usernames\":[\"{}\"],\"excludeBannedUsers\":false}"
+    rb.map = ["uid": "data.0.id", "handle": "data.0.name", "display": "data.0.displayName"]
+    var rb1 = LWSMore()
+    rb1.url = "https://users.roblox.com/v1/users/{id}"
+    rb1.map = ["bio": "description", "created": "created"]
+    rb1.ex = [("Banlı", "isBanned"), ("Doğrulama rozeti", "hasVerifiedBadge")]
+    var rb2 = LWSMore()
+    rb2.url = "https://friends.roblox.com/v1/users/{id}/followers/count"
+    rb2.map = ["followers": "count"]
+    var rb3 = LWSMore()
+    rb3.url = "https://friends.roblox.com/v1/users/{id}/friends/count"
+    rb3.ex = [("Arkadaş", "count")]
+    var rb4 = LWSMore()
+    rb4.url = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={id}&size=150x150&format=Png"
+    rb4.map = ["avatar": "data.0.imageUrl"]
+    rb.more = [rb1, rb2, rb3, rb4]
+    d["Roblox"] = rb
 
-    d["Twitch"] = LWSInfo(url: "https://www.twitch.tv/{}", html: true)
+    d["Minecraft"] = {
+        var r = mk([
+            "uid": "data.player.id", "handle": "data.player.username", "avatar": "data.player.avatar"])
+        r.ex = [("Ham UUID", "data.player.raw_id")]
+        return r
+    }()
 
-    d["Misskey.io"] = LWSInfo(map: [
+    d["AniList"] = {
+        var r = LWSInfo()
+        r.url = "https://graphql.anilist.co/"
+        r.post = "{\"query\":\"query($n:String){User(name:$n){id name about avatar{large} createdAt}}\",\"variables\":{\"n\":\"{}\"}}"
+        r.map = ["uid": "data.User.id", "handle": "data.User.name", "bio": "data.User.about",
+                 "avatar": "data.User.avatar.large", "created": "data.User.createdAt"]
+        return r
+    }()
+
+    d["Twitch"] = {
+        var r = LWSInfo()
+        r.url = "https://www.twitch.tv/{}"
+        r.html = true
+        return r
+    }()
+
+    // YouTube (sayfa içi veriler, kalıplar tahmine dayalı)
+    var yt = LWSInfo()
+    yt.html = true
+    yt.rx = [
+        ("uid", "\"externalId\":\"(UC[0-9A-Za-z_-]{22})\""),
+        ("uid", "\"channelId\":\"(UC[0-9A-Za-z_-]{22})\""),
+        ("followers", "\"simpleText\":\"([0-9.,]+[KMB]? subscribers?)\""),
+        ("followers", "\"content\":\"([0-9.,]+[KMB]? subscribers?)\""),
+        ("Video sayısı", "\"content\":\"([0-9.,]+[KMB]? videos?)\""),
+        ("Kanal adresi", "\"canonicalBaseUrl\":\"(/[^\"]+)\"")]
+    d["YouTube"] = yt
+
+    // Telegram
+    var tg = LWSInfo()
+    tg.html = true
+    tg.rx = [
+        ("followers", "tgme_page_extra\">([^<]*?(?:subscribers|members))"),
+        ("handle", "tgme_page_extra\">(@[A-Za-z0-9_]{4,})<")]
+    d["Telegram"] = tg
+
+    d["Misskey.io"] = mk([
         "uid": "id", "handle": "username", "display": "name", "bio": "description",
         "avatar": "avatarUrl", "followers": "followersCount", "created": "createdAt", "location": "location"])
 
-    d["Imgur"] = LWSInfo(map: [
+    d["Imgur"] = mk([
         "uid": "id", "handle": "username", "bio": "bio", "avatar": "avatar_url", "created": "created_at"])
 
-    d["Shikimori"] = LWSInfo(map: [
+    d["Shikimori"] = mk([
         "uid": "id", "handle": "nickname", "avatar": "image.x160", "bio": "about"])
 
-    d["Modrinth"] = LWSInfo(map: [
+    d["Modrinth"] = mk([
         "uid": "id", "handle": "username", "bio": "bio", "avatar": "avatar_url", "created": "created"])
 
-    d["freeCodeCamp"] = LWSInfo(map: [:])
+    d["freeCodeCamp"] = mk([:])
 
     return d
 }
@@ -820,7 +1087,8 @@ final class LeswesScan: @unchecked Sendable {
 
     // MARK: İstek
 
-    private func makeRequest(_ site: LWSSite, _ url: URL, _ postBody: String?, _ api: Bool, _ variant: Int) -> URLRequest {
+    private func makeRequest(_ site: LWSSite, _ url: URL, _ postBody: String?, _ api: Bool,
+                             _ variant: Int, _ extra: [String: String]) -> URLRequest {
         var req = URLRequest(url: url)
         req.timeoutInterval = 9
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -878,18 +1146,24 @@ final class LeswesScan: @unchecked Sendable {
             req.setValue("cors", forHTTPHeaderField: "Sec-Fetch-Mode")
             req.setValue("same-origin", forHTTPHeaderField: "Sec-Fetch-Site")
         }
+
+        // Kurala özel ek başlıklar en sonda uygulanır
+        for (k, v) in extra {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
         return req
     }
 
     /// Dönüş: (HTTP kodu, gövde). Bağlantı hatasında kod eksidir (-1...-5). İptalde nil.
     private func fetchRaw(_ session: URLSession, _ site: LWSSite, _ urlString: String,
-                          _ postBody: String?, _ api: Bool, _ attempts: Int, _ variant: Int) async -> (Int, String)? {
+                          _ postBody: String?, _ api: Bool, _ attempts: Int, _ variant: Int,
+                          _ extra: [String: String] = [:]) async -> (Int, String)? {
         guard let url = URL(string: LWSSite.encode(urlString)) else { return (-5, "") }
         var lastError = -5
         var errorCount = 0
         for attempt in 0..<attempts {
             if Task.isCancelled { return nil }
-            let req = makeRequest(site, url, postBody, api, variant)
+            let req = makeRequest(site, url, postBody, api, variant, extra)
             do {
                 let (data, resp) = try await session.data(for: req)
                 let http = resp as? HTTPURLResponse
@@ -902,7 +1176,7 @@ final class LeswesScan: @unchecked Sendable {
                     try? await Task.sleep(nanoseconds: wait)
                     continue
                 }
-                let text = String(decoding: data.prefix(300_000), as: UTF8.self)
+                let text = String(decoding: data.prefix(500_000), as: UTF8.self)
                 return (code, text)
             } catch {
                 let ec = LeswesScan.errorCode(error)
@@ -983,6 +1257,7 @@ final class LeswesScan: @unchecked Sendable {
     // MARK: Profil verisi çıkarma
 
     private static let fieldKeys: [String] = ["uid", "handle", "display", "bio", "avatar", "followers", "created", "location"]
+    private static let allKeys: [String] = ["uid", "handle", "display", "bio", "avatar", "followers", "created", "location", "email", "company"]
 
     private static let genericKeys: [String: [String]] = [
         "uid": ["id", "uid", "user_id", "userId", "userid", "did", "uuid", "player_id", "fid"],
@@ -1007,21 +1282,40 @@ final class LeswesScan: @unchecked Sendable {
         if host.isEmpty { return nil }
 
         if u.contains("/@{}") && site.e == "profile:username" {
-            return LWSInfo(url: "https://" + host + "/api/v1/accounts/lookup?acct={}", map: [
+            var r = LWSInfo()
+            r.url = "https://" + host + "/api/v1/accounts/lookup?acct={}"
+            r.map = [
                 "uid": "id", "handle": "username", "display": "display_name", "bio": "note",
-                "avatar": "avatar", "followers": "followers_count", "created": "created_at"])
+                "avatar": "avatar", "followers": "followers_count", "created": "created_at"]
+            r.ex = [("Toplam gönderi", "statuses_count"), ("Takip edilen", "following_count"),
+                    ("Son gönderi", "@last_status_at"), ("Bot", "bot"), ("Kilitli hesap", "locked"),
+                    ("Profil alanı 1", "fields.0.name~fields.0.value"),
+                    ("Profil alanı 2", "fields.1.name~fields.1.value"),
+                    ("Profil alanı 3", "fields.2.name~fields.2.value"),
+                    ("Profil alanı 4", "fields.3.name~fields.3.value")]
+            return r
         }
         if u.contains("/api/v3/user?username=") {
-            return LWSInfo(map: [
+            var r = LWSInfo()
+            r.map = [
                 "uid": "person_view.person.id", "handle": "person_view.person.name",
                 "display": "person_view.person.display_name", "bio": "person_view.person.bio",
-                "avatar": "person_view.person.avatar", "created": "person_view.person.published"])
+                "avatar": "person_view.person.avatar", "created": "person_view.person.published"]
+            r.ex = [("Gönderi", "person_view.counts.post_count"),
+                    ("Yorum", "person_view.counts.comment_count"),
+                    ("Bot", "person_view.person.bot_account"),
+                    ("Yönetici", "person_view.is_admin")]
+            return r
         }
         if u.contains("list=users&ususers={}") {
-            return LWSInfo(
-                url: "https://" + host + "/w/api.php?action=query&list=users&ususers={}&usprop=registration&format=json",
-                map: ["uid": "query.users.0.userid", "handle": "query.users.0.name",
-                      "created": "query.users.0.registration"])
+            var r = LWSInfo()
+            r.url = "https://" + host + "/w/api.php?action=query&list=users&ususers={}&usprop=registration%7Ceditcount%7Cgender%7Cgroups&format=json"
+            r.map = ["uid": "query.users.0.userid", "handle": "query.users.0.name",
+                     "created": "query.users.0.registration"]
+            r.ex = [("Düzenleme sayısı", "query.users.0.editcount"),
+                    ("Cinsiyet", "query.users.0.gender"),
+                    ("Gruplar", "query.users.0.groups.[]")]
+            return r
         }
         if u.hasSuffix("/u/{}.json") {
             return LWSInfo(map: [
@@ -1029,13 +1323,27 @@ final class LeswesScan: @unchecked Sendable {
                 "bio": "user.bio_raw", "created": "user.created_at", "location": "user.location"])
         }
         if u.contains("/api/v4/users?username=") {
-            return LWSInfo(map: [
-                "uid": "0.id", "handle": "0.username", "display": "0.name", "avatar": "0.avatar_url"])
+            var r = LWSInfo()
+            r.map = ["uid": "0.id", "handle": "0.username", "display": "0.name", "avatar": "0.avatar_url"]
+            var m = LWSMore()
+            m.url = "https://" + host + "/api/v4/users/{id}"
+            m.map = ["bio": "bio", "location": "location", "created": "created_at",
+                     "email": "public_email", "company": "organization", "followers": "followers"]
+            m.ex = [("Pozisyon", "job_title"), ("LinkedIn", "linkedin"), ("X / Twitter", "twitter"),
+                    ("Takip edilen", "following"), ("Web sitesi", "website_url")]
+            m.lk = ["website_url"]
+            r.more = [m]
+            return r
         }
         if u.contains("/api/v1/users/{}") {
-            return LWSInfo(map: [
+            var r = LWSInfo()
+            r.map = [
                 "uid": "id", "handle": "login", "display": "full_name", "bio": "description",
-                "avatar": "avatar_url", "followers": "followers_count", "created": "created", "location": "location"])
+                "avatar": "avatar_url", "followers": "followers_count", "created": "created",
+                "location": "location", "email": "email"]
+            r.ex = [("Takip edilen", "following_count"), ("Web sitesi", "website")]
+            r.lk = ["website"]
+            return r
         }
         return nil
     }
@@ -1097,6 +1405,33 @@ final class LeswesScan: @unchecked Sendable {
         return nil
     }
 
+    /// Aynısı, ama dizi/nesne de döndürür (sameAs gibi)
+    private static func findAny(_ root: Any, _ key: String) -> Any? {
+        var queue: [Any] = [root]
+        var head = 0
+        while head < queue.count && head < 2000 {
+            let node = queue[head]
+            head += 1
+            if let dict = node as? [String: Any] {
+                if let v = dict[key] {
+                    return v
+                }
+                for (_, child) in dict {
+                    if child is [String: Any] || child is [Any] {
+                        queue.append(child)
+                    }
+                }
+            } else if let arr = node as? [Any] {
+                for child in arr.prefix(5) {
+                    if child is [String: Any] || child is [Any] {
+                        queue.append(child)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
     private static func dateText(_ d: Double) -> String {
         var s = d
         if s > 100_000_000_000 { s = s / 1000 }
@@ -1132,6 +1467,76 @@ final class LeswesScan: @unchecked Sendable {
         }
         return ""
     }
+
+    /// Mantıksal değerlerde sadece "doğru" olanı "Evet" olarak gösterir
+    private static func textB(_ v: Any?, _ field: String) -> String {
+        guard let v = v else { return "" }
+        if let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() {
+            return n.boolValue ? "Evet" : ""
+        }
+        return text(v, field)
+    }
+
+    // MARK: Yol çözümleme
+
+    private static func evalJoin(_ node: Any, _ a: String, _ f: String) -> String {
+        var op = ""
+        var sep = ""
+        if a.contains("~") {
+            op = "~"
+            sep = ": "
+        } else if a.contains("&") {
+            op = "&"
+            sep = ", "
+        } else if a.contains("+") {
+            op = "+"
+            sep = " "
+        }
+        if op.isEmpty {
+            return textB(valueAt(node, a), f)
+        }
+        var parts: [String] = []
+        for p in a.split(separator: Character(op)) {
+            let s = textB(valueAt(node, String(p)), f)
+            if !s.isEmpty { parts.append(s) }
+        }
+        return parts.joined(separator: sep)
+    }
+
+    private static func evalArray(_ root: Any, _ a: String, _ f: String) -> String {
+        if let r = a.range(of: "[]") {
+            var prefix = String(a[a.startIndex..<r.lowerBound])
+            var rel = String(a[r.upperBound...])
+            if prefix.hasSuffix(".") { prefix.removeLast() }
+            if rel.hasPrefix(".") { rel.removeFirst() }
+            var node: Any? = root
+            if !prefix.isEmpty { node = valueAt(root, prefix) }
+            guard let n = node, let arr = n as? [Any] else { return "" }
+            var parts: [String] = []
+            for el in arr.prefix(10) {
+                let s: String = rel.isEmpty ? textB(el, f) : evalJoin(el, rel, f)
+                if !s.isEmpty { parts.append(s) }
+            }
+            return parts.joined(separator: ", ")
+        }
+        return evalJoin(root, a, f)
+    }
+
+    private static func pathValue(_ root: Any, _ expr: String, _ field: String) -> String {
+        for alt in expr.split(separator: "|") {
+            var a = String(alt)
+            var f = field
+            if a.hasPrefix("@") {
+                a.removeFirst()
+                f = "created"
+            }
+            let s = evalArray(root, a, f)
+            if !s.isEmpty { return s }
+        }
+        return ""
+    }
+
+    // MARK: Metin temizleme
 
     /// &#064; ve &#x2022; gibi sayısal HTML kodlarını gerçek karaktere çevirir
     private static func decodeNumeric(_ s: String) -> String {
@@ -1201,6 +1606,41 @@ final class LeswesScan: @unchecked Sendable {
         return t
     }
 
+    private static func merge(_ a: String, _ b: String, _ sep: String) -> String {
+        if a.isEmpty { return b }
+        if b.isEmpty { return a }
+        if a.lowercased().contains(b.lowercased()) { return a }
+        return a + sep + b
+    }
+
+    /// Başlığın sonundaki " - Site", " | Site" gibi ekleri atar
+    private static func stripSite(_ s: String, _ site: String) -> String {
+        let low = site.lowercased()
+        let seps: [String] = [" - ", " | ", " • ", " on ", " – "]
+        for sep in seps {
+            if s.lowercased().hasSuffix(sep + low) {
+                return String(s.dropLast((sep + site).count))
+            }
+        }
+        return s
+    }
+
+    /// Metindeki bağlantıları listeye ekler (http yoksa alan adı gibi görünenlere https ekler)
+    private static func addLinks(_ raw: String, _ links: inout [String]) {
+        let parts = raw.components(separatedBy: CharacterSet(charactersIn: ", \n\t"))
+        for p in parts {
+            var t = decode(p).trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { continue }
+            if !t.lowercased().hasPrefix("http") {
+                if !t.contains(".") || t.contains("@") { continue }
+                t = "https://" + t
+            }
+            if !links.contains(t) { links.append(t) }
+        }
+    }
+
+    // MARK: HTML / XML yardımcıları
+
     private static func meta(_ html: String, _ key: String) -> String {
         let k = NSRegularExpression.escapedPattern(for: key)
         let p1 = "<meta[^>]+(?:property|name)\\s*=\\s*\"" + k + "\"[^>]*?content\\s*=\\s*\"([^\"]*)\""
@@ -1234,6 +1674,101 @@ final class LeswesScan: @unchecked Sendable {
         return ns.substring(with: r)
     }
 
+    /// <script id="..."> içindeki JSON'u okur
+    private static func scriptJSON(_ html: String, _ id: String) -> Any? {
+        let k = NSRegularExpression.escapedPattern(for: id)
+        let p = "<script[^>]*id\\s*=\\s*[\"']" + k + "[\"'][^>]*>(.*?)</script>"
+        guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive, .dotMatchesLineSeparators]) else {
+            return nil
+        }
+        let ns = html as NSString
+        guard let m = re.firstMatch(in: html, options: [], range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        if m.numberOfRanges < 2 { return nil }
+        let r = m.range(at: 1)
+        if r.location == NSNotFound { return nil }
+        return parseJSON(ns.substring(with: r))
+    }
+
+    /// <script type="application/ld+json"> bloklarını okur
+    private static func jsonLD(_ html: String) -> [Any] {
+        let p = "<script[^>]+type\\s*=\\s*[\"']application/ld\\+json[\"'][^>]*>(.*?)</script>"
+        guard let re = try? NSRegularExpression(pattern: p, options: [.caseInsensitive, .dotMatchesLineSeparators]) else {
+            return []
+        }
+        let ns = html as NSString
+        var out: [Any] = []
+        let found = re.matches(in: html, options: [], range: NSRange(location: 0, length: ns.length))
+        for m in found.prefix(5) {
+            if m.numberOfRanges > 1 {
+                let r = m.range(at: 1)
+                if r.location != NSNotFound {
+                    if let o = parseJSON(ns.substring(with: r)) {
+                        out.append(o)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private static func xmlTag(_ xml: String, _ tag: String) -> String {
+        let t = NSRegularExpression.escapedPattern(for: tag)
+        let p = "<" + t + ">\\s*(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?\\s*</" + t + ">"
+        guard let re = try? NSRegularExpression(pattern: p, options: [.dotMatchesLineSeparators]) else { return "" }
+        let ns = xml as NSString
+        guard let m = re.firstMatch(in: xml, options: [], range: NSRange(location: 0, length: ns.length)) else {
+            return ""
+        }
+        if m.numberOfRanges < 2 { return "" }
+        let r = m.range(at: 1)
+        if r.location == NSNotFound { return "" }
+        return ns.substring(with: r)
+    }
+
+    private static func applyXML(_ body: String, _ rule: LWSInfo,
+                                 _ vals: inout [String: String], _ extras: inout [String]) {
+        for f in allKeys {
+            guard let paths = rule.map[f] else { continue }
+            for p in paths.split(separator: "|") {
+                let v = xmlTag(body, String(p))
+                if !v.isEmpty {
+                    vals[f] = v
+                    break
+                }
+            }
+        }
+        for item in rule.ex {
+            let v = xmlTag(body, item.1)
+            if !v.isEmpty {
+                extras.append(item.0 + ": " + tidy(v, 140))
+            }
+        }
+    }
+
+    /// Kurala göre JSON'dan alanları, ek bilgileri ve bağlantıları toplar
+    private static func applyJSON(_ obj: Any, _ map: [String: String], _ ex: [(String, String)], _ lk: [String],
+                                  _ vals: inout [String: String], _ extras: inout [String],
+                                  _ links: inout [String], fillOnly: Bool) {
+        for f in allKeys {
+            guard let paths = map[f] else { continue }
+            if fillOnly && !(vals[f] ?? "").isEmpty { continue }
+            let v = pathValue(obj, paths, f)
+            if !v.isEmpty { vals[f] = v }
+        }
+        for item in ex {
+            let v = pathValue(obj, item.1, "x")
+            if !v.isEmpty {
+                extras.append(item.0 + ": " + tidy(v, 140))
+            }
+        }
+        for p in lk {
+            let v = pathValue(obj, p, "x")
+            if !v.isEmpty { addLinks(v, &links) }
+        }
+    }
+
     private func enrich(_ session: URLSession, _ site: LWSSite, _ user: String,
                         _ base: (Int, String)?, _ variant: Int, _ res: inout LWSResult) async {
         let rule = LeswesScan.infoRule(for: site)
@@ -1248,7 +1783,7 @@ final class LeswesScan: @unchecked Sendable {
             if !rule.post.isEmpty {
                 p = rule.post.replacingOccurrences(of: "{}", with: user)
             }
-            let r = await fetchRaw(session, site, u, p, !rule.html, 2, variant)
+            let r = await fetchRaw(session, site, u, p, !rule.html, 2, variant, rule.headers)
             if let r = r {
                 if r.0 >= 200 && r.0 < 300 {
                     body = r.1
@@ -1258,19 +1793,32 @@ final class LeswesScan: @unchecked Sendable {
         if body.isEmpty { return }
 
         var vals: [String: String] = [:]
-        let jsonObj: Any? = LeswesScan.parseJSON(body)
-        if let obj = jsonObj {
-            if let rule = rule, !rule.map.isEmpty {
-                for f in LeswesScan.fieldKeys {
-                    guard let paths = rule.map[f] else { continue }
-                    for p in paths.split(separator: "|") {
-                        let v = LeswesScan.text(LeswesScan.valueAt(obj, String(p)), f)
-                        if !v.isEmpty {
-                            vals[f] = v
-                            break
-                        }
-                    }
+        var extras: [String] = []
+        var linkList: [String] = []
+
+        var jsonObj: Any? = LeswesScan.parseJSON(body)
+        if jsonObj == nil, let rule = rule, !rule.script.isEmpty {
+            var o: Any? = LeswesScan.scriptJSON(body, rule.script)
+            for k in rule.scope {
+                if let dct = o as? [String: Any] {
+                    o = dct[k]
+                } else {
+                    o = nil
                 }
+            }
+            jsonObj = o
+        }
+
+        if jsonObj == nil, let rule = rule, rule.xml {
+            LeswesScan.applyXML(body, rule, &vals, &extras)
+        }
+
+        if let obj = jsonObj {
+            let m: [String: String] = rule?.map ?? [:]
+            let ex: [(String, String)] = rule?.ex ?? []
+            let lk: [String] = rule?.lk ?? []
+            if !m.isEmpty {
+                LeswesScan.applyJSON(obj, m, ex, lk, &vals, &extras, &linkList, fillOnly: false)
             } else {
                 for f in LeswesScan.fieldKeys {
                     let keys = LeswesScan.genericKeys[f] ?? []
@@ -1284,16 +1832,19 @@ final class LeswesScan: @unchecked Sendable {
                         }
                     }
                 }
+                LeswesScan.applyJSON(obj, [:], ex, lk, &vals, &extras, &linkList, fillOnly: false)
             }
         } else if body.lowercased().contains("<meta") {
-            let html = String(body.prefix(200_000))
+            let html = String(body.prefix(300_000))
             var title = LeswesScan.decode(LeswesScan.meta(html, "og:title"))
+            if title.isEmpty { title = LeswesScan.decode(LeswesScan.meta(html, "twitter:title")) }
             if let r = title.range(of: " • ") {
                 title = String(title[title.startIndex..<r.lowerBound])
             }
             if !title.isEmpty { vals["display"] = title }
             var desc = LeswesScan.decode(LeswesScan.meta(html, "og:description"))
             if desc.isEmpty { desc = LeswesScan.decode(LeswesScan.meta(html, "description")) }
+            if desc.isEmpty { desc = LeswesScan.decode(LeswesScan.meta(html, "twitter:description")) }
             if let fol = LeswesScan.firstMatch(desc, "([0-9][0-9.,]*[KkMm]?) Followers") {
                 vals["followers"] = fol
                 if let r = desc.range(of: " on Instagram: ") {
@@ -1305,20 +1856,101 @@ final class LeswesScan: @unchecked Sendable {
                 }
             }
             if !desc.isEmpty { vals["bio"] = desc }
-            let img = LeswesScan.meta(html, "og:image")
+            var img = LeswesScan.meta(html, "og:image")
+            if img.isEmpty { img = LeswesScan.meta(html, "twitter:image") }
             if !img.isEmpty { vals["avatar"] = img }
             let pu = LeswesScan.meta(html, "profile:username")
             if !pu.isEmpty { vals["handle"] = pu }
+            let fn = LeswesScan.meta(html, "profile:first_name")
+            let ln = LeswesScan.meta(html, "profile:last_name")
+            if (vals["display"] ?? "").isEmpty && !(fn.isEmpty && ln.isEmpty) {
+                vals["display"] = (fn + " " + ln).trimmingCharacters(in: .whitespaces)
+            }
+
+            // Sayfadaki yapılandırılmış veri (JSON-LD): ad, açıklama, meslek, sameAs bağlantıları
+            for ld in LeswesScan.jsonLD(html) {
+                if (vals["display"] ?? "").isEmpty, let v = LeswesScan.findKey(ld, "name") {
+                    vals["display"] = LeswesScan.text(v, "display")
+                }
+                if (vals["bio"] ?? "").isEmpty, let v = LeswesScan.findKey(ld, "description") {
+                    vals["bio"] = LeswesScan.text(v, "bio")
+                }
+                if (vals["avatar"] ?? "").isEmpty, let v = LeswesScan.findKey(ld, "image") {
+                    vals["avatar"] = LeswesScan.text(v, "avatar")
+                }
+                if (vals["created"] ?? "").isEmpty, let v = LeswesScan.findKey(ld, "dateCreated") {
+                    vals["created"] = LeswesScan.text(v, "created")
+                }
+                if (vals["location"] ?? "").isEmpty, let v = LeswesScan.findKey(ld, "addressLocality") {
+                    vals["location"] = LeswesScan.text(v, "location")
+                }
+                if (vals["email"] ?? "").isEmpty, let v = LeswesScan.findKey(ld, "email") {
+                    vals["email"] = LeswesScan.text(v, "email")
+                }
+                if let v = LeswesScan.findKey(ld, "jobTitle") {
+                    let t = LeswesScan.text(v, "x")
+                    if !t.isEmpty { extras.append("Meslek: " + LeswesScan.tidy(t, 100)) }
+                }
+                if let v = LeswesScan.findKey(ld, "telephone") {
+                    let t = LeswesScan.text(v, "x")
+                    if !t.isEmpty { extras.append("Telefon: " + LeswesScan.tidy(t, 40)) }
+                }
+                if let s = LeswesScan.findAny(ld, "sameAs") {
+                    if let str = s as? String {
+                        LeswesScan.addLinks(str, &linkList)
+                    } else if let arr = s as? [Any] {
+                        for item in arr {
+                            if let str = item as? String {
+                                LeswesScan.addLinks(str, &linkList)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sayfadan düzenli ifadeyle çıkarılanlar (YouTube, Telegram vb.)
+        if let rule = rule, !rule.rx.isEmpty {
+            for item in rule.rx {
+                guard let m = LeswesScan.firstMatch(body, item.1) else { continue }
+                let t = LeswesScan.tidy(m, 120)
+                if t.isEmpty { continue }
+                if LeswesScan.allKeys.contains(item.0) {
+                    if (vals[item.0] ?? "").isEmpty { vals[item.0] = t }
+                } else {
+                    extras.append(item.0 + ": " + t)
+                }
+            }
+        }
+
+        // İkinci/üçüncü istekler (kimlikle ek bilgi)
+        if let rule = rule, !rule.more.isEmpty {
+            let idv = vals["uid"] ?? ""
+            for mm in rule.more {
+                if Task.isCancelled { break }
+                var u = mm.url.replacingOccurrences(of: "{}", with: user)
+                if u.contains("{id}") {
+                    if idv.isEmpty { continue }
+                    u = u.replacingOccurrences(of: "{id}", with: idv)
+                }
+                let r = await fetchRaw(session, site, u, nil, true, 2, variant, rule.headers)
+                guard let rr = r, rr.0 >= 200, rr.0 < 300 else { continue }
+                if let o = LeswesScan.parseJSON(rr.1) {
+                    LeswesScan.applyJSON(o, mm.map, mm.ex, mm.lk, &vals, &extras, &linkList, fillOnly: true)
+                }
+            }
         }
 
         var uid = LeswesScan.tidy(vals["uid"] ?? "", 80)
         var handle = LeswesScan.tidy(vals["handle"] ?? "", 60)
         var display = LeswesScan.tidy(vals["display"] ?? "", 80)
-        let bio = LeswesScan.tidy(vals["bio"] ?? "", 300)
+        var bio = LeswesScan.tidy(vals["bio"] ?? "", 300)
         var avatar = (vals["avatar"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let followers = LeswesScan.tidy(vals["followers"] ?? "", 20)
         let created = LeswesScan.tidy(vals["created"] ?? "", 30)
         let location = LeswesScan.tidy(vals["location"] ?? "", 60)
+        var email = LeswesScan.tidy(vals["email"] ?? "", 80)
+        let company = LeswesScan.tidy(vals["company"] ?? "", 80)
 
         // "Ad (@kullanici)" biçimini ayır
         if let r = display.range(of: " (@"), display.hasSuffix(")") {
@@ -1331,6 +1963,14 @@ final class LeswesScan: @unchecked Sendable {
             if handle.isEmpty { handle = inner }
             display = ""
         }
+        display = LeswesScan.stripSite(display, site.name)
+
+        // Site boşluk doldurucuları
+        if site.name == "Telegram" {
+            if bio.hasPrefix("You can contact") { bio = "" }
+            if display.hasPrefix("Telegram: Contact") { display = "" }
+            if avatar.contains("telegram.org/img/t_logo") { avatar = "" }
+        }
 
         avatar = LeswesScan.decode(avatar)
         if avatar.hasPrefix("//") { avatar = "https:" + avatar }
@@ -1338,6 +1978,7 @@ final class LeswesScan: @unchecked Sendable {
         if display.lowercased() == handle.lowercased() { display = "" }
         if display.lowercased() == site.name.lowercased() { display = "" }
         if uid.count > 80 { uid = "" }
+        if email.lowercased().contains("noreply") || !email.contains("@") { email = "" }
 
         res.uid = uid
         res.handle = handle
@@ -1351,10 +1992,12 @@ final class LeswesScan: @unchecked Sendable {
         // Ek OSINT: bağlantılı hesaplar, e-posta, şirket, ek bilgiler
         let ex = lwsxExtra(name: site.name, url: site.url, e: site.e,
                            json: jsonObj, texts: [bio, display, vals["bio"] ?? ""])
-        res.links = ex.links
-        res.email = ex.email
-        res.company = ex.company
-        res.extra = ex.extra
+        let myLinks = Array(linkList.prefix(10)).joined(separator: "\n")
+        let myExtra = Array(extras.prefix(20)).joined(separator: "\n")
+        res.links = LeswesScan.merge(ex.links, myLinks, "\n")
+        res.email = LeswesScan.merge(ex.email, email, ", ")
+        res.company = LeswesScan.merge(ex.company, company, ", ")
+        res.extra = LeswesScan.merge(ex.extra, myExtra, "\n")
     }
 
     // MARK: Site kontrolü
