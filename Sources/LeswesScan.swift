@@ -94,6 +94,11 @@ struct LWSResult: Identifiable {
     var followers: String = ""
     var created: String = ""
     var location: String = ""
+    // Ek OSINT verileri
+    var links: String = ""
+    var email: String = ""
+    var company: String = ""
+    var extra: String = ""
 
     /// Dolu olan alanlar (başlık, değer)
     var details: [(String, String)] {
@@ -105,6 +110,10 @@ struct LWSResult: Identifiable {
         if !followers.isEmpty { list.append(("Takipçi", followers)) }
         if !created.isEmpty { list.append(("Kayıt tarihi", created)) }
         if !location.isEmpty { list.append(("Konum", location)) }
+        if !email.isEmpty { list.append(("E-posta", email)) }
+        if !company.isEmpty { list.append(("Şirket / Kurum", company)) }
+        if !links.isEmpty { list.append(("Bağlantılı hesaplar", links)) }
+        if !extra.isEmpty { list.append(("Ek bilgi", extra)) }
         if !avatar.isEmpty { list.append(("Avatar", avatar)) }
         return list
     }
@@ -1194,7 +1203,8 @@ final class LeswesScan: @unchecked Sendable {
         if body.isEmpty { return }
 
         var vals: [String: String] = [:]
-        if let obj = LeswesScan.parseJSON(body) {
+        let jsonObj: Any? = LeswesScan.parseJSON(body)
+        if let obj = jsonObj {
             if let rule = rule, !rule.map.isEmpty {
                 for f in LeswesScan.fieldKeys {
                     guard let paths = rule.map[f] else { continue }
@@ -1256,6 +1266,14 @@ final class LeswesScan: @unchecked Sendable {
         res.followers = followers
         res.created = created
         res.location = location
+
+        // Ek OSINT: bağlantılı hesaplar, e-posta, şirket, ek bilgiler
+        let ex = lwsxExtra(name: site.name, url: site.url, e: site.e,
+                           json: jsonObj, texts: [bio, display, vals["bio"] ?? ""])
+        res.links = ex.links
+        res.email = ex.email
+        res.company = ex.company
+        res.extra = ex.extra
     }
 
     // MARK: Site kontrolü
