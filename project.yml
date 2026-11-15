@@ -3,10 +3,6 @@ options:
   bundleIdPrefix: com.dark
   deploymentTarget:
     iOS: "15.0"
-packages:
-  TorFramework:
-    url: https://github.com/iCepa/Tor.framework
-    branch: spm
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -19,9 +15,6 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: Sources
-    dependencies:
-      - package: TorFramework
-        product: CTor
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dark.tools
