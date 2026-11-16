@@ -16,8 +16,8 @@ struct MainTabs: View {
         ("IP", "network"), ("Port", "scope"), ("EXIF", "photo"),
         ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Kasa", "lock.shield"),
         ("Araçlar", "wrench.and.screwdriver"), ("OSINT", "magnifyingglass.circle"),
-        ("Gmail", "envelope"), ("Ayarlar", "gearshape"),
-        ("Posta", "mappin.and.ellipse")]
+        ("Gmail", "envelope"), ("GEOINT", "location.viewfinder"),
+        ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
         c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
@@ -63,8 +63,8 @@ struct MainTabs: View {
             page(6) { ATAraclarView(active: tab == 6) }
             page(7) { OSINTHubView() }
             page(8) { LeswesGmailView() }
-            page(9) { SettingsView() }
-            page(10) { PKView() }
+            page(9) { KOGeoHub() }
+            page(10) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
