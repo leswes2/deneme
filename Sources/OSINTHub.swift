@@ -11,7 +11,8 @@ private let osintTools: [OSINTTool] = [
     OSINTTool(id: "github", title: "GitHub", subtitle: "Kullanıcı adı taraması", icon: "person.crop.circle"),
     OSINTTool(id: "youtube", title: "YouTube", subtitle: "Kanal ve video analizi", icon: "play.rectangle"),
     OSINTTool(id: "roblox", title: "Roblox", subtitle: "Oyuncu profili ve envanter", icon: "gamecontroller"),
-    OSINTTool(id: "leswes", title: "LeswesScan", subtitle: "Çok siteli kullanıcı adı taraması", icon: "magnifyingglass")
+    OSINTTool(id: "leswes", title: "LeswesScan", subtitle: "Çok siteli kullanıcı adı taraması", icon: "magnifyingglass"),
+    OSINTTool(id: "tiktok", title: "TikTok", subtitle: "Kullanıcı adı ve ID sorgusu", icon: "music.note")
 ]
 
 struct OSINTHubView: View {
@@ -91,6 +92,7 @@ struct OSINTHubView: View {
         case "youtube": DarkYouTubeProView()
         case "roblox": DarkRobloxProView()
         case "leswes": DarkLeswesProView()
+        case "tiktok": TTView()
         default: EmptyView()
         }
     }
