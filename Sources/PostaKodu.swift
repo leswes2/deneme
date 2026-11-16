@@ -26,6 +26,41 @@ struct PKPin: Identifiable {
     let coord: CLLocationCoordinate2D
 }
 
+struct PKGroup: Identifiable, Hashable {
+    let name: String
+    let parent: String
+    let codes: Int
+    let rows: Int
+    var id: String { parent + "|" + name }
+}
+
+struct PKNear: Identifiable {
+    let row: PKRow
+    let km: Double
+    var id: String { row.id }
+}
+
+struct PKAgg {
+    var il = ""
+    var ilce = ""
+    var codes = Set<String>()
+    var rows = 0
+}
+
+struct PKBuild {
+    var rows: [PKRow] = []
+    var folded: [String] = []
+    var index: [String: [PKRow]] = [:]
+    var byIlce: [String: [PKRow]] = [:]
+    var ilGroups: [PKGroup] = []
+    var ilceGroups: [String: [PKGroup]] = [:]
+    var ilceMap: [String: PKGroup] = [:]
+    var skipped = 0
+    var error: String? = nil
+}
+
+// MARK: - Yardımcılar
+
 func pkFold(_ s: String) -> String {
     var out = ""
     for ch in s {
@@ -42,88 +77,17 @@ func pkFold(_ s: String) -> String {
     return out
 }
 
-// MARK: - Çevrimdışı veri (GeoNames, derleme sırasında gömülür)
+func pkKm(_ la1: Double, _ lo1: Double, _ la2: Double, _ lo2: Double) -> Double {
+    let p1 = la1 * .pi / 180
+    let p2 = la2 * .pi / 180
+    let dp = (la2 - la1) * .pi / 180
+    let dl = (lo2 - lo1) * .pi / 180
+    let a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+    return 2 * 6371.0 * asin(min(1, sqrt(a)))
+}
 
-final class PKStore: ObservableObject {
-    @Published var loaded = false
-    @Published var error: String? = nil
-    @Published var total = 0
-    private var index: [String: [PKRow]] = [:]
-    private var all: [PKRow] = []
-    private var folded: [String] = []
-    private var ilceCodes: [String: Int] = [:]
-    private var ilceRows: [String: Int] = [:]
-
-    func load() {
-        if loaded { return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            guard let url = Bundle.main.url(forResource: "tr_postal", withExtension: "json"),
-                  let data = try? Data(contentsOf: url),
-                  let rows = try? JSONDecoder().decode([PKRow].self, from: data) else {
-                DispatchQueue.main.async {
-                    self.error = "Posta kodu verisi uygulamada yok (tr_postal.json). Workflow'daki GeoNames adimini kontrol et."
-                }
-                return
-            }
-            if rows.isEmpty {
-                DispatchQueue.main.async {
-                    self.error = "Posta kodu verisi bos (tr_postal.json). GeoNames adimini kontrol et."
-                }
-                return
-            }
-            var idx: [String: [PKRow]] = [:]
-            var fold: [String] = []
-            var codeSets: [String: Set<String>] = [:]
-            var rowCounts: [String: Int] = [:]
-            fold.reserveCapacity(rows.count)
-            for r in rows {
-                idx[r.kod, default: []].append(r)
-                fold.append(pkFold(r.mahalle + " " + r.ilce + " " + r.il))
-                let k = r.il + "|" + r.ilce
-                codeSets[k, default: []].insert(r.kod)
-                rowCounts[k, default: 0] += 1
-            }
-            let sortedIdx = idx.mapValues { list in
-                list.sorted { $0.mahalle.localizedCompare($1.mahalle) == .orderedAscending }
-            }
-            let codeCounts = codeSets.mapValues { $0.count }
-            let foldFinal = fold
-            DispatchQueue.main.async {
-                self.index = sortedIdx
-                self.all = rows
-                self.folded = foldFinal
-                self.ilceCodes = codeCounts
-                self.ilceRows = rowCounts
-                self.total = rows.count
-                self.loaded = true
-            }
-        }
-    }
-
-    func rows(for kod: String) -> [PKRow] {
-        index[kod] ?? []
-    }
-
-    func search(_ q: String, limit: Int = 300) -> [PKRow] {
-        let f = pkFold(q).trimmingCharacters(in: .whitespaces)
-        if f.count < 3 { return [] }
-        let words = f.split(separator: " ").map(String.init)
-        var out: [PKRow] = []
-        for i in all.indices {
-            let h = folded[i]
-            if words.allSatisfy({ h.contains($0) }) {
-                out.append(all[i])
-                if out.count >= limit { break }
-            }
-        }
-        return out
-    }
-
-    func ilceInfo(_ r: PKRow) -> String {
-        let k = r.il + "|" + r.ilce
-        guard let c = ilceCodes[k], let n = ilceRows[k] else { return "veri yok" }
-        return "\(c) posta kodu, \(n) kayıt"
-    }
+func pkKmText(_ km: Double) -> String {
+    km < 1 ? String(format: "%.0f m", km * 1000) : String(format: "%.1f km", km)
 }
 
 func pkParse(_ s: String) -> [String] {
@@ -134,242 +98,27 @@ func pkParse(_ s: String) -> [String] {
     return out
 }
 
+func pkParseCoord(_ s: String) -> (Double, Double)? {
+    let parts = s.replacingOccurrences(of: ";", with: " ")
+        .replacingOccurrences(of: ",", with: " ")
+        .split(separator: " ").map(String.init)
+    var nums: [Double] = []
+    if parts.count == 2 {
+        nums = parts.compactMap { Double($0) }
+    } else if parts.count == 4 {
+        if let a = Double("\(parts[0]).\(parts[1])"), let b = Double("\(parts[2]).\(parts[3])") {
+            nums = [a, b]
+        }
+    }
+    guard nums.count == 2 else { return nil }
+    let a = nums[0]
+    let b = nums[1]
+    guard a >= 34, a <= 43.5, b >= 25, b <= 46 else { return nil }
+    return (a, b)
+}
+
 func pkCSV(_ s: String) -> String {
     "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-}
-
-// MARK: - Ağ
-
-enum PKErr: Error { case http(Int) }
-
-func pkErrText(_ e: Error) -> String {
-    if let pe = e as? PKErr, case .http(let c) = pe {
-        return (c == 429 || c == 504 || c == 503) ? "sunucu meşgul (\(c))" : "sunucu hatası (\(c))"
-    }
-    if let u = e as? URLError, u.code == .notConnectedToInternet { return "internet yok" }
-    if let u = e as? URLError, u.code == .timedOut { return "zaman aşımı" }
-    return "yanıt alınamadı"
-}
-
-enum PKNet {
-    static let ua = "DarkTools-PostaKodu/1.1 (leswes2)"
-    static let overpass = [
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter"
-    ]
-
-    static func get(_ urlStr: String) async throws -> Any {
-        guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 25
-        req.setValue(ua, forHTTPHeaderField: "User-Agent")
-        let (d, resp) = try await URLSession.shared.data(for: req)
-        if let h = resp as? HTTPURLResponse, h.statusCode != 200 { throw PKErr.http(h.statusCode) }
-        return try JSONSerialization.jsonObject(with: d)
-    }
-
-    private static func postOnce(_ urlStr: String, field: String, value: String) async throws -> Any {
-        guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 40
-        req.setValue(ua, forHTTPHeaderField: "User-Agent")
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let enc = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        req.httpBody = "\(field)=\(enc)".data(using: .utf8)
-        let (d, resp) = try await URLSession.shared.data(for: req)
-        if let h = resp as? HTTPURLResponse, h.statusCode != 200 { throw PKErr.http(h.statusCode) }
-        return try JSONSerialization.jsonObject(with: d)
-    }
-
-    static func postForm(_ urls: [String], field: String, value: String) async throws -> Any {
-        var last: Error = URLError(.unknown)
-        for u in urls {
-            do {
-                return try await postOnce(u, field: field, value: value)
-            } catch {
-                last = error
-            }
-        }
-        throw last
-    }
-}
-
-let pkLabels: [String: String] = [
-    "school": "Okul", "university": "Üniversite", "kindergarten": "Anaokulu",
-    "library": "Kütüphane", "hospital": "Hastane", "clinic": "Klinik",
-    "dentist": "Diş hekimi", "pharmacy": "Eczane", "police": "Karakol",
-    "place_of_worship": "İbadethane", "bank": "Banka", "post_office": "PTT",
-    "fuel": "Akaryakıt", "restaurant": "Restoran", "cafe": "Kafe",
-    "marketplace": "Pazar yeri", "townhall": "Belediye / kamu binası",
-    "mall": "AVM", "supermarket": "Market", "park": "Park",
-    "bus_stop": "Otobüs durağı", "station": "Tren / metro istasyonu"
-]
-
-// MARK: - Detay modeli (canlı veri)
-
-@MainActor
-final class PKDetailModel: ObservableObject {
-    @Published var weather = "Yükleniyor…"
-    @Published var elevation = "Yükleniyor…"
-    @Published var osm = "Yükleniyor…"
-    @Published var osmRev = "Yükleniyor…"
-    @Published var poi: [PKCount] = []
-    @Published var poiState = "Yükleniyor…"
-    @Published var poiTotal = 0
-
-    private var token = 0
-    private static var poiCache: [String: [PKCount]] = [:]
-
-    func loadStatic(_ r: PKRow) {
-        Task { await loadWeather(r) }
-        Task { await loadOSM(r) }
-    }
-
-    private func loadWeather(_ r: PKRow) async {
-        do {
-            let url = "https://api.open-meteo.com/v1/forecast?latitude=\(r.lat)&longitude=\(r.lon)&current=temperature_2m,relative_humidity_2m,wind_speed_10m"
-            let j = try await PKNet.get(url)
-            guard let d = j as? [String: Any] else { throw URLError(.cannotParseResponse) }
-            if let e = d["elevation"] as? Double {
-                elevation = String(format: "%.0f m", e)
-            } else {
-                elevation = "veri yok"
-            }
-            if let c = d["current"] as? [String: Any], let t = c["temperature_2m"] as? Double {
-                var s = String(format: "%.1f °C", t)
-                if let h = c["relative_humidity_2m"] as? Double { s += String(format: " · nem %%%.0f", h) }
-                if let w = c["wind_speed_10m"] as? Double { s += String(format: " · rüzgâr %.0f km/s", w) }
-                weather = s
-            } else {
-                weather = "veri yok"
-            }
-        } catch {
-            weather = "veri yok (\(pkErrText(error)))"
-            elevation = "veri yok"
-        }
-    }
-
-    private func loadOSM(_ r: PKRow) async {
-        do {
-            let url = "https://nominatim.openstreetmap.org/search?postalcode=\(r.kod)&country=tr&format=jsonv2&limit=5"
-            let j = try await PKNet.get(url)
-            guard let arr = j as? [[String: Any]] else { throw URLError(.cannotParseResponse) }
-            if arr.isEmpty {
-                osm = "OSM'de bu posta kodu için kayıt yok."
-            } else {
-                let first = (arr[0]["display_name"] as? String) ?? "?"
-                osm = "\(arr.count) kayıt. İlk kayıt: \(first)"
-            }
-        } catch {
-            osm = "veri yok (\(pkErrText(error)))"
-        }
-
-        try? await Task.sleep(nanoseconds: 1_100_000_000)
-
-        do {
-            let url = "https://nominatim.openstreetmap.org/reverse?lat=\(r.lat)&lon=\(r.lon)&format=jsonv2&zoom=16&addressdetails=1&accept-language=tr"
-            let j = try await PKNet.get(url)
-            guard let d = j as? [String: Any], let a = d["address"] as? [String: Any] else {
-                osmRev = "OSM'de bu koordinat için adres kaydı yok."
-                return
-            }
-            var sub: String? = nil
-            for k in ["suburb", "neighbourhood", "quarter", "city_district"] {
-                if let v = a[k] as? String { sub = v; break }
-            }
-            var parts: [String] = []
-            if let s = sub { parts.append("yer: \(s)") }
-            if let pc = a["postcode"] as? String {
-                let same = pc.trimmingCharacters(in: .whitespaces) == r.kod
-                parts.append("posta kodu: \(pc) (\(same ? "GeoNames ile uyuşuyor" : "GeoNames'ten farklı"))")
-            } else {
-                parts.append("bu noktada OSM posta kodu kaydı yok")
-            }
-            osmRev = parts.joined(separator: " · ")
-        } catch {
-            osmRev = "veri yok (\(pkErrText(error)))"
-        }
-    }
-
-    func loadPOI(_ r: PKRow, radius: Int) {
-        token += 1
-        let mine = token
-        let key = "\(r.lat),\(r.lon),\(radius)"
-        if let c = Self.poiCache[key] {
-            poi = c
-            poiTotal = c.reduce(0) { $0 + $1.n }
-            poiState = c.isEmpty ? "Bu yarıçapta OSM kaydı yok." : ""
-            return
-        }
-        poiState = "Yükleniyor…"
-        poi = []
-        poiTotal = 0
-        Task {
-            do {
-                let q = """
-                [out:json][timeout:25];
-                (
-                nwr["amenity"~"^(school|university|kindergarten|library|hospital|clinic|dentist|pharmacy|police|place_of_worship|bank|post_office|fuel|restaurant|cafe|marketplace|townhall)$"](around:\(radius),\(r.lat),\(r.lon));
-                nwr["shop"~"^(mall|supermarket)$"](around:\(radius),\(r.lat),\(r.lon));
-                nwr["leisure"="park"](around:\(radius),\(r.lat),\(r.lon));
-                nwr["highway"="bus_stop"](around:\(radius),\(r.lat),\(r.lon));
-                nwr["railway"="station"](around:\(radius),\(r.lat),\(r.lon));
-                );
-                out tags;
-                """
-                let j = try await PKNet.postForm(PKNet.overpass, field: "data", value: q)
-                guard let d = j as? [String: Any], let els = d["elements"] as? [[String: Any]] else {
-                    throw URLError(.cannotParseResponse)
-                }
-                var counts: [String: Int] = [:]
-                for e in els {
-                    guard let tags = e["tags"] as? [String: Any] else { continue }
-                    for k in ["amenity", "shop", "leisure", "highway", "railway"] {
-                        if let v = tags[k] as? String, pkLabels[v] != nil {
-                            counts[v, default: 0] += 1
-                            break
-                        }
-                    }
-                }
-                let list = counts
-                    .map { PKCount(name: pkLabels[$0.key] ?? $0.key, n: $0.value) }
-                    .sorted { $0.n > $1.n }
-                Self.poiCache[key] = list
-                if mine == token {
-                    poi = list
-                    poiTotal = list.reduce(0) { $0 + $1.n }
-                    poiState = list.isEmpty ? "Bu yarıçapta OSM kaydı yok." : ""
-                }
-            } catch {
-                if mine == token {
-                    poiState = "Overpass'tan veri alınamadı (veri yok: \(pkErrText(error))). Biraz sonra tekrar dene."
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Yardımcı görünümler
-
-struct PKLine: View {
-    let k: String
-    let v: String
-    var body: some View {
-        HStack(alignment: .top) {
-            Text(k).foregroundColor(.secondary)
-            Spacer()
-            Text(v).multilineTextAlignment(.trailing)
-        }
-    }
-}
-
-struct PKShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
 func pkRegion(_ rows: [PKRow]) -> MKCoordinateRegion {
@@ -386,247 +135,262 @@ func pkRegion(_ rows: [PKRow]) -> MKCoordinateRegion {
     return MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: dLat, longitudeDelta: dLon))
 }
 
-// MARK: - Harita (birden fazla mahalle)
+// MARK: - Dışa aktarma (CSV + JSON + GeoJSON)
 
-struct PKMapView: View {
-    let title: String
-    let rows: [PKRow]
-    @State private var region: MKCoordinateRegion
+func pkExport(_ list: [PKRow]) -> [URL] {
+    if list.isEmpty { return [] }
+    let dir = FileManager.default.temporaryDirectory
+    var csv = "\u{FEFF}kod,mahalle,ilce,il,lat,lon\n"
+    var arr: [[String: Any]] = []
+    var feats: [[String: Any]] = []
+    for r in list {
+        let cols = [pkCSV(r.kod), pkCSV(r.mahalle), pkCSV(r.ilce), pkCSV(r.il), "\(r.lat)", "\(r.lon)"]
+        csv += cols.joined(separator: ",") + "\n"
+        arr.append(["kod": r.kod, "mahalle": r.mahalle, "ilce": r.ilce,
+                    "il": r.il, "lat": r.lat, "lon": r.lon])
+        let geom: [String: Any] = ["type": "Point", "coordinates": [r.lon, r.lat]]
+        let props: [String: Any] = ["kod": r.kod, "mahalle": r.mahalle, "ilce": r.ilce, "il": r.il]
+        feats.append(["type": "Feature", "geometry": geom, "properties": props])
+    }
+    var urls: [URL] = []
+    let c = dir.appendingPathComponent("posta_kodu.csv")
+    if (try? csv.write(to: c, atomically: true, encoding: .utf8)) != nil { urls.append(c) }
+    let j = dir.appendingPathComponent("posta_kodu.json")
+    if let d = try? JSONSerialization.data(withJSONObject: arr, options: [.prettyPrinted]),
+       (try? d.write(to: j)) != nil { urls.append(j) }
+    let g = dir.appendingPathComponent("posta_kodu.geojson")
+    let gj: [String: Any] = ["type": "FeatureCollection", "features": feats]
+    if let d = try? JSONSerialization.data(withJSONObject: gj, options: []),
+       (try? d.write(to: g)) != nil { urls.append(g) }
+    return urls
+}
 
-    init(title: String, rows: [PKRow]) {
-        self.title = title
-        self.rows = rows
-        _region = State(initialValue: pkRegion(rows))
+// MARK: - Favoriler ve geçmiş
+
+final class PKFavs: ObservableObject {
+    @Published var items: [PKRow] = []
+    @Published var history: [String] = []
+    private let favKey = "pk_fav_v1"
+    private let hisKey = "pk_hist_v1"
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: favKey),
+           let v = try? JSONDecoder().decode([PKRow].self, from: d) {
+            items = v
+        }
+        history = UserDefaults.standard.stringArray(forKey: hisKey) ?? []
     }
 
-    var body: some View {
-        let pins = rows.map { PKPin(name: $0.mahalle, coord: CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
-        Map(coordinateRegion: $region, annotationItems: pins) { p in
-            MapAnnotation(coordinate: p.coord) {
-                VStack(spacing: 0) {
-                    Image(systemName: "mappin.circle.fill").foregroundColor(.red)
-                    Text(p.name).font(.system(size: 9, weight: .medium))
-                }
-            }
+    func has(_ r: PKRow) -> Bool {
+        items.contains { $0.id == r.id }
+    }
+
+    func toggle(_ r: PKRow) {
+        if let i = items.firstIndex(where: { $0.id == r.id }) {
+            items.remove(at: i)
+        } else {
+            items.insert(r, at: 0)
         }
-        .ignoresSafeArea(edges: .bottom)
-        .navigationTitle(title)
+        if let d = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(d, forKey: favKey)
+        }
+    }
+
+    func remember(_ q: String) {
+        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return }
+        history.removeAll { $0 == t }
+        history.insert(t, at: 0)
+        if history.count > 15 { history = Array(history.prefix(15)) }
+        UserDefaults.standard.set(history, forKey: hisKey)
+    }
+
+    func clearHistory() {
+        history = []
+        UserDefaults.standard.removeObject(forKey: hisKey)
     }
 }
 
-// MARK: - Mahalle detayı
+// MARK: - Çevrimdışı veri (GeoNames, derleme sırasında gömülür)
 
-struct PKDetailView: View {
-    let row: PKRow
-    let ilceInfo: String
-    let sameCode: Int
-    @StateObject private var m = PKDetailModel()
-    @State private var radius = 1000
-    @State private var region: MKCoordinateRegion
+final class PKStore: ObservableObject {
+    @Published var loaded = false
+    @Published var error: String? = nil
+    @Published var total = 0
+    @Published var skipped = 0
+    @Published var codeCount = 0
+    @Published var ilCount = 0
+    @Published var ilceCount = 0
+    private var loading = false
+    private var index: [String: [PKRow]] = [:]
+    private var byIlce: [String: [PKRow]] = [:]
+    private var all: [PKRow] = []
+    private var folded: [String] = []
+    private var ilceGroups: [String: [PKGroup]] = [:]
+    private var ilceMap: [String: PKGroup] = [:]
+    private(set) var ilGroups: [PKGroup] = []
 
-    init(row: PKRow, ilceInfo: String, sameCode: Int) {
-        self.row = row
-        self.ilceInfo = ilceInfo
-        self.sameCode = sameCode
-        _region = State(initialValue: MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: row.lat, longitude: row.lon),
-            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)))
+    func load() {
+        if loaded || loading { return }
+        loading = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let b = PKStore.build()
+            DispatchQueue.main.async { self?.apply(b) }
+        }
     }
 
-    var body: some View {
-        let pins = [PKPin(name: row.mahalle, coord: CLLocationCoordinate2D(latitude: row.lat, longitude: row.lon))]
-        List {
-            Section(header: Text("Kimlik (GeoNames, çevrimdışı)")) {
-                PKLine(k: "Posta kodu", v: row.kod)
-                PKLine(k: "Mahalle / yer", v: row.mahalle)
-                PKLine(k: "İlçe", v: row.ilce)
-                PKLine(k: "İl", v: row.il)
-                PKLine(k: "Koordinat", v: String(format: "%.5f, %.5f", row.lat, row.lon))
-                PKLine(k: "Bu kodu paylaşan yer", v: "\(sameCode)")
-                PKLine(k: "İlçe özeti", v: ilceInfo)
-            }
-            Section(header: Text("Harita")) {
-                Map(coordinateRegion: $region, annotationItems: pins) { p in
-                    MapMarker(coordinate: p.coord, tint: .red)
-                }
-                .frame(height: 220)
-                .listRowInsets(EdgeInsets())
-                Button("Apple Haritalar'da aç") {
-                    let item = MKMapItem(placemark: MKPlacemark(
-                        coordinate: CLLocationCoordinate2D(latitude: row.lat, longitude: row.lon)))
-                    item.name = row.mahalle
-                    item.openInMaps()
-                }
-                Button("Koordinatı kopyala") {
-                    UIPasteboard.general.string = String(format: "%.5f, %.5f", row.lat, row.lon)
-                }
-            }
-            Section(header: Text("Rakım ve hava (Open-Meteo, canlı)")) {
-                PKLine(k: "Rakım", v: m.elevation)
-                PKLine(k: "Şu an", v: m.weather)
-            }
-            Section(header: Text("Çevre kurumları (OSM / Overpass, canlı)")) {
-                Picker("Yarıçap", selection: $radius) {
-                    Text("500 m").tag(500)
-                    Text("1 km").tag(1000)
-                    Text("2 km").tag(2000)
-                }
-                .pickerStyle(.segmented)
-                if !m.poiState.isEmpty {
-                    Text(m.poiState).foregroundColor(.secondary)
-                }
-                ForEach(m.poi) { c in
-                    PKLine(k: c.name, v: "\(c.n)")
-                }
-                if m.poiTotal > 0 {
-                    PKLine(k: "Toplam", v: "\(m.poiTotal)")
-                }
-            }
-            Section(header: Text("OSM kayıtları (Nominatim, canlı)")) {
-                Text(m.osm).font(.footnote)
-                Text(m.osmRev).font(.footnote)
-            }
-            Section(header: Text("Not")) {
-                Text("Nüfus, UAVT kodu ve seçim sonuçları için resmi dosya henüz eklenmedi; bu alanlar bilerek boş bırakıldı. Sayılar OSM'deki kayıtlı nesnelerdir, gerçek sayıdan az olabilir. Veri: GeoNames (CC BY), OpenStreetMap (ODbL), Open-Meteo.")
-                    .font(.footnote).foregroundColor(.secondary)
-            }
+    private func apply(_ b: PKBuild) {
+        loading = false
+        if let e = b.error {
+            error = e
+            return
         }
-        .navigationTitle(row.mahalle)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            m.loadStatic(row)
-            m.loadPOI(row, radius: radius)
-        }
-        .onChange(of: radius) { r in m.loadPOI(row, radius: r) }
-    }
-}
-
-// MARK: - Ana ekran
-
-struct PKView: View {
-    @StateObject private var store = PKStore()
-    @State private var input = ""
-    @State private var codes: [String] = []
-    @State private var names: [PKRow] = []
-    @State private var searched = false
-    @State private var shareItems: [URL] = []
-    @State private var showShare = false
-
-    private var exportRows: [PKRow] {
-        if !codes.isEmpty { return codes.flatMap { store.rows(for: $0) } }
-        return names
+        index = b.index
+        byIlce = b.byIlce
+        all = b.rows
+        folded = b.folded
+        ilGroups = b.ilGroups
+        ilceGroups = b.ilceGroups
+        ilceMap = b.ilceMap
+        total = b.rows.count
+        skipped = b.skipped
+        codeCount = b.index.count
+        ilCount = b.ilGroups.count
+        ilceCount = b.ilceMap.count
+        loaded = true
     }
 
-    var body: some View {
-        NavigationView {
-            List {
-                Section(header: Text("Posta kodu (birden fazla için boşluk/virgül) veya mahalle / ilçe / il adı")) {
-                    TextField("örn. 34510 34513  veya  Kadıköy", text: $input)
-                        .disableAutocorrection(true)
-                        .submitLabel(.search)
-                        .onSubmit { run() }
-                    Button("Sorgula") { run() }
-                        .disabled(!store.loaded)
-                    if let e = store.error {
-                        Text(e).font(.footnote).foregroundColor(.red)
-                    } else if !store.loaded {
-                        HStack { ProgressView(); Text("Veri yükleniyor…").foregroundColor(.secondary) }
-                    } else {
-                        Text("\(store.total) kayıt yüklü (GeoNames, çevrimdışı)")
-                            .font(.footnote).foregroundColor(.secondary)
-                    }
-                }
+    private static func build() -> PKBuild {
+        var b = PKBuild()
+        guard let url = Bundle.main.url(forResource: "tr_postal", withExtension: "json") else {
+            b.error = "Posta kodu verisi uygulamada yok (tr_postal.json). Workflow'daki GeoNames adımını kontrol et."
+            return b
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            b.error = "tr_postal.json okunamadı."
+            return b
+        }
+        let rows: [PKRow]
+        do {
+            rows = try JSONDecoder().decode([PKRow].self, from: data)
+        } catch {
+            b.error = "tr_postal.json çözümlenemedi: \(error.localizedDescription)"
+            return b
+        }
+        if rows.isEmpty {
+            b.error = "Posta kodu verisi boş (tr_postal.json). GeoNames adımını kontrol et."
+            return b
+        }
 
-                if searched && codes.isEmpty && names.isEmpty {
-                    Section {
-                        Text("Sonuç yok. 5 haneli posta kodu veya en az 3 harflik bir ad gir.")
-                            .foregroundColor(.secondary)
-                    }
-                }
+        var seen = Set<String>()
+        var pairs: [(String, PKRow)] = []
+        pairs.reserveCapacity(rows.count)
+        for r in rows {
+            let okKod = r.kod.count == 5 && r.kod.allSatisfy { $0.isASCII && $0.isNumber }
+            let okPos = r.lat >= 34 && r.lat <= 43.5 && r.lon >= 25 && r.lon <= 46
+            if !okKod || !okPos || r.mahalle.isEmpty || !seen.insert(r.id).inserted {
+                b.skipped += 1
+                continue
+            }
+            pairs.append((pkFold(r.mahalle), r))
+        }
+        if pairs.isEmpty {
+            b.error = "Posta kodu verisinde geçerli kayıt yok."
+            return b
+        }
+        pairs.sort { $0.0 < $1.0 }
+        let sorted = pairs.map { $0.1 }
 
-                ForEach(codes, id: \.self) { kod in
-                    let rows = store.rows(for: kod)
-                    Section(header: Text("\(kod) · \(rows.count) kayıt")) {
-                        if rows.isEmpty {
-                            Text("Veri yok: bu kod GeoNames kaydında bulunamadı.").foregroundColor(.secondary)
-                        } else {
-                            ForEach(rows) { r in
-                                NavigationLink(destination: PKDetailView(row: r,
-                                                                        ilceInfo: store.ilceInfo(r),
-                                                                        sameCode: rows.count)) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(r.mahalle).font(.headline)
-                                        Text("\(r.ilce), \(r.il)").font(.subheadline).foregroundColor(.secondary)
-                                    }
-                                }
-                            }
-                            NavigationLink("Hepsini haritada göster", destination: PKMapView(title: kod, rows: rows))
-                        }
-                    }
-                }
+        var ilAgg: [String: PKAgg] = [:]
+        var ilceAgg: [String: PKAgg] = [:]
+        var fold: [String] = []
+        fold.reserveCapacity(sorted.count)
+        for r in sorted {
+            fold.append(pkFold(r.mahalle + " " + r.ilce + " " + r.il))
+            b.index[r.kod, default: []].append(r)
+            let k = r.il + "|" + r.ilce
+            b.byIlce[k, default: []].append(r)
+            var a = ilAgg[r.il] ?? PKAgg(il: r.il, ilce: "")
+            a.codes.insert(r.kod)
+            a.rows += 1
+            ilAgg[r.il] = a
+            var c = ilceAgg[k] ?? PKAgg(il: r.il, ilce: r.ilce)
+            c.codes.insert(r.kod)
+            c.rows += 1
+            ilceAgg[k] = c
+        }
+        for (_, a) in ilAgg {
+            b.ilGroups.append(PKGroup(name: a.il, parent: "", codes: a.codes.count, rows: a.rows))
+        }
+        b.ilGroups.sort { pkFold($0.name) < pkFold($1.name) }
+        for (k, a) in ilceAgg {
+            let g = PKGroup(name: a.ilce, parent: a.il, codes: a.codes.count, rows: a.rows)
+            b.ilceMap[k] = g
+            b.ilceGroups[a.il, default: []].append(g)
+        }
+        for il in Array(b.ilceGroups.keys) {
+            b.ilceGroups[il]?.sort { pkFold($0.name) < pkFold($1.name) }
+        }
+        b.rows = sorted
+        b.folded = fold
+        return b
+    }
 
-                if !names.isEmpty {
-                    Section(header: Text("Ad araması · \(names.count) sonuç")) {
-                        ForEach(names) { r in
-                            NavigationLink(destination: PKDetailView(row: r,
-                                                                    ilceInfo: store.ilceInfo(r),
-                                                                    sameCode: store.rows(for: r.kod).count)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(r.kod) · \(r.mahalle)").font(.headline)
-                                    Text("\(r.ilce), \(r.il)").font(.subheadline).foregroundColor(.secondary)
-                                }
-                            }
-                        }
-                        if names.count >= 300 {
-                            Text("İlk 300 sonuç gösteriliyor, aramayı daralt.")
-                                .font(.footnote).foregroundColor(.secondary)
-                        }
-                        if names.count <= 80 {
-                            NavigationLink("Hepsini haritada göster", destination: PKMapView(title: "Sonuçlar", rows: names))
-                        }
-                    }
-                }
+    // MARK: Sorgular
 
-                if !exportRows.isEmpty {
-                    Section {
-                        Button("Sonuçları dışa aktar (CSV + JSON)") { export() }
-                    }
+    func rows(for kod: String) -> [PKRow] {
+        index[kod] ?? []
+    }
+
+    func sameCode(_ r: PKRow) -> Int {
+        index[r.kod]?.count ?? 0
+    }
+
+    func ilceList(_ il: String) -> [PKGroup] {
+        ilceGroups[il] ?? []
+    }
+
+    func mahalleler(il: String, ilce: String) -> [PKRow] {
+        byIlce[il + "|" + ilce] ?? []
+    }
+
+    func ilceInfo(_ r: PKRow) -> String {
+        guard let g = ilceMap[r.il + "|" + r.ilce] else { return "veri yok" }
+        return "\(g.codes) posta kodu, \(g.rows) kayıt"
+    }
+
+    func search(_ q: String, limit: Int = 300) async -> [PKRow] {
+        let f = pkFold(q).trimmingCharacters(in: .whitespaces)
+        if f.count < 3 { return [] }
+        let words = f.split(separator: " ").map(String.init)
+        let rows = all
+        let fold = folded
+        return await Task.detached(priority: .userInitiated) {
+            var hits: [(Int, Int)] = []
+            for i in rows.indices {
+                let h = fold[i]
+                if words.allSatisfy({ h.contains($0) }) {
+                    let m = pkFold(rows[i].mahalle)
+                    let s = m == f ? 0 : (m.hasPrefix(f) ? 1 : 2)
+                    hits.append((s, i))
                 }
             }
-            .navigationTitle("Posta Kodu")
-            .sheet(isPresented: $showShare) { PKShareSheet(items: shareItems) }
-        }
-        .navigationViewStyle(.stack)
-        .onAppear { store.load() }
+            hits.sort { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
+            return hits.prefix(limit).map { rows[$0.1] }
+        }.value
     }
 
-    private func run() {
-        guard store.loaded else { return }
-        codes = pkParse(input)
-        names = codes.isEmpty ? store.search(input) : []
-        searched = true
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    func nearest(lat: Double, lon: Double, count: Int = 15) async -> [PKNear] {
+        let rows = all
+        return await Task.detached(priority: .userInitiated) {
+            var list = rows.map { PKNear(row: $0, km: pkKm(lat, lon, $0.lat, $0.lon)) }
+            list.sort { $0.km < $1.km }
+            return Array(list.prefix(count))
+        }.value
     }
 
-    private func export() {
-        let list = exportRows
-        if list.isEmpty { return }
-        var csv = "kod,mahalle,ilce,il,lat,lon\n"
-        var arr: [[String: Any]] = []
-        for r in list {
-            let cols = [pkCSV(r.kod), pkCSV(r.mahalle), pkCSV(r.ilce), pkCSV(r.il)]
-            csv += cols.joined(separator: ",") + ",\(r.lat),\(r.lon)\n"
-            arr.append(["kod": r.kod, "mahalle": r.mahalle, "ilce": r.ilce,
-                        "il": r.il, "lat": r.lat, "lon": r.lon])
-        }
-        let dir = FileManager.default.temporaryDirectory
-        let c = dir.appendingPathComponent("posta_kodu.csv")
-        let j = dir.appendingPathComponent("posta_kodu.json")
-        try? csv.write(to: c, atomically: true, encoding: .utf8)
-        if let d = try? JSONSerialization.data(withJSONObject: arr, options: [.prettyPrinted]) {
-            try? d.write(to: j)
-        }
-        shareItems = [c, j]
-        showShare = true
+    func nearby(of r: PKRow, count: Int = 12) async -> [PKNear] {
+        let l = await nearest(lat: r.lat, lon: r.lon, count: count + 1)
+        return Array(l.filter { $0.row.id != r.id }.prefix(count))
     }
 }
