@@ -43,6 +43,12 @@ private struct Iface {
 final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var sections: [WifiSection] = []
     @Published var loading = false
+    @Published var speedBusy = false
+
+    private var speedRows: [WifiRow] = []
+    private var lastSig: String?
+    private var changeCount = 0
+    private var lastChange: Date?
 
     private let monitor = NWPathMonitor()
     private let lm = CLLocationManager()
@@ -50,26 +56,85 @@ final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate
     override init() {
         super.init()
         lm.delegate = self
+        monitor.pathUpdateHandler = { [weak self] p in
+            Task { @MainActor in self?.pathChanged(p) }
+        }
         monitor.start(queue: DispatchQueue(label: "wifi.info.monitor"))
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {}
 
+    // MARK: Ağ değişimi
+    private func gatewayList(_ p: NWPath) -> [String] {
+        var out: [String] = []
+        for ep in p.gateways {
+            var s = "\(ep)"
+            if let r = s.range(of: "%") { s = String(s[..<r.lowerBound]) }
+            if s.hasSuffix(":0") { s.removeLast(2) }
+            if !s.isEmpty && !out.contains(s) { out.append(s) }
+        }
+        return out
+    }
+
+    private func typeName(_ t: NWInterface.InterfaceType) -> String {
+        switch t {
+        case .wifi: return "Wi-Fi"
+        case .cellular: return "Hücresel"
+        case .wiredEthernet: return "Ethernet"
+        case .loopback: return "Loopback"
+        default: return "Diğer"
+        }
+    }
+
+    private func pathChanged(_ p: NWPath) {
+        let sig = "\(p.status)|" + p.availableInterfaces.map { $0.name }.joined(separator: ",") + "|" + gatewayList(p).joined(separator: ",")
+        guard let old = lastSig else { lastSig = sig; return }
+        if old == sig { return }
+        lastSig = sig
+        changeCount += 1
+        lastChange = Date()
+        if !loading { Task { await refresh() } }
+    }
+
     // MARK: Yenile
     func refresh(askLocation: Bool = false) async {
+        if loading { return }
         loading = true
         if askLocation && lm.authorizationStatus == .notDetermined {
             lm.requestWhenInUseAuthorization()
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
+        async let qual = WFNet.quality()
+        async let dns = WFNet.dnsRows()
+        async let cap = WFNet.captive()
+        async let bon = WFNet.bonjour()
         try? await Task.sleep(nanoseconds: 300_000_000)
+        let path = monitor.currentPath
         var out: [WifiSection] = []
         out.append(connectionSection())
         out.append(await hotspotSection())
         out.append(localSection())
+        let dnsRows = [WifiRow(key: "DNS desteği", value: path.supportsDNS ? "Evet" : "Hayır")] + (await dns)
+        out.append(WifiSection(title: "DNS", rows: dnsRows))
+        out.append(WifiSection(title: "Proxy", rows: WFNet.proxyRows()))
+        out.append(WifiSection(title: "İnternet erişimi", rows: await cap))
+        out.append(WifiSection(title: "Kalite (TCP, 1.1.1.1:443)", rows: await qual))
+        if !speedRows.isEmpty { out.append(WifiSection(title: "Hız testi", rows: speedRows)) }
+        out.append(WifiSection(title: "Bonjour / yerel ağ", rows: await bon))
+        out.append(changeSection())
         out.append(await publicSection())
         sections = out
         loading = false
+    }
+
+    func runSpeed() async {
+        if speedBusy { return }
+        speedBusy = true
+        speedRows = await WFNet.speed()
+        sections.removeAll { $0.title == "Hız testi" }
+        let idx = (sections.firstIndex { $0.title.hasPrefix("Kalite") } ?? (sections.count - 1)) + 1
+        sections.insert(WifiSection(title: "Hız testi", rows: speedRows), at: max(0, min(idx, sections.count)))
+        speedBusy = false
     }
 
     var reportText: String {
@@ -87,9 +152,12 @@ final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate
         if p.usesInterfaceType(.wiredEthernet) { types.append("Ethernet") }
         if p.usesInterfaceType(.other) { types.append("Diğer/VPN") }
         let vpn = interfaces().contains { !$0.isV6 && ($0.name.hasPrefix("utun") || $0.name.hasPrefix("ipsec") || $0.name.hasPrefix("ppp")) }
+        let ifl = p.availableInterfaces.map { "\($0.name) (\(typeName($0.type)))" }
         return WifiSection(title: "Bağlantı", rows: [
             WifiRow(key: "Durum", value: p.status == .satisfied ? "Bağlı" : "Bağlantı yok"),
+            WifiRow(key: "Wi-Fi bağlantı durumu", value: p.usesInterfaceType(.wifi) ? "Wi-Fi üzerinden bağlı" : "Wi-Fi kullanılmıyor"),
             WifiRow(key: "Tür", value: types.isEmpty ? "-" : types.joined(separator: ", ")),
+            WifiRow(key: "Kullanılabilir arayüzler", value: ifl.isEmpty ? "-" : ifl.joined(separator: "\n")),
             WifiRow(key: "Pahalı (hotspot/hücresel)", value: p.isExpensive ? "Evet" : "Hayır"),
             WifiRow(key: "Düşük veri modu", value: p.isConstrained ? "Evet" : "Hayır"),
             WifiRow(key: "IPv4 / IPv6", value: "\(p.supportsIPv4 ? "Evet" : "Hayır") / \(p.supportsIPv6 ? "Evet" : "Hayır")"),
@@ -127,30 +195,46 @@ final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate
     private func localSection() -> WifiSection {
         var rows: [WifiRow] = []
         let ifs = interfaces()
+        let gws = gatewayList(monitor.currentPath)
         if let wifi = ifs.first(where: { $0.name == "en0" && !$0.isV6 }) {
-            rows.append(WifiRow(key: "Yerel IP (en0)", value: wifi.ip))
+            rows.append(WifiRow(key: "Wi-Fi IPv4 (en0)", value: wifi.ip))
             if let mask = wifi.mask, let ip32 = ipv4(wifi.ip), let m32 = ipv4(mask), m32 != 0 {
                 let prefix = m32.nonzeroBitCount
                 let net = ip32 & m32
                 let bcast = net | ~m32
                 let hosts = prefix >= 31 ? 0 : (1 << (32 - prefix)) - 2
                 rows.append(WifiRow(key: "Alt ağ maskesi", value: "\(mask)  (/\(prefix))"))
+                rows.append(WifiRow(key: "CIDR (hesaplandı)", value: "\(str(net))/\(prefix)"))
                 rows.append(WifiRow(key: "Ağ adresi", value: str(net)))
                 rows.append(WifiRow(key: "Broadcast", value: str(bcast)))
                 rows.append(WifiRow(key: "Kullanılabilir cihaz", value: "\(hosts)"))
-                rows.append(WifiRow(key: "Gateway (tahmini)", value: str(net + 1)))
+                if gws.isEmpty {
+                    rows.append(WifiRow(key: "Varsayılan ağ geçidi", value: "\(str(net + 1)) (tahmini, hesaplandı)"))
+                }
             }
             rows.append(WifiRow(key: "IP sınıfı", value: ipClass(wifi.ip)))
         } else {
             rows.append(WifiRow(key: "Wi-Fi IPv4", value: "Yok (Wi-Fi bağlı değil)"))
         }
-        for i in ifs where i.name == "en0" && i.isV6 {
-            rows.append(WifiRow(key: "IPv6 (en0)", value: i.ip))
+        if !gws.isEmpty {
+            rows.append(WifiRow(key: "Varsayılan ağ geçidi", value: gws.joined(separator: ", ")))
         }
+        rows.append(contentsOf: WFNet.ifaceRows("en0"))
         if let cell = ifs.first(where: { $0.name.hasPrefix("pdp_ip") && !$0.isV6 }) {
             rows.append(WifiRow(key: "Hücresel IP", value: cell.ip))
         }
         return WifiSection(title: "Yerel ağ", rows: rows)
+    }
+
+    // MARK: Değişim
+    private func changeSection() -> WifiSection {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return WifiSection(title: "Ağ değişimi", rows: [
+            WifiRow(key: "Değişim algılama", value: "Açık (NWPathMonitor)"),
+            WifiRow(key: "Bu oturumda değişim", value: "\(changeCount)"),
+            WifiRow(key: "Son değişim", value: lastChange.map { f.string(from: $0) } ?? "yok")
+        ])
     }
 
     // MARK: Genel IP / OSINT
@@ -258,20 +342,25 @@ struct WFWifiView: View {
     var body: some View {
         let accent = Color(hex: accentHex)
         VStack(spacing: 10) {
-            HStack {
-                Button { Haptics.light(); Task { await model.refresh() } } label: {
-                    Label("Yenile", systemImage: "arrow.clockwise")
-                }.buttonStyle(.borderedProminent).tint(accent)
-                Button { Haptics.light(); Task { await model.refresh(askLocation: true) } } label: {
-                    Label("SSID dene", systemImage: "wifi")
-                }.buttonStyle(.bordered)
-                if !model.sections.isEmpty {
-                    ShareButton(item: model.reportText) { Label("Paylaş", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(.bordered)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    Button { Haptics.light(); Task { await model.refresh() } } label: {
+                        Label("Yenile", systemImage: "arrow.clockwise")
+                    }.buttonStyle(.borderedProminent).tint(accent)
+                    Button { Haptics.light(); Task { await model.refresh(askLocation: true) } } label: {
+                        Label("SSID dene", systemImage: "wifi")
+                    }.buttonStyle(.bordered)
+                    Button { Haptics.light(); Task { await model.runSpeed() } } label: {
+                        Label(model.speedBusy ? "Ölçülüyor" : "Hız testi", systemImage: "speedometer")
+                    }.buttonStyle(.bordered).disabled(model.speedBusy)
+                    if !model.sections.isEmpty {
+                        ShareButton(item: model.reportText) { Label("Paylaş", systemImage: "square.and.arrow.up") }
+                            .buttonStyle(.bordered)
+                    }
                 }
             }
             .font(.footnote)
-            if model.loading { ProgressView() }
+            if model.loading || model.speedBusy { ProgressView() }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(model.sections) { sec in
