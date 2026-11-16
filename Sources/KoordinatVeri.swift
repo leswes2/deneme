@@ -489,6 +489,7 @@ struct KOView: View {
     @State private var err: String?
     @State private var stamp: Date?
     @AppStorage("koLast") private var last = ""
+    @StateObject private var ad = KOCardModel<KOAddress>()
     @StateObject private var wx = KOCardModel<KOWeather>()
     @StateObject private var aq = KOCardModel<KOAir>()
     @StateObject private var el = KOCardModel<KOElev>()
@@ -508,6 +509,7 @@ struct KOView: View {
 
     private func refresh() {
         guard let c = coord else { return }
+        ad.load { try await KOLoaders.address(c) }
         wx.load { try await KOLoaders.weather(c) }
         aq.load { try await KOLoaders.air(c) }
         el.load { try await KOLoaders.elevation(c) }
@@ -517,7 +519,7 @@ struct KOView: View {
 
     private func clear() {
         text = ""; coord = nil; err = nil; stamp = nil
-        wx.reset(); aq.reset(); el.reset(); eq.reset()
+        ad.reset(); wx.reset(); aq.reset(); el.reset(); eq.reset()
     }
 
     var body: some View {
@@ -544,6 +546,7 @@ struct KOView: View {
                     if let s = stamp {
                         Text("son güncelleme: \(KOFmt.time(s))").font(.caption2).foregroundColor(.secondary)
                     }
+                    KOCard(title: "Adres / yer", icon: "mappin.and.ellipse", note: "OSM Nominatim", model: ad) { KOAddrBody(a: $0) }
                     KOCard(title: "Hava", icon: "cloud.sun", note: "Open-Meteo", model: wx) { KOWeatherBody(w: $0) }
                     KOCard(title: "Hava kalitesi", icon: "aqi.medium", note: "Open-Meteo", model: aq) { KOAirBody(a: $0) }
                     KOCard(title: "Rakım ve eğim", icon: "mountain.2", note: "Open-Meteo DEM", model: el) { KOElevBody(e: $0) }
