@@ -56,7 +56,7 @@ final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate
     override init() {
         super.init()
         lm.delegate = self
-        monitor.pathUpdateHandler = { [weak self] p in
+        monitor.pathUpdateHandler = { [weak self] (p: Network.NWPath) in
             Task { @MainActor in self?.pathChanged(p) }
         }
         monitor.start(queue: DispatchQueue(label: "wifi.info.monitor"))
@@ -65,7 +65,7 @@ final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {}
 
     // MARK: Ağ değişimi
-    private func gatewayList(_ p: NWPath) -> [String] {
+    private func gatewayList(_ p: Network.NWPath) -> [String] {
         var out: [String] = []
         for ep in p.gateways {
             var s = "\(ep)"
@@ -86,7 +86,7 @@ final class WifiInfoModel: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
-    private func pathChanged(_ p: NWPath) {
+    private func pathChanged(_ p: Network.NWPath) {
         let sig = "\(p.status)|" + p.availableInterfaces.map { $0.name }.joined(separator: ",") + "|" + gatewayList(p).joined(separator: ",")
         guard let old = lastSig else { lastSig = sig; return }
         if old == sig { return }
