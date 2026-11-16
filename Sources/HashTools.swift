@@ -184,6 +184,52 @@ enum HashAnalyzer {
                             bits: isHex ? s.count * 4 : nil, salted: salted, matches: matches)
     }
 
+    /// Basit parola gücü tahmini: karakter setinden entropi hesaplar, birkaç saldırı
+    /// senaryosu için kaba bir "kırılma süresi" verir. Kesin değildir, fikir verir.
+    static func passwordStrength(_ s: String) -> (bits: Double, label: String, guesses: [(String, String)])? {
+        guard !s.isEmpty else { return nil }
+        var pool = 0
+        if s.contains(where: { $0.isLowercase }) { pool += 26 }
+        if s.contains(where: { $0.isUppercase }) { pool += 26 }
+        if s.contains(where: { $0.isNumber }) { pool += 10 }
+        if s.contains(where: { !$0.isLetter && !$0.isNumber && !$0.isWhitespace }) { pool += 33 }
+        if pool == 0 { pool = 1 }
+        let bits = Double(s.count) * log2(Double(pool))
+        let combos = pow(2.0, bits)
+
+        func fmt(_ seconds: Double) -> String {
+            if seconds < 1 { return "1 saniyeden az" }
+            let units: [(Double, String)] = [
+                (31_536_000_000, "yüzyıl"), (31_536_000, "yıl"), (2_592_000, "ay"),
+                (86_400, "gün"), (3_600, "saat"), (60, "dakika"), (1, "saniye")
+            ]
+            for (unit, name) in units where seconds >= unit {
+                let v = seconds / unit
+                return v > 1_000_000 ? "milyonlarca \(name)" : String(format: "%.1f %@", v, name)
+            }
+            return "1 saniyeden az"
+        }
+
+        let scenarios: [(String, Double)] = [
+            ("Çevrimiçi, yavaş (10 deneme/sn)", 10),
+            ("Çevrimdışı, hızlı hash (10 milyar/sn, GPU)", 10_000_000_000),
+            ("bcrypt/Argon2 ile korunmuşsa (10 bin/sn)", 10_000)
+        ]
+        let guesses = scenarios.map { (name, rate) -> (String, String) in
+            (name, fmt(combos / 2 / rate))
+        }
+
+        let label: String
+        switch bits {
+        case ..<28: label = "Çok zayıf"
+        case 28..<36: label = "Zayıf"
+        case 36..<60: label = "Orta"
+        case 60..<80: label = "Güçlü"
+        default: label = "Çok güçlü"
+        }
+        return (bits, label, guesses)
+    }
+
     static func strengthLabel(_ s: Int) -> String {
         switch s {
         case ..<0: return ""
@@ -1079,6 +1125,31 @@ enum HashGenerator {
     private static func sha1(_ data: Data) -> [UInt8] { Array(Insecure.SHA1.hash(data: data)) }
     private static func sha256(_ data: Data) -> [UInt8] { Array(SHA256.hash(data: data)) }
 
+    /// HMAC (anahtarlı mesaj doğrulama kodu). CommonCrypto üzerinden MD5/SHA1/SHA256/SHA512 destekler.
+    private static func hmac(_ algo: CCHmacAlgorithm, _ digestLen: Int, key: Data, data: Data) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: digestLen)
+        key.withUnsafeBytes { kBuf in
+            data.withUnsafeBytes { dBuf in
+                CCHmac(algo, kBuf.baseAddress, key.count, dBuf.baseAddress, data.count, &out)
+            }
+        }
+        return out
+    }
+
+    static func hmacAll(_ text: String, key: String) -> [(name: String, value: String)] {
+        guard !key.isEmpty else { return [] }
+        let data = Data(text.utf8)
+        let k = Data(key.utf8)
+        let sha256Mac = hmac(CCHmacAlgorithm(kCCHmacAlgSHA256), Int(CC_SHA256_DIGEST_LENGTH), key: k, data: data)
+        return [
+            ("HMAC-MD5", hexString(hmac(CCHmacAlgorithm(kCCHmacAlgMD5), Int(CC_MD5_DIGEST_LENGTH), key: k, data: data))),
+            ("HMAC-SHA1", hexString(hmac(CCHmacAlgorithm(kCCHmacAlgSHA1), Int(CC_SHA1_DIGEST_LENGTH), key: k, data: data))),
+            ("HMAC-SHA256", hexString(sha256Mac)),
+            ("HMAC-SHA256 (Base64)", Data(sha256Mac).base64EncodedString()),
+            ("HMAC-SHA512", hexString(hmac(CCHmacAlgorithm(kCCHmacAlgSHA512), Int(CC_SHA512_DIGEST_LENGTH), key: k, data: data)))
+        ]
+    }
+
     static func all(_ text: String) -> [(name: String, value: String)] {
         let data = Data(text.utf8)
         let sha1Bytes = sha1(data)
@@ -1303,7 +1374,7 @@ private struct HXCipherView: View {
         } catch let e as HXFail {
             error = e.message
         } catch {
-            error = dir == 0 ? "Şifreleme başarısız." : "Çözülemedi: parola/anahtar veya algoritma yanlış olabilir."
+            self.error = dir == 0 ? "Şifreleme başarısız." : "Çözülemedi: parola/anahtar veya algoritma yanlış olabilir."
         }
     }
 }
@@ -1440,7 +1511,7 @@ private struct HXRSAView: View {
         } catch let e as HXFail {
             error = e.message
         } catch {
-            error = "Şifreleme başarısız."
+            self.error = "Şifreleme başarısız."
         }
     }
 
@@ -1458,7 +1529,7 @@ private struct HXRSAView: View {
         } catch let e as HXFail {
             error = e.message
         } catch {
-            error = "Çözülemedi: yanlış anahtar, yanlış biçim (kısa/hibrit) veya bozuk veri."
+            self.error = "Çözülemedi: yanlış anahtar, yanlış biçim (kısa/hibrit) veya bozuk veri."
         }
     }
 }
@@ -1555,6 +1626,7 @@ struct HXHashView: View {
     @State private var mode = 0
     @State private var input = ""
     @State private var candidate = ""
+    @State private var hmacKey = ""
 
     var body: some View {
         let accent = Color(hex: accentHex)
@@ -1577,6 +1649,16 @@ struct HXHashView: View {
                     }
                     Button { if let s = UIPasteboard.general.string { input = s; Haptics.light() } } label: {
                         Image(systemName: "doc.on.clipboard")
+                    }
+                }
+                if mode == 1 {
+                    HStack(spacing: 8) {
+                        TextField("HMAC anahtarı (opsiyonel)", text: $hmacKey)
+                            .autocapitalization(.none).disableAutocorrection(true)
+                            .padding(10).background(Color.gray.opacity(0.18)).cornerRadius(10)
+                        if !hmacKey.isEmpty {
+                            Button { hmacKey = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.gray) }
+                        }
                     }
                 }
                 ScrollView {
@@ -1671,12 +1753,37 @@ struct HXHashView: View {
 
     @ViewBuilder private func generate(_ accent: Color) -> some View {
         if input.isEmpty {
-            Text("Bir metin yaz, \(HashGenerator.all("x").count) farklı hash anında üretilir (NTLM, MD4 dahil). Satıra dokununca kopyalanır.")
+            Text("Bir metin yaz, \(HashGenerator.all("x").count) farklı hash anında üretilir (NTLM, MD4 dahil). İsteğe bağlı bir HMAC anahtarı da girebilirsin. Satıra dokununca kopyalanır.")
                 .font(.caption).foregroundColor(.gray).padding(.top, 20)
         } else {
+            if let p = HashAnalyzer.passwordStrength(input) {
+                ATCard(title: "Parola gücü tahmini", accent: accent) {
+                    HStack {
+                        Text(p.label).font(.subheadline.bold()).foregroundColor(
+                            p.bits < 36 ? .red : (p.bits < 60 ? .orange : .green))
+                        Spacer()
+                        Text(String(format: "%.0f bit entropi", p.bits)).font(.caption).foregroundColor(.gray)
+                    }
+                    ForEach(p.guesses, id: \.0) { g in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(g.0).font(.caption2).foregroundColor(.gray)
+                            Text("≈ \(g.1)").font(.caption.bold())
+                        }.padding(.top, 2)
+                    }
+                    Text("Kaba tahmindir; parolanın bir sözlükte olup olmadığını hesaba katmaz.")
+                        .font(.caption2).foregroundColor(.gray).padding(.top, 2)
+                }
+            }
             ATCard(title: "Sonuçlar", accent: accent) {
                 ForEach(HashGenerator.all(input), id: \.name) { item in
                     ATRow(key: item.name, value: item.value)
+                }
+            }
+            if !hmacKey.isEmpty {
+                ATCard(title: "HMAC (anahtarlı)", accent: accent) {
+                    ForEach(HashGenerator.hmacAll(input, key: hmacKey), id: \.name) { item in
+                        ATRow(key: item.name, value: item.value)
+                    }
                 }
             }
         }
