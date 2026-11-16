@@ -16,7 +16,8 @@ struct MainTabs: View {
         ("IP", "network"), ("Port", "scope"), ("EXIF", "photo"),
         ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Kasa", "lock.shield"),
         ("Araçlar", "wrench.and.screwdriver"), ("OSINT", "magnifyingglass.circle"),
-        ("Gmail", "envelope"), ("Ayarlar", "gearshape")]
+        ("Gmail", "envelope"), ("Ayarlar", "gearshape"),
+        ("Posta", "mappin.and.ellipse")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
         c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
@@ -34,7 +35,10 @@ struct MainTabs: View {
                 Button { select(i) } label: {
                     VStack(spacing: 2) {
                         Image(systemName: items[i].1).font(.system(size: 19))
-                        Text(items[i].0).font(.system(size: 10, weight: .medium))
+                        Text(items[i].0)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -60,6 +64,7 @@ struct MainTabs: View {
             page(7) { OSINTHubView() }
             page(8) { LeswesGmailView() }
             page(9) { SettingsView() }
+            page(10) { PKView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
