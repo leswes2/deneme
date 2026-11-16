@@ -12,6 +12,22 @@ jobs:
         run: python3 merge.py
       - name: RLIM duzeltme
         run: sed -i '' 's/RLIM_INFINITY/rlim_t(Int64.max)/g' Sources/DarkPort.swift
+      - name: Posta kodu verisi (GeoNames)
+        run: |
+          curl -fsSL -o TR.zip https://download.geonames.org/export/zip/TR.zip
+          unzip -o TR.zip TR.txt
+          python3 - <<'PY'
+          import csv, json
+          rows = []
+          with open("TR.txt", encoding="utf-8") as f:
+              for r in csv.reader(f, delimiter="\t"):
+                  if len(r) < 11: continue
+                  rows.append({"kod": r[1], "mahalle": r[2], "il": r[3],
+                               "ilce": r[5], "lat": float(r[9]), "lon": float(r[10])})
+          assert len(rows) > 1000, "veri bos geldi"
+          json.dump(rows, open("Sources/tr_postal.json", "w"), ensure_ascii=False)
+          print(len(rows), "kayit")
+          PY
       - name: XcodeGen
         run: |
           brew install xcodegen
