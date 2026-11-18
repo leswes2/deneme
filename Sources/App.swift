@@ -18,6 +18,7 @@ struct MainTabs: View {
         ("Araçlar", "wrench.and.screwdriver"), ("OSINT", "magnifyingglass.circle"),
         ("Gmail", "envelope"), ("GEOINT", "location.viewfinder"),
         ("Şifreler", "key.fill"),
+        ("Banner", "paintbrush"),
         ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -39,7 +40,7 @@ struct MainTabs: View {
                         Text(items[i].0)
                             .font(.system(size: 10, weight: .medium))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .minimumScaleFactor(0.6)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -48,7 +49,7 @@ struct MainTabs: View {
                 }.buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 2)
         .background(.ultraThinMaterial)
         .overlay(Divider(), alignment: .top)
     }
@@ -66,7 +67,8 @@ struct MainTabs: View {
             page(8) { LeswesGmailView() }
             page(9) { GeoHubSarmal() }
             page(10) { SifXView(active: tab == 10) }
-            page(11) { SettingsView() }
+            page(11) { BannerStudyoView() }
+            page(12) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
