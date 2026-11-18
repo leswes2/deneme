@@ -75,6 +75,15 @@ struct BNLayerEditor: View {
         )
     }
 
+    // Int alanları kaydırıcıya Double olarak bağlar
+    private func bi(_ kp: WritableKeyPath<BNLayer, Int>) -> Binding<Double> {
+        let base = b(kp)
+        return Binding(
+            get: { Double(base.wrappedValue) },
+            set: { base.wrappedValue = Int($0.rounded()) }
+        )
+    }
+
     private func center(x: Bool, y: Bool) {
         if let i = doc.layers.firstIndex(where: { $0.id == layer.id }) {
             doc.record()
@@ -121,50 +130,7 @@ struct BNLayerEditor: View {
                     .buttonStyle(.bordered)
             }
 
-            switch layer.kind {
-            case .text:
-                TextEditor(text: b(\.text))
-                    .frame(height: 70)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.5)))
-                Picker("Font", selection: b(\.fontIdx)) {
-                    ForEach(0..<BNFonts.names.count, id: \.self) { i in
-                        Text(BNFonts.names[i]).tag(i)
-                    }
-                }
-                .pickerStyle(.menu)
-                bnRow("Boyut", b(\.fontSize), 20...700)
-                bnRow("Harf aralığı", b(\.tracking), -10...60)
-                Toggle("İtalik", isOn: b(\.italic))
-                ColorPicker("Yazı rengi", selection: b(\.color))
-                Toggle("Gradyan yazı rengi", isOn: b(\.gradOn))
-                if layer.gradOn {
-                    ColorPicker("Yazı rengi 2 (alt)", selection: b(\.color2))
-                }
-                bnRow("Dış çizgi", b(\.outlineWidth), 0...30)
-                if layer.outlineWidth > 0 {
-                    ColorPicker("Çizgi rengi", selection: b(\.outlineColor))
-                }
-                ColorPicker("Parlama rengi", selection: b(\.glowColor))
-                bnRow("Parlama", b(\.glow), 0...120)
-            case .shape:
-                Picker("Şekil", selection: b(\.shape)) {
-                    Text("Dikdörtgen").tag(BNShapeKind.rect)
-                    Text("Elips").tag(BNShapeKind.circle)
-                    Text("Çizgi").tag(BNShapeKind.line)
-                }
-                .pickerStyle(.segmented)
-                bnRow("Genişlik", b(\.w), 20...1800)
-                if layer.shape != .line {
-                    bnRow("Yükseklik", b(\.h), 20...1800)
-                    Toggle("Dolgulu", isOn: b(\.filled))
-                }
-                bnRow("Çizgi kalınlığı", b(\.lineWidth), 2...60)
-                ColorPicker("Renk", selection: b(\.color))
-                ColorPicker("Parlama rengi", selection: b(\.glowColor))
-                bnRow("Parlama", b(\.glow), 0...120)
-            case .image:
-                bnRow("Genişlik", b(\.w), 50...2000)
-            }
+            kindControls
 
             Toggle("Gölge", isOn: b(\.shadowOn))
             if layer.shadowOn {
@@ -183,6 +149,106 @@ struct BNLayerEditor: View {
 
             bnRow("Saydamlık", b(\.opacity), 0.05...1)
             bnRow("Döndür", b(\.rotation), -180...180)
+        }
+    }
+
+    @ViewBuilder
+    private var kindControls: some View {
+        switch layer.kind {
+        case .text:
+            textControls
+        case .shape:
+            shapeControls
+        case .image:
+            bnRow("Genişlik", b(\.w), 50...2000)
+        }
+    }
+
+    private var textControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextEditor(text: b(\.text))
+                .frame(height: 70)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.5)))
+            Picker("Font", selection: b(\.fontIdx)) {
+                ForEach(0..<BNFonts.names.count, id: \.self) { i in
+                    Text(BNFonts.names[i]).tag(i)
+                }
+            }
+            .pickerStyle(.menu)
+            bnRow("Boyut", b(\.fontSize), 20...700)
+            bnRow("Harf aralığı", b(\.tracking), -10...60)
+            Toggle("İtalik", isOn: b(\.italic))
+            ColorPicker("Yazı rengi", selection: b(\.color))
+            Toggle("Gradyan yazı rengi", isOn: b(\.gradOn))
+            if layer.gradOn {
+                ColorPicker("Yazı rengi 2 (alt)", selection: b(\.color2))
+            }
+            bnRow("Dış çizgi", b(\.outlineWidth), 0...30)
+            if layer.outlineWidth > 0 {
+                ColorPicker("Çizgi rengi", selection: b(\.outlineColor))
+            }
+            ColorPicker("Parlama rengi", selection: b(\.glowColor))
+            bnRow("Parlama", b(\.glow), 0...120)
+        }
+    }
+
+    private var shapeControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Şekil")
+                Spacer()
+                Picker("Şekil", selection: b(\.shape)) {
+                    ForEach(BNShapeKind.allCases, id: \.self) { k in
+                        Text(k.name).tag(k)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+            bnRow("Genişlik", b(\.w), 20...1800)
+            if layer.shape != .line {
+                bnRow("Yükseklik", b(\.h), 20...1800)
+            }
+            shapeFill
+            shapeExtras
+            if layer.shape != .ring {
+                bnRow("Çizgi kalınlığı", b(\.lineWidth), 2...60)
+            }
+            ColorPicker("Renk", selection: b(\.color))
+            ColorPicker("Parlama rengi", selection: b(\.glowColor))
+            bnRow("Parlama", b(\.glow), 0...120)
+        }
+    }
+
+    @ViewBuilder
+    private var shapeFill: some View {
+        if layer.shape != .line && layer.shape != .ring && !layer.shape.isOpen {
+            Toggle("Dolgulu", isOn: b(\.filled))
+        }
+    }
+
+    @ViewBuilder
+    private var shapeExtras: some View {
+        if layer.shape.hasCorner {
+            bnRow("Köşe yuvarlama", b(\.corner), 0...300)
+        }
+        if layer.shape == .star {
+            bnRow("Köşe sayısı", bi(\.starPoints), 3...12)
+            bnRow("İç yarıçap", b(\.starInner), 0.1...0.95)
+        }
+        if layer.shape == .polygon {
+            bnRow("Kenar sayısı", bi(\.polySides), 3...12)
+        }
+        if layer.shape == .ring {
+            bnRow("Halka kalınlığı", b(\.ringThick), 0.05...0.9)
+        }
+        if layer.shape == .arc {
+            bnRow("Yay açısı", b(\.arcSweep), 30...330)
+        }
+        if layer.shape == .wave {
+            bnRow("Dalga sayısı", bi(\.waves), 1...12)
+        }
+        if layer.shape == .plus || layer.shape == .cross {
+            bnRow("Kol kalınlığı", b(\.plusThick), 0.1...0.9)
         }
     }
 }
@@ -415,7 +481,7 @@ struct BannerStudyoView: View {
         }
         switch l.kind {
         case .text: return lock + eye + "Aa " + String(l.text.prefix(8))
-        case .shape: return lock + eye + "Şekil"
+        case .shape: return lock + eye + String(l.shape.name.prefix(12))
         case .image: return lock + eye + "Foto"
         }
     }
