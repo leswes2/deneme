@@ -12,13 +12,19 @@ enum ADHata: LocalizedError {
     }
 }
 
-// Nominatim: saniyede en fazla 1 istek
+// İstek aralığı sınırlayıcı (Nominatim: saniyede en fazla 1 istek)
 actor ADLimiter {
+    private let aralik: TimeInterval
     private var siradaki = Date.distantPast
+
+    init(aralik: TimeInterval) {
+        self.aralik = aralik
+    }
+
     func bekle() async {
         let simdi = Date()
         let hedef = max(simdi, siradaki)
-        siradaki = hedef.addingTimeInterval(1.1)
+        siradaki = hedef.addingTimeInterval(aralik)
         let fark = hedef.timeIntervalSince(simdi)
         if fark > 0 {
             try? await Task.sleep(nanoseconds: UInt64(fark * 1_000_000_000))
@@ -26,20 +32,42 @@ actor ADLimiter {
     }
 }
 
+// Bellek içi yanıt önbelleği
+actor ADOnbellek {
+    private var depo: [String: (zaman: Date, veri: Data)] = [:]
+
+    func al(_ anahtar: String, ttl: TimeInterval) -> Data? {
+        guard ttl > 0, let k = depo[anahtar] else { return nil }
+        if Date().timeIntervalSince(k.zaman) > ttl {
+            depo[anahtar] = nil
+            return nil
+        }
+        return k.veri
+    }
+
+    func koy(_ anahtar: String, _ veri: Data) {
+        if depo.count > 200 {
+            let eski = depo.sorted { $0.value.zaman < $1.value.zaman }.prefix(50).map { $0.key }
+            for k in eski { depo[k] = nil }
+        }
+        depo[anahtar] = (zaman: Date(), veri: veri)
+    }
+}
+
 enum ADAPI {
     private static let ua = "DarkTools-Adres/1.0 (iOS; kisisel kullanim)"
-    private static let limit = ADLimiter()
+    private static let nominatimLimit = ADLimiter(aralik: 1.1)
+    private static let photonLimit = ADLimiter(aralik: 0.4)
+    private static let onbellek = ADOnbellek()
 
-    private static let izinliKarakter: CharacterSet = {
-        var c = CharacterSet.alphanumerics
-        c.insert(charactersIn: "-._~")
-        return c
-    }()
+    // Yalnızca ASCII karakterler açık kalır; Türkçe harfler %XX olarak kodlanır
+    private static let asciiIzinli: CharacterSet = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     // MARK: Ağ yardımcıları
 
     static func kodla(_ s: String) -> String {
-        s.addingPercentEncoding(withAllowedCharacters: izinliKarakter) ?? ""
+        s.addingPercentEncoding(withAllowedCharacters: asciiIzinli) ?? ""
     }
 
     static func adresUrl(_ taban: String, _ q: [String: String]) -> URL? {
@@ -49,17 +77,35 @@ enum ADAPI {
         return URL(string: taban + "?" + govde)
     }
 
-    static func jsonAl(_ url: URL, sinirla: Bool = false) async throws -> Any {
+    static func jsonAl(_ url: URL, limiter: ADLimiter? = nil, ttl: TimeInterval = 0) async throws -> Any {
+        let anahtar = url.absoluteString
+        if ttl > 0, let eski = await onbellek.al(anahtar, ttl: ttl),
+           let j = try? JSONSerialization.jsonObject(with: eski) {
+            return j
+        }
         var deneme = 0
         while true {
-            if sinirla { await limit.bekle() }
+            if let l = limiter { await l.bekle() }
             var r = URLRequest(url: url)
             r.timeoutInterval = 25
             r.setValue(ua, forHTTPHeaderField: "User-Agent")
             r.setValue("tr", forHTTPHeaderField: "Accept-Language")
-            let (veri, yanit) = try await URLSession.shared.data(for: r)
-            if let h = yanit as? HTTPURLResponse {
-                if (h.statusCode == 429 || h.statusCode == 503) && deneme < 2 {
+            let sonuc: (Data, URLResponse)
+            do {
+                sonuc = try await URLSession.shared.data(for: r)
+            } catch {
+                if deneme < 2, let u = error as? URLError,
+                   u.code == .timedOut || u.code == .networkConnectionLost {
+                    deneme += 1
+                    try? await Task.sleep(nanoseconds: UInt64(deneme) * 1_500_000_000)
+                    continue
+                }
+                throw error
+            }
+            let veri = sonuc.0
+            if let h = sonuc.1 as? HTTPURLResponse {
+                let gecici = h.statusCode == 429 || h.statusCode == 502 || h.statusCode == 503 || h.statusCode == 504
+                if gecici && deneme < 3 {
                     deneme += 1
                     try? await Task.sleep(nanoseconds: UInt64(deneme) * 2_000_000_000)
                     continue
@@ -68,7 +114,9 @@ enum ADAPI {
                     throw ADHata.ag("HTTP \(h.statusCode)")
                 }
             }
-            return try JSONSerialization.jsonObject(with: veri)
+            guard let j = try? JSONSerialization.jsonObject(with: veri) else { throw ADHata.bicim }
+            if ttl > 0 { await onbellek.koy(anahtar, veri) }
+            return j
         }
     }
 
@@ -83,7 +131,7 @@ enum ADAPI {
             r.timeoutInterval = 45
             r.setValue(ua, forHTTPHeaderField: "User-Agent")
             r.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-            let enc = sorgu.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            let enc = kodla(sorgu)
             r.httpBody = ("data=" + enc).data(using: .utf8)
             do {
                 let (veri, yanit) = try await URLSession.shared.data(for: r)
@@ -130,25 +178,196 @@ enum ADAPI {
             p["bounded"] = "1"
         }
         guard let u = adresUrl("https://nominatim.openstreetmap.org/search", p) else { throw ADHata.bicim }
-        let j = try await jsonAl(u, sinirla: true)
+        let j = try await jsonAl(u, limiter: nominatimLimit, ttl: 1800)
         guard let dizi = j as? [[String: Any]] else { throw ADHata.bicim }
         return dizi.compactMap { ADYer.coz($0) }
     }
+
+    // Yapılandırılmış yol araması (yalnızca sokak adı, bölge kutusu içinde)
+    static func nominatimYapisal(sokak: String, bbox: [Double], limit lim: Int) async throws -> [ADYer] {
+        guard bbox.count == 4 else { return [] }
+        let p: [String: String] = [
+            "street": sokak, "format": "jsonv2", "addressdetails": "1", "extratags": "1",
+            "limit": String(lim), "accept-language": "tr", "countrycodes": "tr", "dedupe": "1",
+            "viewbox": "\(bbox[2]),\(bbox[1]),\(bbox[3]),\(bbox[0])", "bounded": "1"
+        ]
+        guard let u = adresUrl("https://nominatim.openstreetmap.org/search", p) else { throw ADHata.bicim }
+        let j = try await jsonAl(u, limiter: nominatimLimit, ttl: 1800)
+        guard let dizi = j as? [[String: Any]] else { throw ADHata.bicim }
+        return dizi.compactMap { ADYer.coz($0) }
+    }
+
+    // MARK: Photon (yedek geocoder, OSM verisi)
+
+    static func photon(_ q: String, bbox: [Double]?, yakin: (Double, Double)?, limit lim: Int) async throws -> [ADYer] {
+        var p: [String: String] = ["q": q, "limit": String(lim)]
+        if let b = bbox, b.count == 4 {
+            p["bbox"] = "\(b[2]),\(b[0]),\(b[3]),\(b[1])"
+        } else if let y = yakin {
+            p["lat"] = String(y.0)
+            p["lon"] = String(y.1)
+        }
+        guard let u = adresUrl("https://photon.komoot.io/api/", p) else { throw ADHata.bicim }
+        let j = try await jsonAl(u, limiter: photonLimit, ttl: 1800)
+        guard let kok = j as? [String: Any], let ozellikler = kok["features"] as? [[String: Any]] else {
+            throw ADHata.bicim
+        }
+        return ozellikler.compactMap { photonCoz($0) }
+    }
+
+    private static func photonCoz(_ f: [String: Any]) -> ADYer? {
+        guard let g = f["geometry"] as? [String: Any],
+              let c = g["coordinates"] as? [Any], c.count >= 2,
+              let lo = (c[0] as? NSNumber)?.doubleValue,
+              let la = (c[1] as? NSNumber)?.doubleValue,
+              let o = f["properties"] as? [String: Any] else { return nil }
+        if let cc = o["countrycode"] as? String, cc.uppercased() != "TR" { return nil }
+        let harf = (o["osm_type"] as? String) ?? "?"
+        let tur: String
+        switch harf {
+        case "N": tur = "node"
+        case "W": tur = "way"
+        case "R": tur = "relation"
+        default: tur = "?"
+        }
+        let oid = (o["osm_id"] as? NSNumber)?.int64Value ?? 0
+        let ad = (o["name"] as? String) ?? ""
+        if ad.isEmpty || tur == "?" || oid == 0 { return nil }
+
+        func s(_ k: String) -> String? {
+            if let v = o[k] as? String, !v.isEmpty { return v }
+            return nil
+        }
+
+        var adres: [String: String] = [:]
+        adres["country"] = s("country")
+        adres["country_code"] = s("countrycode")?.lowercased()
+        adres["state"] = s("state")
+        adres["county"] = s("county")
+        adres["city"] = s("city")
+        adres["suburb"] = s("district")
+        adres["postcode"] = s("postcode")
+        adres["house_number"] = s("housenumber")
+        let anahtar = s("osm_key") ?? ""
+        let deger = s("osm_value") ?? ""
+        if anahtar == "highway" {
+            adres["road"] = ad
+        } else {
+            adres["road"] = s("street")
+        }
+
+        var parcalar: [String] = []
+        let adaylar: [String?] = [ad, s("street"), s("district"), s("city"), s("county"), s("state"), s("country")]
+        for v in adaylar {
+            if let x = v, !parcalar.contains(x) { parcalar.append(x) }
+        }
+
+        var bb: [Double]? = nil
+        if let e = o["extent"] as? [Any], e.count == 4 {
+            let v = e.compactMap { (x: Any) -> Double? in (x as? NSNumber)?.doubleValue }
+            if v.count == 4 {
+                bb = [min(v[1], v[3]), max(v[1], v[3]), min(v[0], v[2]), max(v[0], v[2])]
+            }
+        }
+
+        return ADYer(id: "\(tur)\(oid)", osmTur: tur, osmId: oid, ad: ad,
+                     tamAdres: parcalar.joined(separator: ", "), lat: la, lon: lo,
+                     sinif: anahtar, tur: deger, adresTipi: "", onem: 0, sira: 0,
+                     adres: adres, ek: [:], bbox: bb, kaynak: "Photon")
+    }
+
+    // MARK: Overpass yedek arama (bölge kutusu içinde ad eşleşmesi)
+
+    static func overpassYerAra(_ q: String, bolge: ADYer) async throws -> [ADYer] {
+        guard let bb = bolge.bbox, bb.count == 4 else { return [] }
+        let cek = ADHesap.cekirdekTokenlar(q)
+        if cek.isEmpty || cek.joined().count < 3 { return [] }
+        if ADHesap.bboxAlanKm2(bb) > 1500 { return [] }
+        let desen = ADHesap.regexDeseni(cek)
+        let kutu = "(" + ADHesap.fmt(bb[0], 6) + "," + ADHesap.fmt(bb[2], 6) + ","
+            + ADHesap.fmt(bb[1], 6) + "," + ADHesap.fmt(bb[3], 6) + ")"
+        let adSuzgec = "[\"name\"~\"" + desen + "\",i]"
+        let s1 = "way[\"highway\"]" + adSuzgec + kutu + ";"
+        let s2 = "relation[\"boundary\"=\"administrative\"]" + adSuzgec + kutu + ";"
+        let s3 = "nwr[\"place\"~\"^(suburb|neighbourhood|quarter|village|hamlet|town|city)$\"]" + adSuzgec + kutu + ";"
+        let sorgu = "[out:json][timeout:25];(" + s1 + s2 + s3 + ");out center tags 60;"
+
+        let j = try await overpass(sorgu)
+        let els = (j["elements"] as? [[String: Any]]) ?? []
+        var out: [ADYer] = []
+        for e in els {
+            guard let ham = e["tags"] as? [String: Any] else { continue }
+            let t = ham.compactMapValues { $0 as? String }
+            guard let ad = t["name"], let tip = e["type"] as? String,
+                  let oid = (e["id"] as? NSNumber)?.int64Value else { continue }
+            var la: Double? = (e["lat"] as? NSNumber)?.doubleValue
+            var lo: Double? = (e["lon"] as? NSNumber)?.doubleValue
+            if la == nil, let c = e["center"] as? [String: Any] {
+                la = (c["lat"] as? NSNumber)?.doubleValue
+                lo = (c["lon"] as? NSNumber)?.doubleValue
+            }
+            guard let enlem = la, let boylam = lo else { continue }
+            var sinif = "place"
+            var tur = t["place"] ?? ""
+            if let hw = t["highway"] {
+                sinif = "highway"
+                tur = hw
+            } else if t["boundary"] != nil {
+                sinif = "boundary"
+                tur = "administrative"
+            }
+            var adres: [String: String] = [:]
+            let kopyalanacak = ["country", "country_code", "state", "province", "county", "city", "town", "city_district"]
+            for k in kopyalanacak {
+                if let v = bolge.adres[k] { adres[k] = v }
+            }
+            if sinif == "highway" { adres["road"] = ad }
+            let y = ADYer(id: "\(tip)\(oid)", osmTur: tip, osmId: oid, ad: ad,
+                          tamAdres: ad + ", " + bolge.tamAdres, lat: enlem, lon: boylam,
+                          sinif: sinif, tur: tur, adresTipi: sinif == "highway" ? "road" : "",
+                          onem: 0, sira: 0, adres: adres, ek: t, bbox: nil, kaynak: "Overpass")
+            if y.uygun { out.append(y) }
+        }
+        return out
+    }
+
+    // MARK: Bölge ve yer arama
 
     // İl veya ilçe adı -> bölge adayları
     static func bolgeAra(_ ad: String) async throws -> [ADYer] {
         var sonuc: [ADYer] = []
         var gorulen = Set<String>()
-        for v in ADHesap.varyantlar(ad).prefix(2) {
-            let r = try await nominatim(v, bbox: nil, limit: 10)
-            for y in r where !gorulen.contains(y.id) && (y.sinif == "boundary" || y.sinif == "place") && y.uygun {
-                gorulen.insert(y.id)
-                sonuc.append(y)
+        var sonHata: Error? = nil
+        let vler = ADHesap.varyantlar(ad)
+        for v in vler.prefix(3) {
+            do {
+                let r = try await nominatim(v, bbox: nil, limit: 10)
+                for y in r where !gorulen.contains(y.id) && (y.sinif == "boundary" || y.sinif == "place") && y.uygun {
+                    gorulen.insert(y.id)
+                    sonuc.append(y)
+                }
+            } catch {
+                sonHata = error
             }
             if !sonuc.isEmpty { break }
         }
-        sonuc.sort { $0.onem > $1.onem }
-        return sonuc
+        if sonuc.isEmpty {
+            do {
+                let r = try await photon(vler.first ?? ad, bbox: nil, yakin: nil, limit: 10)
+                for y in r where !gorulen.contains(y.id) && (y.sinif == "boundary" || y.sinif == "place") && y.uygun {
+                    gorulen.insert(y.id)
+                    sonuc.append(y)
+                }
+            } catch {
+                sonHata = error
+            }
+        }
+        if sonuc.isEmpty, let h = sonHata { throw h }
+        for i in sonuc.indices {
+            let p = ADHesap.benzerlik(ad, sonuc[i].ad) * 60.0 + min(max(sonuc[i].onem, 0.0), 1.0) * 40.0
+            sonuc[i].puan = (p * 10.0).rounded() / 10.0
+        }
+        return ADHesap.tekillestir(sonuc)
     }
 
     // Seçili bölge içinde mahalle / sokak / adres arama
@@ -156,38 +375,85 @@ enum ADAPI {
         var toplam: [ADYer] = []
         var gorulen = Set<String>()
         var sonHata: Error? = nil
-        for v in ADHesap.varyantlar(q) {
+
+        func ekle(_ liste: [ADYer], _ kutu: [Double]?) {
+            for var y in liste where y.uygun && !gorulen.contains(y.id) {
+                if let b = kutu, !ADHesap.icinde(y.lat, y.lon, b) { continue }
+                gorulen.insert(y.id)
+                y.mesafeKm = ADHesap.haversineKm(bolge.lat, bolge.lon, y.lat, y.lon)
+                toplam.append(y)
+            }
+        }
+
+        let vler = ADHesap.varyantlar(q)
+
+        // 1) Nominatim serbest metin (bölge kutusu içinde)
+        for v in vler.prefix(4) {
             do {
                 let sorgu = bolge.bbox == nil ? v + ", " + bolge.ad : v
                 let r = try await nominatim(sorgu, bbox: bolge.bbox, limit: 20)
-                for var y in r where y.uygun && !gorulen.contains(y.id) {
-                    gorulen.insert(y.id)
-                    y.mesafeKm = ADHesap.haversineKm(bolge.lat, bolge.lon, y.lat, y.lon)
-                    toplam.append(y)
-                }
+                ekle(r, nil)
             } catch {
                 sonHata = error
             }
             if toplam.count >= 8 { break }
         }
-        // Yedek: kutusuz arama, sonuçları bölge kutusuna göre süz
+
+        // 2) Nominatim yapılandırılmış yol araması
+        if toplam.count < 5, let bb = bolge.bbox, let yol = ADHesap.yolAdayi(q) {
+            do {
+                let r = try await nominatimYapisal(sokak: yol, bbox: bb, limit: 20)
+                ekle(r, nil)
+            } catch {
+                sonHata = error
+            }
+        }
+
+        // 3) Photon yedek
+        if toplam.count < 5 {
+            do {
+                let v = vler.first ?? q
+                let sorgu = bolge.bbox == nil ? v + ", " + bolge.ad : v
+                let r = try await photon(sorgu, bbox: bolge.bbox, yakin: (bolge.lat, bolge.lon), limit: 15)
+                ekle(r, bolge.bbox)
+            } catch {
+                sonHata = error
+            }
+        }
+
+        // 4) Overpass yedek (ad eşleşmesi)
+        if toplam.count < 3 {
+            do {
+                let r = try await overpassYerAra(q, bolge: bolge)
+                ekle(r, nil)
+            } catch {
+                sonHata = error
+            }
+        }
+
+        // 5) Kutusuz Nominatim, sonuçlar bölge kutusuna göre süzülür
         if toplam.isEmpty, let bb = bolge.bbox {
-            for v in ADHesap.varyantlar(q).prefix(2) {
+            for v in vler.prefix(2) {
                 do {
                     let r = try await nominatim(v + ", " + bolge.ad, bbox: nil, limit: 20)
-                    for var y in r where y.uygun && !gorulen.contains(y.id) && ADHesap.icinde(y.lat, y.lon, bb) {
-                        gorulen.insert(y.id)
-                        y.mesafeKm = ADHesap.haversineKm(bolge.lat, bolge.lon, y.lat, y.lon)
-                        toplam.append(y)
-                    }
+                    ekle(r, bb)
                 } catch {
                     sonHata = error
                 }
                 if !toplam.isEmpty { break }
             }
         }
+
         if toplam.isEmpty, let h = sonHata { throw h }
-        return toplam
+
+        var puanli = toplam
+        for i in puanli.indices {
+            let p = ADHesap.puanla(puanli[i], sorgu: q, bolge: bolge)
+            puanli[i].puan = p
+        }
+        let sirali = ADHesap.tekillestir(puanli)
+        let iyi = sirali.filter { $0.puan >= 15 }
+        return Array((iyi.isEmpty ? sirali : iyi).prefix(30))
     }
 
     // MARK: Ayrıntı kartları
@@ -197,11 +463,13 @@ enum ADAPI {
         async let kalite = havaKalitesiKarti(y)
         async let wd = wikidataKarti(y)
         async let cevre = cevreKartlari(y)
+        async let ters = tersKarti(y)
         let h = await hava
         let k = await kalite
         let w = await wd
         let c = await cevre
-        var out: [ADKart] = [kartAdres(y), kartKonum(y, bolge: bolge), kartOSM(y), w]
+        let t = await ters
+        var out: [ADKart] = [kartAdres(y), kartKonum(y, bolge: bolge), kartOSM(y), t, w]
         out.append(contentsOf: c)
         out.append(h.kart)
         out.append(k)
@@ -271,6 +539,8 @@ enum ADAPI {
         s.append(ads("Bağlantı", y.osmBaglanti))
         s.append(ads("Sınıf / tür", y.sinif + " / " + y.tur))
         if !y.adresTipi.isEmpty { s.append(ads("Adres tipi", y.adresTipi)) }
+        s.append(ads("Veri kaynağı", y.kaynak))
+        if y.puan > 0 { s.append(ads("Eşleşme puanı", ADHesap.fmt(y.puan, 1) + " / 100")) }
         s.append(ads("Önem puanı", ADHesap.fmt(y.onem, 3)))
         s.append(ads("Yer sırası (place_rank)", String(y.sira)))
         let yasak = ["phone", "email", "fax", "contact", "website", "opening_hours"]
@@ -303,6 +573,37 @@ enum ADAPI {
         return ADKart(baslik: "Güneş (NOAA algoritması)", ikon: "sun.max", durum: .hesaplandi, satirlar: s)
     }
 
+    // MARK: Ters geocode (konum -> mahalle / yol, kapı numarası gösterilmez)
+
+    static func tersKarti(_ y: ADYer) async -> ADKart {
+        let b = "Ters geocode (konumdaki mahalle ve yol)"
+        do {
+            let p: [String: String] = [
+                "lat": String(y.lat), "lon": String(y.lon), "format": "jsonv2",
+                "zoom": "16", "addressdetails": "1", "accept-language": "tr"
+            ]
+            guard let u = adresUrl("https://nominatim.openstreetmap.org/reverse", p) else { throw ADHata.bicim }
+            let j = try await jsonAl(u, limiter: nominatimLimit, ttl: 1800)
+            guard let d = j as? [String: Any] else { throw ADHata.bicim }
+            if let hata = d["error"] as? String { throw ADHata.ag(hata) }
+            let a = ADYer.sozluk(d["address"])
+            let alanlar: [(String, String)] = [
+                ("road", "Yol"), ("neighbourhood", "Mahalle"), ("quarter", "Mahalle (quarter)"),
+                ("suburb", "Semt"), ("city_district", "Bölge"), ("town", "Kasaba/ilçe"),
+                ("county", "İlçe"), ("province", "İl"), ("state", "İl (state)"),
+                ("postcode", "Posta kodu")
+            ]
+            var s: [ADSatir] = []
+            for (k, e) in alanlar {
+                if let v = a[k] { s.append(ads(e, v)) }
+            }
+            if s.isEmpty { throw ADHata.ag("adres bileşeni dönmedi") }
+            return ADKart(baslik: b, ikon: "scope", durum: .canli, satirlar: s)
+        } catch {
+            return ADKart(baslik: b, ikon: "scope", durum: .yok(hataMetni(error)), satirlar: [])
+        }
+    }
+
     // MARK: Open-Meteo
 
     static func sayiMetin(_ v: Any?, _ birim: String, _ n: Int = 1) -> String {
@@ -332,7 +633,7 @@ enum ADAPI {
                 "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m"
             ]
             guard let u = adresUrl("https://api.open-meteo.com/v1/forecast", p) else { throw ADHata.bicim }
-            let j = try await jsonAl(u)
+            let j = try await jsonAl(u, ttl: 600)
             guard let k = j as? [String: Any], let c = k["current"] as? [String: Any] else { throw ADHata.bicim }
             let ofset = (k["utc_offset_seconds"] as? NSNumber)?.intValue
             var s: [ADSatir] = []
@@ -362,7 +663,7 @@ enum ADAPI {
                 "current": "european_aqi,pm10,pm2_5,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide"
             ]
             guard let u = adresUrl("https://air-quality-api.open-meteo.com/v1/air-quality", p) else { throw ADHata.bicim }
-            let j = try await jsonAl(u)
+            let j = try await jsonAl(u, ttl: 600)
             guard let k = j as? [String: Any], let c = k["current"] as? [String: Any] else { throw ADHata.bicim }
             var aqi = sayiMetin(c["european_aqi"], "", 0)
             if let a = (c["european_aqi"] as? NSNumber)?.doubleValue { aqi += " (" + aqiSeviye(a) + ")" }
@@ -452,7 +753,7 @@ enum ADAPI {
                 "languages": "tr|en", "format": "json"
             ]
             guard let u = adresUrl("https://www.wikidata.org/w/api.php", prm) else { throw ADHata.bicim }
-            let j = try await jsonAl(u)
+            let j = try await jsonAl(u, ttl: 86400)
             guard let kok = j as? [String: Any],
                   let ent = (kok["entities"] as? [String: Any])?[q] as? [String: Any] else { throw ADHata.bicim }
             var s: [ADSatir] = [ads("Wikidata kimliği", q)]
