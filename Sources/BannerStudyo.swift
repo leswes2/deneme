@@ -186,6 +186,7 @@ struct BannerStudyoView: View {
     @State private var showPicker = false
     @State private var pickBg = false
     @State private var showShare = false
+    @State private var showProjects = false
     @State private var shareItems: [Any] = []
     @State private var dragStart: CGPoint? = nil
 
@@ -245,12 +246,23 @@ struct BannerStudyoView: View {
                 }
             }
         )
+        .background(
+            Color.clear.sheet(isPresented: $showProjects) {
+                BNProjectsSheet(doc: doc)
+            }
+        )
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text("Banner Stüdyosu").font(.headline)
+        HStack(spacing: 6) {
+            Text("Banner Stüdyosu")
+                .font(.headline)
+                .lineLimit(1)
             Spacer()
+            Button { showProjects = true } label: {
+                Image(systemName: "folder")
+            }
+            .buttonStyle(.bordered)
             Button { doc.undo() } label: {
                 Image(systemName: "arrow.uturn.backward")
             }
@@ -271,7 +283,7 @@ struct BannerStudyoView: View {
                     showShare = true
                 }
             } label: {
-                Label("Paylaş", systemImage: "square.and.arrow.up")
+                Image(systemName: "square.and.arrow.up")
             }
             .buttonStyle(.bordered)
         }
