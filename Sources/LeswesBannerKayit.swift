@@ -57,6 +57,15 @@ struct BNLayerC: Codable {
     var hidden: Bool?
     var gradOn: Bool?
     var color2: BNColorC?
+    // Adım 1a (hepsi opsiyonel, eski kayıtlar açılır)
+    var corner: Double?
+    var starPoints: Int?
+    var starInner: Double?
+    var polySides: Int?
+    var ringThick: Double?
+    var arcSweep: Double?
+    var waves: Int?
+    var plusThick: Double?
 
     init(_ l: BNLayer) {
         switch l.kind {
@@ -76,11 +85,7 @@ struct BNLayerC: Codable {
         x = l.x
         y = l.y
         rotation = l.rotation
-        switch l.shape {
-        case .rect: shape = 0
-        case .circle: shape = 1
-        case .line: shape = 2
-        }
+        shape = l.shape.rawValue
         w = l.w
         h = l.h
         lineWidth = l.lineWidth
@@ -99,6 +104,14 @@ struct BNLayerC: Codable {
         hidden = l.hidden
         gradOn = l.gradOn
         color2 = BNColorC(l.color2)
+        corner = l.corner
+        starPoints = l.starPoints
+        starInner = l.starInner
+        polySides = l.polySides
+        ringThick = l.ringThick
+        arcSweep = l.arcSweep
+        waves = l.waves
+        plusThick = l.plusThick
     }
 
     func make() -> BNLayer {
@@ -116,7 +129,7 @@ struct BNLayerC: Codable {
         l.x = x
         l.y = y
         l.rotation = rotation
-        l.shape = shape == 1 ? .circle : (shape == 2 ? .line : .rect)
+        l.shape = BNShapeKind(rawValue: shape) ?? .rect
         l.w = w
         l.h = h
         l.lineWidth = lineWidth
@@ -139,6 +152,14 @@ struct BNLayerC: Codable {
         if let c2 = color2 {
             l.color2 = c2.color
         }
+        l.corner = corner ?? 28
+        l.starPoints = starPoints ?? 5
+        l.starInner = starInner ?? 0.45
+        l.polySides = polySides ?? 6
+        l.ringThick = ringThick ?? 0.25
+        l.arcSweep = arcSweep ?? 240
+        l.waves = waves ?? 3
+        l.plusThick = plusThick ?? 0.3
         return l
     }
 }
