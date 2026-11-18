@@ -85,6 +85,9 @@ struct BNLayerEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            TextField("Katman adı (isteğe bağlı)", text: b(\.name))
+                .textFieldStyle(.roundedBorder)
+            Toggle("Gizli (görünmez)", isOn: b(\.hidden))
             Toggle("Kilitli (sürüklenmez, değişmez)", isOn: b(\.locked))
             controls
                 .disabled(layer.locked)
@@ -133,6 +136,10 @@ struct BNLayerEditor: View {
                 bnRow("Harf aralığı", b(\.tracking), -10...60)
                 Toggle("İtalik", isOn: b(\.italic))
                 ColorPicker("Yazı rengi", selection: b(\.color))
+                Toggle("Gradyan yazı rengi", isOn: b(\.gradOn))
+                if layer.gradOn {
+                    ColorPicker("Yazı rengi 2 (alt)", selection: b(\.color2))
+                }
                 bnRow("Dış çizgi", b(\.outlineWidth), 0...30)
                 if layer.outlineWidth > 0 {
                     ColorPicker("Çizgi rengi", selection: b(\.outlineColor))
@@ -402,10 +409,14 @@ struct BannerStudyoView: View {
 
     private func chipName(_ l: BNLayer) -> String {
         let lock = l.locked ? "🔒 " : ""
+        let eye = l.hidden ? "🚫 " : ""
+        if !l.name.isEmpty {
+            return lock + eye + String(l.name.prefix(12))
+        }
         switch l.kind {
-        case .text: return lock + "Aa " + String(l.text.prefix(8))
-        case .shape: return lock + "Şekil"
-        case .image: return lock + "Foto"
+        case .text: return lock + eye + "Aa " + String(l.text.prefix(8))
+        case .shape: return lock + eye + "Şekil"
+        case .image: return lock + eye + "Foto"
         }
     }
 
