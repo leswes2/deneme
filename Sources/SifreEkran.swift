@@ -2,37 +2,82 @@ import SwiftUI
 import UIKit
 
 // MARK: - Renkler / yardımcılar
-let sifXBg = Color(hex: "0B0D10")
-let sifXPanelRenk = Color(hex: "12161B")
-let sifXCizgi = Color(hex: "262D36")
-let sifXYazi = Color(hex: "E6EAF0")
-let sifXSoluk = Color(hex: "7C8794")
+let sifXBg = Color(hex: "07090C")
+let sifXPanelRenk = Color(hex: "0E1218")
+let sifXCizgi = Color(hex: "232B35")
+let sifXYazi = Color(hex: "EAF0F7")
+let sifXSoluk = Color(hex: "7F8B99")
 
 func sifXMono(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font {
     .system(size: s, weight: w, design: .monospaced)
 }
 
+// Vurgu rengini neon parlaklığa çeker
+func sifXNeon(_ hex: String) -> Color {
+    var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    UIColor(Color(hex: hex)).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+    let sat: CGFloat = s < 0.2 ? s : max(s, 0.85)
+    return Color(hue: Double(h), saturation: Double(sat), brightness: 1.0)
+}
+
+// İki köşesi kesik şekil
+struct SifXKesik: Shape {
+    var kesim: CGFloat = 10
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let c = min(kesim, min(r.width, r.height) / 2)
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - c, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + c))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX + c, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - c))
+        p.closeSubpath()
+        return p
+    }
+}
+
 extension View {
-    func sifXKutu() -> some View {
-        self.padding(12).background(sifXPanelRenk).overlay(Rectangle().stroke(sifXCizgi, lineWidth: 1))
+    func sifXKutu(_ accent: Color) -> some View {
+        self.padding(14)
+            .background(SifXKesik(kesim: 14).fill(sifXPanelRenk))
+            .overlay(SifXKesik(kesim: 14).stroke(accent.opacity(0.55), lineWidth: 1))
+            .shadow(color: accent.opacity(0.18), radius: 10)
     }
     func sifXToastKatman() -> some View { modifier(SifXToastKatman()) }
 }
 
+// MARK: - Arka plan
+struct SifXArka: View {
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    var body: some View {
+        let a = sifXNeon(accentHex)
+        ZStack {
+            LinearGradient(colors: [Color(hex: "05070A"), Color(hex: "0C1016")], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [a.opacity(0.20), Color.clear], center: .topLeading, startRadius: 0, endRadius: 380)
+            RadialGradient(colors: [a.opacity(0.10), Color.clear], center: .bottomTrailing, startRadius: 0, endRadius: 320)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - Bildirim katmanı
 struct SifXToastKatman: ViewModifier {
     @ObservedObject private var t = SifXToast.shared
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     func body(content: Content) -> some View {
-        content.overlay(
+        let accent = sifXNeon(accentHex)
+        return content.overlay(
             VStack {
                 Spacer()
                 if let m = t.mesaj {
                     Text(m)
                         .font(sifXMono(12, .bold))
-                        .foregroundColor(sifXBg)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(Color(hex: accentHex))
-                        .padding(.bottom, 28)
+                        .foregroundColor(Color(hex: "05070A"))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(SifXKesik(kesim: 8).fill(accent))
+                        .shadow(color: accent.opacity(0.7), radius: 12)
+                        .padding(.bottom, 30)
                         .transition(.opacity)
                 }
             }
@@ -49,17 +94,18 @@ struct SifXDugme: View {
     let eylem: () -> Void
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     var body: some View {
-        let accent = Color(hex: accentHex)
+        let accent = sifXNeon(accentHex)
         Button(action: eylem) {
             Text(t)
                 .font(sifXMono(12, .bold))
-                .kerning(1)
-                .foregroundColor(dolu ? sifXBg : accent)
+                .kerning(1.5)
+                .foregroundColor(dolu ? Color(hex: "05070A") : accent)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 11)
-                .background(dolu ? accent : Color.clear)
-                .overlay(Rectangle().stroke(accent, lineWidth: 1))
-                .shadow(color: accent.opacity(0.25), radius: 6)
+                .padding(.vertical, 12)
+                .background(SifXKesik(kesim: 8).fill(dolu ? accent : accent.opacity(0.08)))
+                .overlay(SifXKesik(kesim: 8).stroke(accent, lineWidth: 1))
+                .contentShape(SifXKesik(kesim: 8))
+                .shadow(color: accent.opacity(dolu ? 0.6 : 0.35), radius: dolu ? 10 : 6)
         }
         .buttonStyle(.plain)
     }
@@ -73,7 +119,9 @@ struct SifXGucBar: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Rectangle().fill(sifXCizgi)
-                    Rectangle().fill(g.renk).frame(width: geo.size.width * CGFloat(g.oran))
+                    Rectangle().fill(g.renk)
+                        .frame(width: geo.size.width * CGFloat(g.oran))
+                        .shadow(color: g.renk.opacity(0.8), radius: 4)
                 }
             }
             .frame(height: 4)
@@ -94,6 +142,7 @@ struct SifXAlan: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
 
     var body: some View {
+        let accent = sifXNeon(accentHex)
         VStack(alignment: .leading, spacing: 4) {
             Text(baslik.uppercased())
                 .font(sifXMono(10, .bold)).kerning(1).foregroundColor(sifXSoluk)
@@ -112,19 +161,86 @@ struct SifXAlan: View {
                 .foregroundColor(sifXYazi)
                 if gizlenebilir {
                     Button { gizle.toggle() } label: {
-                        Image(systemName: gizle ? "eye" : "eye.slash").foregroundColor(sifXSoluk)
+                        Image(systemName: gizle ? "eye" : "eye.slash").foregroundColor(sifXSoluk).padding(4)
                     }.buttonStyle(.plain)
                 }
                 if kopya && !metin.isEmpty {
                     Button { SifXPano.kopyala(metin) } label: {
-                        Image(systemName: "doc.on.doc").foregroundColor(Color(hex: accentHex))
+                        Image(systemName: "doc.on.doc").foregroundColor(accent).padding(4)
                     }.buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 10)
-            .background(sifXBg)
-            .overlay(Rectangle().stroke(sifXCizgi, lineWidth: 1))
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .background(SifXKesik(kesim: 8).fill(sifXBg))
+            .overlay(SifXKesik(kesim: 8).stroke(accent.opacity(0.35), lineWidth: 1))
         }
+    }
+}
+
+struct SifXUstBar: View {
+    let baslik: String
+    let aktif: Bool
+    let iptal: () -> Void
+    let kaydet: () -> Void
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    var body: some View {
+        let accent = sifXNeon(accentHex)
+        HStack {
+            Button(action: iptal) {
+                Text("İPTAL").font(sifXMono(12, .bold)).foregroundColor(sifXSoluk).padding(8)
+            }.buttonStyle(.plain)
+            Spacer()
+            Text(baslik).font(sifXMono(13, .bold)).kerning(2).foregroundColor(sifXYazi)
+                .shadow(color: accent.opacity(0.7), radius: 6)
+            Spacer()
+            Button(action: kaydet) {
+                Text("KAYDET").font(sifXMono(12, .bold)).foregroundColor(accent).padding(8)
+            }
+            .buttonStyle(.plain)
+            .opacity(aktif ? 1 : 0.35)
+            .disabled(!aktif)
+        }
+    }
+}
+
+struct SifXKartGorsel: View {
+    let k: SifXKart
+    let accent: Color
+    var kopya = false
+    var body: some View {
+        let baslik = k.ad.isEmpty ? (k.banka.isEmpty ? "KART" : k.banka) : k.ad
+        let gosterNo = SifXFmt.rakamlar(k.numara).isEmpty ? "•••• •••• •••• ••••" : SifXFmt.maske(k.numara)
+        let rakamVar = !SifXFmt.rakamlar(k.numara).isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(baslik.uppercased()).font(sifXMono(12, .bold)).kerning(1).foregroundColor(accent)
+                Spacer()
+                if k.favori {
+                    Image(systemName: "star.fill").font(.system(size: 12)).foregroundColor(accent)
+                }
+                if kopya && rakamVar {
+                    Button { SifXPano.kopyala(SifXFmt.rakamlar(k.numara)) } label: {
+                        Image(systemName: "doc.on.doc").font(.system(size: 14)).foregroundColor(accent).padding(4)
+                    }.buttonStyle(.plain)
+                }
+            }
+            RoundedRectangle(cornerRadius: 4)
+                .fill(LinearGradient(colors: [accent, accent.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 38, height: 27)
+            Text(gosterNo).font(sifXMono(18, .bold)).foregroundColor(sifXYazi)
+                .shadow(color: accent.opacity(0.5), radius: 4)
+            HStack {
+                Text(k.sahip.isEmpty ? "KART SAHİBİ" : k.sahip.uppercased())
+                    .font(sifXMono(11)).foregroundColor(sifXSoluk).lineLimit(1)
+                Spacer()
+                Text(k.skt.isEmpty ? "AA/YY" : k.skt).font(sifXMono(12, .bold)).foregroundColor(sifXYazi)
+            }
+        }
+        .padding(16)
+        .background(SifXKesik(kesim: 18).fill(LinearGradient(colors: [accent.opacity(0.28), Color(hex: "0A0D12")], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .overlay(SifXKesik(kesim: 18).stroke(accent.opacity(0.85), lineWidth: 1.2))
+        .shadow(color: accent.opacity(0.4), radius: 12)
+        .contentShape(SifXKesik(kesim: 18))
     }
 }
 
@@ -147,11 +263,10 @@ struct SifXView: View {
     @State private var acik = false
     @State private var mesaj = ""
     @State private var sorgu = false
-    @State private var yenidenSor = false
 
     var body: some View {
         ZStack {
-            sifXBg.ignoresSafeArea()
+            SifXArka()
             if acik {
                 SifXIcerik(kilitle: { kilitle() })
             } else {
@@ -159,29 +274,27 @@ struct SifXView: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .onChange(of: active) { a in
-            if a { ac() } else { kilitle() }
-        }
         .onChange(of: phase) { p in
-            if p == .background {
-                yenidenSor = active
-                kilitle()
-            } else if p == .active && yenidenSor {
-                yenidenSor = false
-                if active && !acik { ac() }
-            }
+            if p == .background { kilitle() }
         }
     }
 
     private var kilitEkrani: some View {
-        let accent = Color(hex: accentHex)
-        return VStack(spacing: 16) {
-            Image(systemName: "lock.fill").font(.system(size: 34)).foregroundColor(accent)
-            Text("ŞİFRELER").font(sifXMono(18, .bold)).kerning(3).foregroundColor(sifXYazi)
-            if !mesaj.isEmpty {
-                Text(mesaj).font(sifXMono(12)).foregroundColor(sifXSoluk).multilineTextAlignment(.center)
+        let accent = sifXNeon(accentHex)
+        return VStack(spacing: 18) {
+            ZStack {
+                SifXKesik(kesim: 22).fill(accent.opacity(0.08)).frame(width: 110, height: 110)
+                SifXKesik(kesim: 22).stroke(accent, lineWidth: 1.5).frame(width: 110, height: 110)
+                Image(systemName: "lock.fill").font(.system(size: 42)).foregroundColor(accent)
             }
-            SifXDugme(t: "AÇ", dolu: true) { ac() }.frame(width: 160)
+            .shadow(color: accent.opacity(0.6), radius: 18)
+            Text("ŞİFRELER").font(sifXMono(22, .bold)).kerning(4).foregroundColor(sifXYazi)
+                .shadow(color: accent.opacity(0.8), radius: 8)
+            Text("Kilitli. Açmak için butona bas.").font(sifXMono(12)).foregroundColor(sifXSoluk)
+            if !mesaj.isEmpty {
+                Text(mesaj).font(sifXMono(12)).foregroundColor(Color(hex: "E5484D")).multilineTextAlignment(.center)
+            }
+            SifXDugme(t: "KİLİDİ AÇ", dolu: true) { ac() }.frame(width: 210)
         }
         .padding(24)
     }
@@ -221,22 +334,16 @@ struct SifXIcerik: View {
     @State private var sayfa: SifXSayfa? = nil
 
     var body: some View {
-        let accent = Color(hex: accentHex)
+        let accent = sifXNeon(accentHex)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("ŞİFRELER").font(sifXMono(18, .bold)).kerning(3).foregroundColor(sifXYazi)
-                    Spacer()
-                    Button { kilitle() } label: {
-                        Image(systemName: "lock.fill").foregroundColor(accent).padding(6)
-                    }.buttonStyle(.plain)
-                }
+            VStack(alignment: .leading, spacing: 18) {
+                ustBaslik(accent)
                 if let h = store.hata {
                     Text(h).font(sifXMono(11)).foregroundColor(Color(hex: "E5484D"))
                 }
                 guclendirKart(accent)
                 sekmeBar(accent)
-                aramaAlani
+                aramaAlani(accent)
                 if sekme == 0 { hesapListesi(accent) } else { kartListesi(accent) }
                 SifXDugme(t: sekme == 0 ? "+ HESAP EKLE" : "+ KART EKLE", dolu: true) {
                     if sekme == 0 { sayfa = SifXSayfa.hesap(SifXHesap()) }
@@ -244,30 +351,65 @@ struct SifXIcerik: View {
                 }
             }
             .padding(16)
+            .padding(.bottom, 20)
         }
         .sheet(item: $sayfa) { s in sayfaIcerik(s) }
         .sifXToastKatman()
     }
 
+    private func ustBaslik(_ accent: Color) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("ŞİFRELER").font(sifXMono(22, .bold)).kerning(4).foregroundColor(sifXYazi)
+                    .shadow(color: accent.opacity(0.8), radius: 8)
+                Text("\(store.hesaplar.count) HESAP · \(store.kartlar.count) KART")
+                    .font(sifXMono(10, .bold)).kerning(1).foregroundColor(accent)
+            }
+            Spacer()
+            Button { kilitle() } label: {
+                ZStack {
+                    SifXKesik(kesim: 8).fill(accent.opacity(0.08))
+                    SifXKesik(kesim: 8).stroke(accent, lineWidth: 1)
+                    Image(systemName: "lock.fill").foregroundColor(accent)
+                }
+                .frame(width: 42, height: 42)
+                .shadow(color: accent.opacity(0.5), radius: 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     // Şifre güçlendir
+    private func uret() {
+        if girdi.isEmpty {
+            secenekler = [SifXSecenek(baslik: "RASTGELE", aciklama: "Şifre yazmadığın için sadece rastgele üretildi.", deger: SifXUret.rastgele(uzunluk: 24))]
+            SifXToast.shared.goster("Şifre yazmadın, rastgele üretildi")
+        } else {
+            secenekler = SifXUret.guclendir(girdi)
+            SifXToast.shared.goster("3 seçenek hazır")
+        }
+        Haptics.light()
+    }
+
     private func guclendirKart(_ accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("ŞİFRE GÜÇLENDİR").font(sifXMono(12, .bold)).kerning(1).foregroundColor(accent)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("ŞİFRE GÜÇLENDİR").font(sifXMono(12, .bold)).kerning(2).foregroundColor(accent)
+                .shadow(color: accent.opacity(0.7), radius: 5)
             SifXAlan(baslik: "Şifreni yaz", metin: $girdi, ipucu: "güçlendirilecek şifre", monoYazi: true, gizlenebilir: true)
             if !girdi.isEmpty { SifXGucBar(sifre: girdi) }
-            SifXDugme(t: "3 SEÇENEK ÜRET") {
-                secenekler = SifXUret.guclendir(girdi)
-                Haptics.light()
-            }
+            SifXDugme(t: "3 SEÇENEK ÜRET", dolu: true) { uret() }
             ForEach(secenekler) { s in secenekSatiri(s, accent) }
         }
-        .sifXKutu()
+        .sifXKutu(accent)
     }
 
     private func secenekSatiri(_ s: SifXSecenek, _ accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(s.baslik).font(sifXMono(11, .bold)).foregroundColor(sifXYazi)
-            Text(s.deger).font(sifXMono(14)).foregroundColor(accent).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(s.baslik).font(sifXMono(11, .bold)).kerning(1).foregroundColor(sifXYazi)
+            Text(s.deger).font(sifXMono(14, .bold)).foregroundColor(accent)
+                .shadow(color: accent.opacity(0.45), radius: 4)
+                .fixedSize(horizontal: false, vertical: true)
             SifXGucBar(sifre: s.deger)
             Text(s.aciklama).font(sifXMono(10)).foregroundColor(sifXSoluk).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -275,38 +417,44 @@ struct SifXIcerik: View {
                 SifXDugme(t: "HESABA EKLE") { sayfa = SifXSayfa.hesap(SifXHesap(sifre: s.deger)) }
             }
         }
-        .padding(10)
-        .background(sifXBg)
-        .overlay(Rectangle().stroke(sifXCizgi, lineWidth: 1))
+        .padding(12)
+        .background(SifXKesik(kesim: 10).fill(sifXBg))
+        .overlay(SifXKesik(kesim: 10).stroke(accent.opacity(0.35), lineWidth: 1))
     }
 
     private func sekmeBar(_ accent: Color) -> some View {
-        HStack(spacing: 0) {
-            sekmeDugme("HESAPLAR (\(store.hesaplar.count))", 0, accent)
-            sekmeDugme("KARTLAR (\(store.kartlar.count))", 1, accent)
+        HStack(spacing: 10) {
+            sekmeDugme("HESAPLAR", store.hesaplar.count, 0, accent)
+            sekmeDugme("KARTLAR", store.kartlar.count, 1, accent)
         }
     }
 
-    private func sekmeDugme(_ t: String, _ i: Int, _ accent: Color) -> some View {
-        Button { sekme = i; Haptics.light() } label: {
-            VStack(spacing: 6) {
-                Text(t).font(sifXMono(12, .bold)).foregroundColor(sekme == i ? accent : sifXSoluk)
-                Rectangle().fill(sekme == i ? accent : sifXCizgi).frame(height: 2)
-            }
-            .frame(maxWidth: .infinity)
+    private func sekmeDugme(_ t: String, _ n: Int, _ i: Int, _ accent: Color) -> some View {
+        let sec = sekme == i
+        return Button { sekme = i; Haptics.light() } label: {
+            Text("\(t) · \(n)")
+                .font(sifXMono(12, .bold)).kerning(1)
+                .foregroundColor(sec ? Color(hex: "05070A") : accent)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(SifXKesik(kesim: 8).fill(sec ? accent : accent.opacity(0.06)))
+                .overlay(SifXKesik(kesim: 8).stroke(accent.opacity(sec ? 1 : 0.4), lineWidth: 1))
+                .contentShape(SifXKesik(kesim: 8))
+                .shadow(color: accent.opacity(sec ? 0.55 : 0), radius: 8)
         }
         .buttonStyle(.plain)
     }
 
-    private var aramaAlani: some View {
+    private func aramaAlani(_ accent: Color) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundColor(sifXSoluk)
+            Image(systemName: "magnifyingglass").foregroundColor(accent)
             TextField("ara", text: $ara)
                 .font(sifXMono(14)).foregroundColor(sifXYazi)
                 .disableAutocorrection(true).autocapitalization(.none)
         }
-        .padding(10).background(sifXBg)
-        .overlay(Rectangle().stroke(sifXCizgi, lineWidth: 1))
+        .padding(12)
+        .background(SifXKesik(kesim: 8).fill(sifXBg))
+        .overlay(SifXKesik(kesim: 8).stroke(accent.opacity(0.35), lineWidth: 1))
     }
 
     // Hesaplar
@@ -324,7 +472,7 @@ struct SifXIcerik: View {
     }
 
     private func hesapListesi(_ accent: Color) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             if filtreliHesaplar.isEmpty {
                 Text("Kayıt yok.").font(sifXMono(12)).foregroundColor(sifXSoluk)
             }
@@ -333,7 +481,14 @@ struct SifXIcerik: View {
     }
 
     private func hesapSatiri(_ h: SifXHesap, _ accent: Color) -> some View {
-        HStack(spacing: 10) {
+        let harf = String(h.platform.prefix(1)).uppercased()
+        return HStack(spacing: 12) {
+            ZStack {
+                SifXKesik(kesim: 8).fill(accent.opacity(0.12))
+                SifXKesik(kesim: 8).stroke(accent.opacity(0.8), lineWidth: 1)
+                Text(harf.isEmpty ? "?" : harf).font(sifXMono(18, .bold)).foregroundColor(accent)
+            }
+            .frame(width: 42, height: 42)
             VStack(alignment: .leading, spacing: 3) {
                 Text(h.platform.isEmpty ? "(adsız)" : h.platform).font(sifXMono(14, .bold)).foregroundColor(sifXYazi)
                 if !h.kullanici.isEmpty { Text(h.kullanici).font(sifXMono(12)).foregroundColor(sifXSoluk) }
@@ -347,11 +502,11 @@ struct SifXIcerik: View {
                 }.buttonStyle(.plain)
             }
         }
-        .padding(.vertical, 10).padding(.trailing, 6).padding(.leading, 14)
-        .background(sifXPanelRenk)
-        .overlay(Rectangle().stroke(sifXCizgi, lineWidth: 1))
-        .overlay(Rectangle().fill(accent).frame(width: 3), alignment: .leading)
-        .contentShape(Rectangle())
+        .padding(12)
+        .background(SifXKesik(kesim: 12).fill(sifXPanelRenk))
+        .overlay(SifXKesik(kesim: 12).stroke(accent.opacity(0.4), lineWidth: 1))
+        .shadow(color: accent.opacity(0.12), radius: 6)
+        .contentShape(SifXKesik(kesim: 12))
         .onTapGesture { sayfa = SifXSayfa.hesap(h) }
     }
 
@@ -369,36 +524,15 @@ struct SifXIcerik: View {
     }
 
     private func kartListesi(_ accent: Color) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 14) {
             if filtreliKartlar.isEmpty {
                 Text("Kayıt yok.").font(sifXMono(12)).foregroundColor(sifXSoluk)
             }
-            ForEach(filtreliKartlar) { k in kartSatiri(k, accent) }
-        }
-    }
-
-    private func kartSatiri(_ k: SifXKart, _ accent: Color) -> some View {
-        let baslik = k.ad.isEmpty ? (k.banka.isEmpty ? "Kart" : k.banka) : k.ad
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(baslik).font(sifXMono(14, .bold)).foregroundColor(sifXYazi)
-                Text(SifXFmt.maske(k.numara)).font(sifXMono(12)).foregroundColor(sifXSoluk)
-                if !k.skt.isEmpty { Text("SKT " + k.skt).font(sifXMono(10)).foregroundColor(accent) }
-            }
-            Spacer()
-            if k.favori { Image(systemName: "star.fill").font(.system(size: 12)).foregroundColor(accent) }
-            if !k.numara.isEmpty {
-                Button { SifXPano.kopyala(SifXFmt.rakamlar(k.numara)) } label: {
-                    Image(systemName: "creditcard.fill").foregroundColor(accent).padding(8)
-                }.buttonStyle(.plain)
+            ForEach(filtreliKartlar) { k in
+                SifXKartGorsel(k: k, accent: accent, kopya: true)
+                    .onTapGesture { sayfa = SifXSayfa.kart(k) }
             }
         }
-        .padding(.vertical, 10).padding(.trailing, 6).padding(.leading, 14)
-        .background(sifXPanelRenk)
-        .overlay(Rectangle().stroke(sifXCizgi, lineWidth: 1))
-        .overlay(Rectangle().fill(accent).frame(width: 3), alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { sayfa = SifXSayfa.kart(k) }
     }
 
     @ViewBuilder private func sayfaIcerik(_ s: SifXSayfa) -> some View {
@@ -427,6 +561,7 @@ struct SifXHesapForm: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @State private var silOnay = false
     @State private var uzunluk = 20
+    @State private var uretilen = ""
 
     init(h: SifXHesap, yeni: Bool, kaydet: @escaping (SifXHesap) -> Void, sil: @escaping () -> Void) {
         _h = State(initialValue: h)
@@ -436,41 +571,46 @@ struct SifXHesapForm: View {
     }
 
     var body: some View {
-        let accent = Color(hex: accentHex)
+        let accent = sifXNeon(accentHex)
         let gecerli = !h.platform.trimmingCharacters(in: .whitespaces).isEmpty
         ZStack {
-            sifXBg.ignoresSafeArea()
+            SifXArka()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Button { pm.wrappedValue.dismiss() } label: {
-                            Text("İPTAL").font(sifXMono(12, .bold)).foregroundColor(sifXSoluk)
-                        }.buttonStyle(.plain)
-                        Spacer()
-                        Text(yeni ? "YENİ HESAP" : "HESAP").font(sifXMono(13, .bold)).kerning(2).foregroundColor(sifXYazi)
-                        Spacer()
-                        Button {
-                            var x = h
-                            x.tarih = Date()
-                            kaydet(x)
-                            Haptics.success()
-                            pm.wrappedValue.dismiss()
-                        } label: {
-                            Text("KAYDET").font(sifXMono(12, .bold)).foregroundColor(accent)
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(gecerli ? 1 : 0.35)
-                        .disabled(!gecerli)
-                    }
+                    SifXUstBar(baslik: yeni ? "YENİ HESAP" : "HESAP", aktif: gecerli,
+                               iptal: { pm.wrappedValue.dismiss() },
+                               kaydet: {
+                                   var x = h
+                                   x.tarih = Date()
+                                   kaydet(x)
+                                   Haptics.success()
+                                   pm.wrappedValue.dismiss()
+                               })
                     SifXAlan(baslik: "Platform", metin: $h.platform, ipucu: "örn: Instagram")
                     SifXAlan(baslik: "Kullanıcı adı / e-posta", metin: $h.kullanici, ipucu: "kullanıcı adı", kopya: true)
                     SifXAlan(baslik: "Şifre", metin: $h.sifre, ipucu: "şifre", monoYazi: true, gizlenebilir: true, kopya: true)
                     SifXGucBar(sifre: h.sifre)
-                    HStack(spacing: 10) {
-                        SifXDugme(t: "ÜRET") { h.sifre = SifXUret.rastgele(uzunluk: uzunluk); Haptics.light() }
+                    HStack(spacing: 12) {
+                        SifXDugme(t: "ŞİFRE ÜRET", dolu: true) {
+                            let p = SifXUret.rastgele(uzunluk: uzunluk)
+                            h.sifre = p
+                            uretilen = p
+                            Haptics.light()
+                            SifXToast.shared.goster("Şifre üretildi ve forma yazıldı")
+                        }
                         Stepper(value: $uzunluk, in: 8...64) {
                             Text("UZUNLUK \(uzunluk)").font(sifXMono(11, .bold)).foregroundColor(sifXSoluk)
                         }
+                    }
+                    if !uretilen.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("ÜRETİLEN ŞİFRE").font(sifXMono(10, .bold)).kerning(1).foregroundColor(sifXSoluk)
+                            Text(uretilen).font(sifXMono(16, .bold)).foregroundColor(accent)
+                                .shadow(color: accent.opacity(0.5), radius: 4)
+                                .fixedSize(horizontal: false, vertical: true)
+                            SifXDugme(t: "KOPYALA") { SifXPano.kopyala(uretilen) }
+                        }
+                        .sifXKutu(accent)
                     }
                     SifXAlan(baslik: "Site adresi", metin: $h.site, ipucu: "https://", klavye: .URL)
                     SifXAlan(baslik: "Etiket", metin: $h.etiket, ipucu: "örn: sosyal, oyun")
@@ -519,36 +659,26 @@ struct SifXKartForm: View {
     }
 
     var body: some View {
-        let accent = Color(hex: accentHex)
+        let accent = sifXNeon(accentHex)
         let gecerli = !k.ad.trimmingCharacters(in: .whitespaces).isEmpty || !SifXFmt.rakamlar(k.numara).isEmpty
         let noBag = Binding<String>(get: { k.numara }, set: { k.numara = SifXFmt.grupla($0) })
         let sktBag = Binding<String>(get: { k.skt }, set: { k.skt = SifXFmt.sktBicim($0) })
         let cvvBag = Binding<String>(get: { k.cvv }, set: { k.cvv = SifXFmt.cvvBicim($0) })
         let hane = SifXFmt.rakamlar(k.numara).count
         ZStack {
-            sifXBg.ignoresSafeArea()
+            SifXArka()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Button { pm.wrappedValue.dismiss() } label: {
-                            Text("İPTAL").font(sifXMono(12, .bold)).foregroundColor(sifXSoluk)
-                        }.buttonStyle(.plain)
-                        Spacer()
-                        Text(yeni ? "YENİ KART" : "KART").font(sifXMono(13, .bold)).kerning(2).foregroundColor(sifXYazi)
-                        Spacer()
-                        Button {
-                            var x = k
-                            x.tarih = Date()
-                            kaydet(x)
-                            Haptics.success()
-                            pm.wrappedValue.dismiss()
-                        } label: {
-                            Text("KAYDET").font(sifXMono(12, .bold)).foregroundColor(accent)
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(gecerli ? 1 : 0.35)
-                        .disabled(!gecerli)
-                    }
+                    SifXUstBar(baslik: yeni ? "YENİ KART" : "KART", aktif: gecerli,
+                               iptal: { pm.wrappedValue.dismiss() },
+                               kaydet: {
+                                   var x = k
+                                   x.tarih = Date()
+                                   kaydet(x)
+                                   Haptics.success()
+                                   pm.wrappedValue.dismiss()
+                               })
+                    SifXKartGorsel(k: k, accent: accent)
                     SifXAlan(baslik: "Kart adı", metin: $k.ad, ipucu: "örn: Maaş kartı")
                     SifXAlan(baslik: "Kart sahibi", metin: $k.sahip, ipucu: "kartın üzerindeki isim", kopya: true)
                     SifXAlan(baslik: "Kart numarası", metin: noBag, ipucu: "0000 0000 0000 0000", klavye: .numberPad, monoYazi: true, kopya: true)
