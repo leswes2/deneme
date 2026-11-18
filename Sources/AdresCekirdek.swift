@@ -39,7 +39,7 @@ struct ADKart: Identifiable {
     }
 }
 
-// MARK: - Yer modeli (Nominatim sonucu)
+// MARK: - Yer modeli (Nominatim / Photon / Overpass sonucu)
 
 struct ADYer: Identifiable {
     let id: String
@@ -58,6 +58,8 @@ struct ADYer: Identifiable {
     let ek: [String: String]
     let bbox: [Double]?   // güney, kuzey, batı, doğu
     var mesafeKm: Double? = nil
+    var puan: Double = 0
+    var kaynak: String = "Nominatim"
 
     static func sozluk(_ v: Any?) -> [String: String] {
         guard let m = v as? [String: Any] else { return [:] }
@@ -106,12 +108,23 @@ struct ADYer: Identifiable {
         if adres["house_number"] != nil { return false }
         if sinif == "place" && (tur == "house" || tur == "isolated_dwelling") { return false }
         let izinli: Set<String> = ["place", "boundary", "highway", "landuse", "natural",
-                                   "leisure", "railway", "public_transport", "waterway", "man_made"]
+                                   "leisure", "railway", "public_transport", "waterway",
+                                   "man_made", "aeroway"]
         if izinli.contains(sinif) { return true }
         if sinif == "amenity" {
             let k: Set<String> = ["school", "kindergarten", "college", "university", "hospital",
                                   "place_of_worship", "police", "fire_station", "townhall",
-                                  "library", "bus_station", "community_centre", "courthouse"]
+                                  "library", "bus_station", "community_centre", "courthouse",
+                                  "marketplace", "ferry_terminal", "post_office"]
+            return k.contains(tur)
+        }
+        if sinif == "tourism" {
+            let k: Set<String> = ["attraction", "museum", "viewpoint", "zoo"]
+            return k.contains(tur)
+        }
+        if sinif == "historic" {
+            let k: Set<String> = ["monument", "memorial", "castle", "ruins", "archaeological_site",
+                                  "fort", "city_gate", "tomb", "battlefield"]
             return k.contains(tur)
         }
         if sinif == "building" {
@@ -360,32 +373,214 @@ enum ADHesap {
         return isaret + String(format: "%02ld:%02ld", a / 3600, (a % 3600) / 60)
     }
 
+    // MARK: Metin normalizasyonu ve eşleşme
+
+    // Türkçe harfleri ASCII'ye indirger: "İnönü Mah." -> "inonu mah"
+    static func normalize(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: "İ", with: "i")
+            .replacingOccurrences(of: "I", with: "i")
+            .replacingOccurrences(of: "ı", with: "i")
+        t = t.lowercased()
+        t = t.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        var out = ""
+        var oncekiBosluk = true
+        for ch in t {
+            if ch.isLetter || ch.isNumber {
+                out.append(ch)
+                oncekiBosluk = false
+            } else if !oncekiBosluk {
+                out.append(" ")
+                oncekiBosluk = true
+            }
+        }
+        return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    static let soyEkleri: Set<String> = [
+        "mahallesi", "mahalle", "mah", "mh",
+        "sokak", "sokagi", "sk", "sok",
+        "caddesi", "cadde", "cd", "cad",
+        "bulvari", "bulvar", "blv", "bulv", "bul",
+        "ilcesi", "ili"
+    ]
+
+    // Mahalle/sokak/cadde sözcükleri atılmış, ayırt edici sözcükler
+    static func cekirdekTokenlar(_ s: String) -> [String] {
+        let parcalar = normalize(s).split(separator: " ").map { String($0) }
+        return parcalar.filter { !soyEkleri.contains($0) }
+    }
+
+    private static func bigramlar(_ s: String) -> [String: Int] {
+        let a = Array(s)
+        var m: [String: Int] = [:]
+        if a.count < 2 {
+            if !s.isEmpty { m[s] = 1 }
+            return m
+        }
+        for i in 0..<(a.count - 1) {
+            let g = String(a[i...(i + 1)])
+            m[g, default: 0] += 1
+        }
+        return m
+    }
+
+    // 0...1 arası ad benzerliği (Dice katsayısı + içerme)
+    static func benzerlik(_ a: String, _ b: String) -> Double {
+        let x = normalize(a)
+        let y = normalize(b)
+        if x.isEmpty || y.isEmpty { return 0 }
+        if x == y { return 1 }
+        let bx = bigramlar(x)
+        let by = bigramlar(y)
+        var ortak = 0
+        for (k, v) in bx {
+            if let w = by[k] { ortak += min(v, w) }
+        }
+        let toplam = bx.values.reduce(0, +) + by.values.reduce(0, +)
+        var d = toplam == 0 ? 0.0 : Double(2 * ortak) / Double(toplam)
+        if y.contains(x) || x.contains(y) { d = max(d, 0.85) }
+        return d
+    }
+
+    // 0...100 arası eşleşme puanı
+    static func puanla(_ y: ADYer, sorgu: String, bolge: ADYer?) -> Double {
+        let cek = cekirdekTokenlar(sorgu)
+        let hedef = normalize(y.ad + " " + y.tamAdres)
+        var kapsam = 0.0
+        if !cek.isEmpty {
+            var bulunan = 0
+            for t in cek where hedef.contains(t) { bulunan += 1 }
+            kapsam = Double(bulunan) / Double(cek.count)
+        }
+        let adBenz = benzerlik(sorgu, y.ad)
+        var cekBenz = adBenz
+        if !cek.isEmpty {
+            cekBenz = benzerlik(cek.joined(separator: " "), cekirdekTokenlar(y.ad).joined(separator: " "))
+        }
+        var yakin = 0.0
+        if let b = bolge {
+            let d = haversineKm(b.lat, b.lon, y.lat, y.lon)
+            var alan = 100.0
+            if let bb = b.bbox { alan = bboxAlanKm2(bb) }
+            let yaricap = max(2.0, sqrt(max(alan, 1.0)))
+            yakin = max(0.0, 1.0 - d / (yaricap * 1.5))
+        }
+        let onem = min(max(y.onem, 0.0), 1.0)
+        let ham = 45.0 * max(adBenz, cekBenz) + 25.0 * kapsam + 15.0 * yakin + 15.0 * onem
+        return (ham * 10.0).rounded() / 10.0
+    }
+
+    // Aynı adlı ve yakın kopyaları birleştirir, puanı yüksek olan kalır
+    static func tekillestir(_ liste: [ADYer]) -> [ADYer] {
+        let sirali = liste.sorted { $0.puan > $1.puan }
+        var out: [ADYer] = []
+        for y in sirali {
+            let n = normalize(y.ad)
+            var kopya = false
+            for o in out {
+                if o.id == y.id {
+                    kopya = true
+                    break
+                }
+                if o.sinif == y.sinif && normalize(o.ad) == n
+                    && haversineKm(o.lat, o.lon, y.lat, y.lon) < 0.25 {
+                    kopya = true
+                    break
+                }
+            }
+            if !kopya { out.append(y) }
+        }
+        return out
+    }
+
+    // Overpass için Türkçe harf farkına dayanıklı regex deseni (girdi: normalize edilmiş sözcükler)
+    static func regexDeseni(_ tokenlar: [String]) -> String {
+        let parcalar: [String] = tokenlar.map { (t: String) -> String in
+            var p = ""
+            for ch in t {
+                switch ch {
+                case "i": p += "[iıİI]"
+                case "s": p += "[sşSŞ]"
+                case "g": p += "[gğGĞ]"
+                case "u": p += "[uüUÜ]"
+                case "o": p += "[oöOÖ]"
+                case "c": p += "[cçCÇ]"
+                default: p.append(ch)
+                }
+            }
+            return p
+        }
+        return parcalar.joined(separator: ".{0,4}")
+    }
+
+    // Sorguda sokak/cadde/bulvar varsa, mahalle kısmı olmadan yol adını döndürür
+    static func yolAdayi(_ ham: String) -> String? {
+        for s in varyantlar(ham) {
+            let n = normalize(s).split(separator: " ").map { String($0) }
+            let yolVar = n.contains("sokak") || n.contains("caddesi") || n.contains("bulvari")
+            let mahVar = n.contains("mahallesi") || n.contains("mahalle")
+            if yolVar && !mahVar { return s }
+        }
+        return nil
+    }
+
     // "İnönü Mah. 410. Sk." gibi yazımlar için arama varyantları
     static func varyantlar(_ ham: String) -> [String] {
         let temiz = ham.trimmingCharacters(in: .whitespacesAndNewlines)
         if temiz.isEmpty { return [] }
-        let tr = Locale(identifier: "tr_TR")
-        let kisaltma: [(String, String)] = [
-            ("mah.", "Mahallesi"), ("mah", "Mahallesi"),
-            ("sk.", "Sokak"), ("sok.", "Sokak"), ("sk", "Sokak"), ("sok", "Sokak"),
-            ("cd.", "Caddesi"), ("cad.", "Caddesi"), ("cd", "Caddesi"), ("cad", "Caddesi"),
-            ("bulv.", "Bulvarı"), ("blv.", "Bulvarı"), ("blv", "Bulvarı")
+        let kisaltma: [String: String] = [
+            "mah": "Mahallesi", "mh": "Mahallesi", "mahalle": "Mahallesi", "mahallesi": "Mahallesi",
+            "sk": "Sokak", "sok": "Sokak", "sokak": "Sokak", "sokagi": "Sokak",
+            "cd": "Caddesi", "cad": "Caddesi", "cadde": "Caddesi", "caddesi": "Caddesi",
+            "blv": "Bulvarı", "bulv": "Bulvarı", "bul": "Bulvarı", "bulvar": "Bulvarı", "bulvari": "Bulvarı"
         ]
-        let parcalar = temiz.split(separator: " ").map { String($0) }
-        let genis: [String] = parcalar.map { (p: String) -> String in
-            let k = p.lowercased(with: tr)
-            for (a, b) in kisaltma where k == a { return b }
-            return p
+        let yolSozcukleri: Set<String> = ["Sokak", "Caddesi", "Bulvarı"]
+        var duz = temiz
+        for c in [".", ",", ";", ":", "(", ")", "/"] {
+            duz = duz.replacingOccurrences(of: c, with: " ")
         }
-        var liste: [String] = [temiz, genis.joined(separator: " ")]
-        let noktasiz: [String] = genis.map { (p: String) -> String in
-            if p.hasSuffix("."), Int(p.dropLast()) != nil { return String(p.dropLast()) }
-            return p
+        let parcalar = duz.split(separator: " ").map { String($0) }
+        var tokenlar: [String] = []
+        var i = 0
+        while i < parcalar.count {
+            if normalize(parcalar[i]) == "no" {
+                i += 1
+                if i < parcalar.count, Int(parcalar[i]) != nil { i += 1 }
+                continue
+            }
+            tokenlar.append(parcalar[i])
+            i += 1
         }
-        liste.append(noktasiz.joined(separator: " "))
-        let soy: Set<String> = ["mahallesi", "mahalle", "sokak", "sokağı", "caddesi", "cadde", "bulvarı", "bulvar"]
-        let cekirdek = noktasiz.filter { !soy.contains($0.lowercased(with: tr)) }
-        if !cekirdek.isEmpty { liste.append(cekirdek.joined(separator: " ")) }
+        if tokenlar.isEmpty { return [temiz] }
+        let genis: [String] = tokenlar.map { (p: String) -> String in
+            kisaltma[normalize(p)] ?? p
+        }
+        var noktali: [String] = []
+        for (j, p) in genis.enumerated() {
+            if Int(p) != nil, j + 1 < genis.count, yolSozcukleri.contains(genis[j + 1]) {
+                noktali.append(p + ".")
+            } else {
+                noktali.append(p)
+            }
+        }
+        var liste: [String] = []
+        liste.append(temiz)
+        liste.append(noktali.joined(separator: " "))
+        if let m = genis.firstIndex(of: "Mahallesi"), m + 1 < genis.count {
+            let mah = genis[0...m].joined(separator: " ")
+            let yol = noktali[(m + 1)...].joined(separator: " ")
+            liste.append(yol + ", " + mah)
+            liste.append(yol)
+            liste.append(mah)
+        }
+        let atilacak: Set<String> = ["Mahallesi", "Sokak", "Caddesi", "Bulvarı"]
+        let sade = genis.filter { !atilacak.contains($0) }
+        if !sade.isEmpty { liste.append(sade.joined(separator: " ")) }
+        liste.append(genis.joined(separator: " "))
+        let ascii = noktali.joined(separator: " ")
+            .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: "ı", with: "i")
+        liste.append(ascii)
         var gorulen = Set<String>()
         var out: [String] = []
         for s in liste where !s.isEmpty && !gorulen.contains(s) {
