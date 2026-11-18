@@ -5,6 +5,30 @@ enum BNKind { case text, shape, image }
 enum BNShapeKind { case rect, circle, line }
 enum BNBgKind { case solid, gradient, photo }
 
+enum BNBlend: Int, CaseIterable {
+    case normal, overlay, screen, multiply, plusLighter
+
+    var name: String {
+        switch self {
+        case .normal: return "Normal"
+        case .overlay: return "Overlay"
+        case .screen: return "Screen"
+        case .multiply: return "Multiply"
+        case .plusLighter: return "Parlat"
+        }
+    }
+
+    var mode: BlendMode {
+        switch self {
+        case .normal: return .normal
+        case .overlay: return .overlay
+        case .screen: return .screen
+        case .multiply: return .multiply
+        case .plusLighter: return .plusLighter
+        }
+    }
+}
+
 enum BNFonts {
     static let names = ["Sistem Kalın", "Avenir Heavy", "Futura Dar", "Impact", "Georgia Kalın", "Courier Kalın", "Marker Felt", "Copperplate"]
     static let ps = ["", "AvenirNext-Heavy", "Futura-CondensedExtraBold", "Impact", "Georgia-Bold", "Courier-Bold", "MarkerFelt-Wide", "Copperplate-Bold"]
@@ -23,6 +47,15 @@ extension View {
             .shadow(color: c, radius: CGFloat(g * 0.35))
             .shadow(color: c, radius: CGFloat(g * 0.7))
             .shadow(color: c, radius: CGFloat(g))
+    }
+
+    @ViewBuilder
+    func bnDropShadow(_ on: Bool, _ c: Color, _ blur: Double, _ x: Double, _ y: Double) -> some View {
+        if on {
+            self.shadow(color: c, radius: CGFloat(blur), x: CGFloat(x), y: CGFloat(y))
+        } else {
+            self
+        }
     }
 }
 
@@ -47,6 +80,15 @@ struct BNLayer: Identifiable {
     var lineWidth: Double = 8
     var filled = false
     var image: UIImage? = nil
+    var locked = false
+    var outlineWidth: Double = 0
+    var outlineColor: Color = .black
+    var shadowOn = false
+    var shadowColor: Color = .black
+    var shadowBlur: Double = 20
+    var shadowX: Double = 10
+    var shadowY: Double = 10
+    var blend: BNBlend = .normal
 }
 
 struct BNPreset: Identifiable {
@@ -68,6 +110,11 @@ struct BNPreset: Identifiable {
     ]
 }
 
+struct BNSnap {
+    var layers: [BNLayer]
+    var selected: UUID?
+}
+
 final class BNDoc: ObservableObject {
     @Published var size = CGSize(width: 1280, height: 720)
     @Published var bgKind: BNBgKind = .gradient
@@ -78,13 +125,60 @@ final class BNDoc: ObservableObject {
     @Published var bgBlur: Double = 0
     @Published var bgDim: Double = 0.35
     @Published var grid = false
+    @Published var transparent = false
+    @Published var vignette: Double = 0
+    @Published var scan: Double = 0
     @Published var layers: [BNLayer] = []
     @Published var selected: UUID? = nil
+    @Published var canUndo = false
+    @Published var canRedo = false
+
+    private var undoStack: [BNSnap] = []
+    private var redoStack: [BNSnap] = []
+    private var lastKey: String? = nil
+    private var lastTime = Date.distantPast
 
     init() {
         let t = BNLayer(kind: .text)
         layers = [t]
         selected = t.id
+    }
+
+    private func refreshFlags() {
+        canUndo = !undoStack.isEmpty
+        canRedo = !redoStack.isEmpty
+    }
+
+    func record(key: String? = nil) {
+        let now = Date()
+        if let k = key, k == lastKey, now.timeIntervalSince(lastTime) < 1.0 {
+            lastTime = now
+            return
+        }
+        lastKey = key
+        lastTime = now
+        undoStack.append(BNSnap(layers: layers, selected: selected))
+        if undoStack.count > 60 { undoStack.removeFirst() }
+        redoStack.removeAll()
+        refreshFlags()
+    }
+
+    func undo() {
+        guard let s = undoStack.popLast() else { return }
+        redoStack.append(BNSnap(layers: layers, selected: selected))
+        layers = s.layers
+        selected = s.selected
+        lastKey = nil
+        refreshFlags()
+    }
+
+    func redo() {
+        guard let s = redoStack.popLast() else { return }
+        undoStack.append(BNSnap(layers: layers, selected: selected))
+        layers = s.layers
+        selected = s.selected
+        lastKey = nil
+        refreshFlags()
     }
 
     func index(_ id: UUID?) -> Int? {
@@ -93,6 +187,7 @@ final class BNDoc: ObservableObject {
     }
 
     func addText() {
+        record()
         var t = BNLayer(kind: .text)
         t.text = "Yazı"
         t.fontSize = 150
@@ -105,6 +200,7 @@ final class BNDoc: ObservableObject {
     }
 
     func addShape() {
+        record()
         var s = BNLayer(kind: .shape)
         s.w = 600
         s.h = 200
@@ -117,6 +213,7 @@ final class BNDoc: ObservableObject {
     }
 
     func addImage(_ img: UIImage) {
+        record()
         var l = BNLayer(kind: .image)
         l.image = img
         l.w = Double(min(size.width * 0.6, 900))
@@ -126,14 +223,17 @@ final class BNDoc: ObservableObject {
     }
 
     func delete(_ id: UUID) {
+        record()
         layers.removeAll { $0.id == id }
         selected = layers.last?.id
     }
 
     func duplicate(_ id: UUID) {
         guard let i = index(id) else { return }
+        record()
         var c = layers[i]
         c.id = UUID()
+        c.locked = false
         c.x += 40
         c.y += 40
         layers.append(c)
@@ -142,15 +242,32 @@ final class BNDoc: ObservableObject {
 
     func toFront(_ id: UUID) {
         guard let i = index(id), i < layers.count - 1 else { return }
+        record()
         layers.swapAt(i, i + 1)
     }
 
     func toBack(_ id: UUID) {
         guard let i = index(id), i > 0 else { return }
+        record()
         layers.swapAt(i, i - 1)
     }
 
+    func moveToTop(_ id: UUID) {
+        guard let i = index(id), i < layers.count - 1 else { return }
+        record()
+        let l = layers.remove(at: i)
+        layers.append(l)
+    }
+
+    func moveToBottom(_ id: UUID) {
+        guard let i = index(id), i > 0 else { return }
+        record()
+        let l = layers.remove(at: i)
+        layers.insert(l, at: 0)
+    }
+
     func apply(_ p: BNPreset) {
+        record()
         bgKind = .gradient
         bg1 = p.bg1
         bg2 = p.bg2
@@ -181,15 +298,47 @@ struct BNGridShape: Shape {
     }
 }
 
+struct BNScanShape: Shape {
+    var step: CGFloat
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        var y: CGFloat = 0
+        while y <= rect.height {
+            p.move(to: CGPoint(x: 0, y: y))
+            p.addLine(to: CGPoint(x: rect.width, y: y))
+            y += step
+        }
+        return p
+    }
+}
+
 struct BNBackground: View {
     @ObservedObject var doc: BNDoc
 
     var body: some View {
-        ZStack {
-            bgLayer
-            if doc.grid {
-                BNGridShape(step: 80)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 2)
+        Group {
+            if doc.transparent {
+                Color.clear
+            } else {
+                ZStack {
+                    bgLayer
+                    if doc.grid {
+                        BNGridShape(step: 80)
+                            .stroke(Color.white.opacity(0.12), lineWidth: 2)
+                    }
+                    if doc.vignette > 0 {
+                        RadialGradient(
+                            gradient: Gradient(colors: [Color.clear, Color.black.opacity(doc.vignette)]),
+                            center: .center,
+                            startRadius: min(doc.size.width, doc.size.height) * 0.25,
+                            endRadius: max(doc.size.width, doc.size.height) * 0.75
+                        )
+                    }
+                    if doc.scan > 0 {
+                        BNScanShape(step: 6)
+                            .stroke(Color.black.opacity(doc.scan), lineWidth: 2)
+                    }
+                }
             }
         }
         .frame(width: doc.size.width, height: doc.size.height)
@@ -236,6 +385,7 @@ struct BNLayerView: View {
         content
             .opacity(l.opacity)
             .rotationEffect(.degrees(l.rotation))
+            .blendMode(l.blend.mode)
     }
 
     @ViewBuilder
@@ -251,20 +401,49 @@ struct BNLayerView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: CGFloat(l.w))
+                    .bnDropShadow(l.shadowOn, l.shadowColor, l.shadowBlur, l.shadowX, l.shadowY)
+            }
+        }
+    }
+
+    private func fx<V: View>(_ v: V) -> some View {
+        v
+            .bnGlow(l.glowColor, l.glow)
+            .bnDropShadow(l.shadowOn, l.shadowColor, l.shadowBlur, l.shadowX, l.shadowY)
+    }
+
+    private var styledText: Text {
+        let base = Text(l.text)
+            .font(bnFont(l.fontIdx, l.fontSize))
+            .kerning(CGFloat(l.tracking))
+        return l.italic ? base.italic() : base
+    }
+
+    private func textCopy(_ c: Color) -> some View {
+        styledText
+            .foregroundColor(c)
+            .multilineTextAlignment(.center)
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private var outlineCopies: some View {
+        if l.outlineWidth > 0 {
+            ForEach(0..<12, id: \.self) { i in
+                textCopy(l.outlineColor)
+                    .offset(x: CGFloat(l.outlineWidth) * CGFloat(cos(Double(i) * Double.pi / 6)),
+                            y: CGFloat(l.outlineWidth) * CGFloat(sin(Double(i) * Double.pi / 6)))
             }
         }
     }
 
     private var textView: some View {
-        let base = Text(l.text)
-            .font(bnFont(l.fontIdx, l.fontSize))
-            .kerning(CGFloat(l.tracking))
-        let styled = l.italic ? base.italic() : base
-        return styled
-            .foregroundColor(l.color)
-            .multilineTextAlignment(.center)
-            .fixedSize()
-            .bnGlow(l.glowColor, l.glow)
+        fx(
+            ZStack {
+                outlineCopies
+                textCopy(l.color)
+            }
+        )
     }
 
     @ViewBuilder
@@ -280,18 +459,21 @@ struct BNLayerView: View {
     private var shapeView: some View {
         switch l.shape {
         case .rect:
-            outline(RoundedRectangle(cornerRadius: 28))
-                .frame(width: CGFloat(l.w), height: CGFloat(l.h))
-                .bnGlow(l.glowColor, l.glow)
+            fx(
+                outline(RoundedRectangle(cornerRadius: 28))
+                    .frame(width: CGFloat(l.w), height: CGFloat(l.h))
+            )
         case .circle:
-            outline(Ellipse())
-                .frame(width: CGFloat(l.w), height: CGFloat(l.h))
-                .bnGlow(l.glowColor, l.glow)
+            fx(
+                outline(Ellipse())
+                    .frame(width: CGFloat(l.w), height: CGFloat(l.h))
+            )
         case .line:
-            Capsule()
-                .fill(l.color)
-                .frame(width: CGFloat(l.w), height: CGFloat(l.lineWidth))
-                .bnGlow(l.glowColor, l.glow)
+            fx(
+                Capsule()
+                    .fill(l.color)
+                    .frame(width: CGFloat(l.w), height: CGFloat(l.lineWidth))
+            )
         }
     }
 }
@@ -340,11 +522,23 @@ enum BNExport {
         host.view.layoutIfNeeded()
         let f = UIGraphicsImageRendererFormat()
         f.scale = 1
-        f.opaque = true
+        f.opaque = !doc.transparent
         let img = UIGraphicsImageRenderer(size: size, format: f).image { _ in
             host.view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
         }
         host.view.removeFromSuperview()
         return img
+    }
+
+    static func pngURL(_ img: UIImage) -> URL? {
+        guard let data = img.pngData() else { return nil }
+        let name = "banner-\(Int(Date().timeIntervalSince1970)).png"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try data.write(to: url)
+            return url
+        } catch {
+            return nil
+        }
     }
 }
