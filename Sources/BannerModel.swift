@@ -2,7 +2,58 @@ import SwiftUI
 import UIKit
 
 enum BNKind { case text, shape, image }
-enum BNShapeKind { case rect, circle, line }
+
+enum BNShapeKind: Int, CaseIterable {
+    case rect, circle, line
+    case triangle, star, heart, arrow, doubleArrow
+    case hexagon, octagon, polygon, diamond
+    case plus, cross, ring, halfCircle, arc
+    case cloud, lightning, bubble, wave, bracket
+
+    var name: String {
+        switch self {
+        case .rect: return "Dikdörtgen"
+        case .circle: return "Elips"
+        case .line: return "Çizgi"
+        case .triangle: return "Üçgen"
+        case .star: return "Yıldız"
+        case .heart: return "Kalp"
+        case .arrow: return "Ok"
+        case .doubleArrow: return "Çift ok"
+        case .hexagon: return "Altıgen"
+        case .octagon: return "Sekizgen"
+        case .polygon: return "Çokgen"
+        case .diamond: return "Elmas"
+        case .plus: return "Artı"
+        case .cross: return "Çarpı"
+        case .ring: return "Halka"
+        case .halfCircle: return "Yarım daire"
+        case .arc: return "Yay"
+        case .cloud: return "Bulut"
+        case .lightning: return "Şimşek"
+        case .bubble: return "Konuşma balonu"
+        case .wave: return "Dalga çizgisi"
+        case .bracket: return "Parantez"
+        }
+    }
+
+    // Sadece çizgi olarak çizilen (dolgusu olmayan) şekiller
+    var isOpen: Bool {
+        return self == .arc || self == .wave || self == .bracket
+    }
+
+    // Köşe yuvarlama kaydırıcısı gösterilen şekiller
+    var hasCorner: Bool {
+        switch self {
+        case .rect, .triangle, .star, .arrow, .doubleArrow, .hexagon, .octagon,
+             .polygon, .diamond, .plus, .cross, .bubble:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 enum BNBgKind { case solid, gradient, photo }
 
 enum BNBlend: Int, CaseIterable {
@@ -93,6 +144,15 @@ struct BNLayer: Identifiable {
     var hidden = false
     var gradOn = false
     var color2: Color = Color(red: 0.3, green: 0.6, blue: 1)
+    // Şekil ek alanları (Adım 1a)
+    var corner: Double = 28
+    var starPoints: Int = 5
+    var starInner: Double = 0.45
+    var polySides: Int = 6
+    var ringThick: Double = 0.25
+    var arcSweep: Double = 240
+    var waves: Int = 3
+    var plusThick: Double = 0.3
 }
 
 struct BNPreset: Identifiable {
@@ -467,33 +527,86 @@ struct BNLayerView: View {
         )
     }
 
+    private var strokeStyle: StrokeStyle {
+        return StrokeStyle(lineWidth: CGFloat(l.lineWidth), lineCap: .round, lineJoin: .round)
+    }
+
     @ViewBuilder
     private func outline<S: Shape>(_ s: S) -> some View {
         if l.filled {
             s.fill(l.color)
         } else {
-            s.stroke(l.color, lineWidth: CGFloat(l.lineWidth))
+            s.stroke(l.color, style: strokeStyle)
+        }
+    }
+
+    private func openLine<S: Shape>(_ s: S) -> some View {
+        s.stroke(l.color, style: strokeStyle)
+    }
+
+    @ViewBuilder
+    private var shapeCore: some View {
+        switch l.shape {
+        case .rect:
+            outline(RoundedRectangle(cornerRadius: CGFloat(l.corner)))
+        case .circle:
+            outline(Ellipse())
+        case .line:
+            outline(Rectangle())
+        case .triangle:
+            outline(BNPolyShape(sides: 3, corner: CGFloat(l.corner)))
+        case .star:
+            outline(BNStarShape(points: l.starPoints, inner: CGFloat(l.starInner), corner: CGFloat(l.corner)))
+        case .heart:
+            outline(BNHeartShape())
+        case .arrow:
+            outline(BNArrowShape(double: false, corner: CGFloat(l.corner)))
+        case .doubleArrow:
+            outline(BNArrowShape(double: true, corner: CGFloat(l.corner)))
+        case .hexagon:
+            outline(BNPolyShape(sides: 6, corner: CGFloat(l.corner)))
+        case .octagon:
+            outline(BNPolyShape(sides: 8, corner: CGFloat(l.corner)))
+        case .polygon:
+            outline(BNPolyShape(sides: l.polySides, corner: CGFloat(l.corner)))
+        case .diamond:
+            outline(BNPolyShape(sides: 4, corner: CGFloat(l.corner)))
+        case .plus:
+            outline(BNPlusShape(cross: false, thick: CGFloat(l.plusThick), corner: CGFloat(l.corner)))
+        case .cross:
+            outline(BNPlusShape(cross: true, thick: CGFloat(l.plusThick), corner: CGFloat(l.corner)))
+        case .ring:
+            BNRingShape(thick: CGFloat(l.ringThick))
+                .fill(l.color, style: FillStyle(eoFill: true))
+        case .halfCircle:
+            outline(BNHalfCircleShape())
+        case .arc:
+            openLine(BNArcShape(sweep: l.arcSweep))
+        case .cloud:
+            outline(BNCloudShape())
+        case .lightning:
+            outline(BNLightningShape())
+        case .bubble:
+            outline(BNBubbleShape(corner: CGFloat(l.corner)))
+        case .wave:
+            openLine(BNWaveShape(waves: l.waves))
+        case .bracket:
+            openLine(BNBracketShape())
         }
     }
 
     @ViewBuilder
     private var shapeView: some View {
-        switch l.shape {
-        case .rect:
-            fx(
-                outline(RoundedRectangle(cornerRadius: 28))
-                    .frame(width: CGFloat(l.w), height: CGFloat(l.h))
-            )
-        case .circle:
-            fx(
-                outline(Ellipse())
-                    .frame(width: CGFloat(l.w), height: CGFloat(l.h))
-            )
-        case .line:
+        if l.shape == .line {
             fx(
                 Capsule()
                     .fill(l.color)
                     .frame(width: CGFloat(l.w), height: CGFloat(l.lineWidth))
+            )
+        } else {
+            fx(
+                shapeCore
+                    .frame(width: CGFloat(l.w), height: CGFloat(l.h))
             )
         }
     }
