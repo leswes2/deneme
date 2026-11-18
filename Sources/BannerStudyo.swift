@@ -192,6 +192,23 @@ struct BNLayerEditor: View {
         }
     }
 
+    // Çizgi (kontur) ayarları görünsün mü?
+    private var strokeShown: Bool {
+        return layer.shape == .line
+            || layer.shape.isOpen
+            || layer.fillKind == .none
+            || layer.strokeOn
+    }
+
+    private var strokeLabel: String {
+        return layer.fillKind == .none ? "Renk" : "Çizgi rengi"
+    }
+
+    private var showLineWidth: Bool {
+        if layer.shape == .ring && layer.fillKind == .none { return false }
+        return strokeShown
+    }
+
     private var shapeControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -210,19 +227,64 @@ struct BNLayerEditor: View {
             }
             shapeFill
             shapeExtras
-            if layer.shape != .ring {
+            if showLineWidth {
                 bnRow("Çizgi kalınlığı", b(\.lineWidth), 2...60)
             }
-            ColorPicker("Renk", selection: b(\.color))
+            if strokeShown {
+                ColorPicker(strokeLabel, selection: b(\.color))
+            }
             ColorPicker("Parlama rengi", selection: b(\.glowColor))
             bnRow("Parlama", b(\.glow), 0...120)
         }
     }
 
+    private var threeColors: Binding<Bool> {
+        let base = b(\.fillStops)
+        return Binding(
+            get: { base.wrappedValue >= 3 },
+            set: { base.wrappedValue = $0 ? 3 : 2 }
+        )
+    }
+
     @ViewBuilder
     private var shapeFill: some View {
-        if layer.shape != .line && layer.shape != .ring && !layer.shape.isOpen {
-            Toggle("Dolgulu", isOn: b(\.filled))
+        if layer.shape != .line && !layer.shape.isOpen {
+            fillControls
+        }
+        if layer.shape != .line {
+            Toggle("Yatay çevir", isOn: b(\.flipH))
+            Toggle("Dikey çevir", isOn: b(\.flipV))
+        }
+    }
+
+    private var fillControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Dolgu").font(.caption)
+            Picker("Dolgu", selection: b(\.fillKind)) {
+                ForEach(BNFillKind.allCases, id: \.self) { k in
+                    Text(k.name).tag(k)
+                }
+            }
+            .pickerStyle(.segmented)
+            if layer.fillKind != .none {
+                fillColors
+                Toggle("Çizgi de çiz", isOn: b(\.strokeOn))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fillColors: some View {
+        ColorPicker("Dolgu rengi", selection: b(\.fillColor))
+        if layer.fillKind == .linear || layer.fillKind == .radial {
+            ColorPicker("Dolgu rengi 2", selection: b(\.fillColor2))
+            Toggle("3 renk", isOn: threeColors)
+            if layer.fillStops >= 3 {
+                ColorPicker("Dolgu rengi 3", selection: b(\.fillColor3))
+            }
+        }
+        if layer.fillKind == .linear {
+            bnRow("Dolgu açısı", b(\.fillAngle), 0...360)
         }
     }
 
