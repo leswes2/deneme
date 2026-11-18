@@ -17,6 +17,7 @@ struct MainTabs: View {
         ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Kasa", "lock.shield"),
         ("Araçlar", "wrench.and.screwdriver"), ("OSINT", "magnifyingglass.circle"),
         ("Gmail", "envelope"), ("GEOINT", "location.viewfinder"),
+        ("Şifreler", "key.fill"),
         ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -64,7 +65,8 @@ struct MainTabs: View {
             page(7) { OSINTHubView() }
             page(8) { LeswesGmailView() }
             page(9) { GeoHubSarmal() }
-            page(10) { SettingsView() }
+            page(10) { SifXView(active: tab == 10) }
+            page(11) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
