@@ -63,7 +63,7 @@ struct MainTabs: View {
             page(6) { ATAraclarView(active: tab == 6) }
             page(7) { OSINTHubView() }
             page(8) { LeswesGmailView() }
-            page(9) { KOGeoHub() }
+            page(9) { GeoHubSarmal() }
             page(10) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
