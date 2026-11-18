@@ -3,8 +3,9 @@ import UIKit
 import PhotosUI
 
 func bnRow(_ title: String, _ v: Binding<Double>, _ r: ClosedRange<Double>) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-        Text("\(title): \(Int(v.wrappedValue))").font(.caption)
+    let shown = r.upperBound <= 1.5 ? "\(Int(v.wrappedValue * 100))%" : "\(Int(v.wrappedValue))"
+    return VStack(alignment: .leading, spacing: 2) {
+        Text("\(title): \(shown)").font(.caption)
         Slider(value: v, in: r)
     }
 }
@@ -57,6 +58,7 @@ struct BNLayerEditor: View {
     private func b<T>(_ kp: WritableKeyPath<BNLayer, T>) -> Binding<T> {
         let fb = layer[keyPath: kp]
         let id = layer.id
+        let key = id.uuidString + "-" + String(kp.hashValue)
         return Binding(
             get: {
                 if let i = doc.layers.firstIndex(where: { $0.id == id }) {
@@ -66,13 +68,30 @@ struct BNLayerEditor: View {
             },
             set: { v in
                 if let i = doc.layers.firstIndex(where: { $0.id == id }) {
+                    doc.record(key: key)
                     doc.layers[i][keyPath: kp] = v
                 }
             }
         )
     }
 
+    private func center(x: Bool, y: Bool) {
+        if let i = doc.layers.firstIndex(where: { $0.id == layer.id }) {
+            doc.record()
+            if x { doc.layers[i].x = 0 }
+            if y { doc.layers[i].y = 0 }
+        }
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Kilitli (sürüklenmez, değişmez)", isOn: b(\.locked))
+            controls
+                .disabled(layer.locked)
+        }
+    }
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button(role: .destructive) { doc.delete(layer.id) } label: { Text("Sil") }
@@ -82,6 +101,20 @@ struct BNLayerEditor: View {
                 Button { doc.toFront(layer.id) } label: { Text("Öne") }
                     .buttonStyle(.bordered)
                 Button { doc.toBack(layer.id) } label: { Text("Arkaya") }
+                    .buttonStyle(.bordered)
+            }
+            HStack {
+                Button { doc.moveToTop(layer.id) } label: { Text("En üst") }
+                    .buttonStyle(.bordered)
+                Button { doc.moveToBottom(layer.id) } label: { Text("En alt") }
+                    .buttonStyle(.bordered)
+                Button { center(x: true, y: true) } label: { Text("Ortala") }
+                    .buttonStyle(.bordered)
+            }
+            HStack {
+                Button { center(x: true, y: false) } label: { Text("Yatay ortala") }
+                    .buttonStyle(.bordered)
+                Button { center(x: false, y: true) } label: { Text("Dikey ortala") }
                     .buttonStyle(.bordered)
             }
 
@@ -100,6 +133,10 @@ struct BNLayerEditor: View {
                 bnRow("Harf aralığı", b(\.tracking), -10...60)
                 Toggle("İtalik", isOn: b(\.italic))
                 ColorPicker("Yazı rengi", selection: b(\.color))
+                bnRow("Dış çizgi", b(\.outlineWidth), 0...30)
+                if layer.outlineWidth > 0 {
+                    ColorPicker("Çizgi rengi", selection: b(\.outlineColor))
+                }
                 ColorPicker("Parlama rengi", selection: b(\.glowColor))
                 bnRow("Parlama", b(\.glow), 0...120)
             case .shape:
@@ -122,15 +159,23 @@ struct BNLayerEditor: View {
                 bnRow("Genişlik", b(\.w), 50...2000)
             }
 
-            bnRow("Saydamlık %", b(\.opacity), 0.05...1)
-            bnRow("Döndür", b(\.rotation), -180...180)
-            Button {
-                if let i = doc.layers.firstIndex(where: { $0.id == layer.id }) {
-                    doc.layers[i].x = 0
-                    doc.layers[i].y = 0
+            Toggle("Gölge", isOn: b(\.shadowOn))
+            if layer.shadowOn {
+                ColorPicker("Gölge rengi", selection: b(\.shadowColor))
+                bnRow("Gölge bulanıklık", b(\.shadowBlur), 0...80)
+                bnRow("Gölge yatay", b(\.shadowX), -80...80)
+                bnRow("Gölge dikey", b(\.shadowY), -80...80)
+            }
+
+            Picker("Karışım modu", selection: b(\.blend)) {
+                ForEach(BNBlend.allCases, id: \.self) { m in
+                    Text(m.name).tag(m)
                 }
-            } label: { Text("Ortala") }
-                .buttonStyle(.bordered)
+            }
+            .pickerStyle(.menu)
+
+            bnRow("Saydamlık", b(\.opacity), 0.05...1)
+            bnRow("Döndür", b(\.rotation), -180...180)
         }
     }
 }
@@ -141,16 +186,20 @@ struct BannerStudyoView: View {
     @State private var showPicker = false
     @State private var pickBg = false
     @State private var showShare = false
-    @State private var shareImage: UIImage? = nil
+    @State private var shareItems: [Any] = []
     @State private var dragStart: CGPoint? = nil
 
     private let sizes: [(String, CGSize)] = [
         ("Yatay 16:9 (YouTube) 1280x720", CGSize(width: 1280, height: 720)),
         ("Full HD 1920x1080", CGSize(width: 1920, height: 1080)),
-        ("Geniş 3:1 (kapak) 1500x500", CGSize(width: 1500, height: 500)),
+        ("Geniş 3:1 (X başlık, kapak) 1500x500", CGSize(width: 1500, height: 500)),
         ("Kare 1:1 1080x1080", CGSize(width: 1080, height: 1080)),
         ("Dikey 4:5 1080x1350", CGSize(width: 1080, height: 1350)),
-        ("Story 9:16 1080x1920", CGSize(width: 1080, height: 1920))
+        ("Story 9:16 1080x1920", CGSize(width: 1080, height: 1920)),
+        ("YouTube kanal kapağı 2560x1440", CGSize(width: 2560, height: 1440)),
+        ("X gönderi 16:9 1600x900", CGSize(width: 1600, height: 900)),
+        ("Discord sunucu afişi 960x540", CGSize(width: 960, height: 540)),
+        ("Discord profil afişi 680x240", CGSize(width: 680, height: 240))
     ]
 
     var body: some View {
@@ -191,24 +240,38 @@ struct BannerStudyoView: View {
         }
         .background(
             Color.clear.sheet(isPresented: $showShare) {
-                if let im = shareImage {
-                    BNShareSheet(items: [im])
+                if !shareItems.isEmpty {
+                    BNShareSheet(items: shareItems)
                 }
             }
         )
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: 8) {
             Text("Banner Stüdyosu").font(.headline)
             Spacer()
+            Button { doc.undo() } label: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!doc.canUndo)
+            Button { doc.redo() } label: {
+                Image(systemName: "arrow.uturn.forward")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!doc.canRedo)
             Button {
                 if let im = BNExport.image(doc: doc) {
-                    shareImage = im
+                    if doc.transparent, let u = BNExport.pngURL(im) {
+                        shareItems = [u]
+                    } else {
+                        shareItems = [im]
+                    }
                     showShare = true
                 }
             } label: {
-                Label("Kaydet / Paylaş", systemImage: "square.and.arrow.up")
+                Label("Paylaş", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(.bordered)
         }
@@ -229,8 +292,9 @@ struct BannerStudyoView: View {
             .gesture(
                 DragGesture()
                     .onChanged { v in
-                        guard let i = doc.index(doc.selected) else { return }
+                        guard let i = doc.index(doc.selected), !doc.layers[i].locked else { return }
                         if dragStart == nil {
+                            doc.record()
                             dragStart = CGPoint(x: CGFloat(doc.layers[i].x), y: CGFloat(doc.layers[i].y))
                         }
                         if let st = dragStart {
@@ -246,10 +310,11 @@ struct BannerStudyoView: View {
     }
 
     private func chipName(_ l: BNLayer) -> String {
+        let lock = l.locked ? "🔒 " : ""
         switch l.kind {
-        case .text: return "Aa " + String(l.text.prefix(8))
-        case .shape: return "Şekil"
-        case .image: return "Foto"
+        case .text: return lock + "Aa " + String(l.text.prefix(8))
+        case .shape: return lock + "Şekil"
+        case .image: return lock + "Foto"
         }
     }
 
@@ -296,6 +361,7 @@ struct BannerStudyoView: View {
 
     private var bgTab: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Toggle("Şeffaf zemin (PNG)", isOn: $doc.transparent)
             Text("Hazır neon renkler").font(.caption)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
@@ -332,6 +398,8 @@ struct BannerStudyoView: View {
                 bnRow("Karartma", $doc.bgDim, 0...0.9)
             }
             Toggle("Izgara deseni", isOn: $doc.grid)
+            bnRow("Vinyet", $doc.vignette, 0...0.9)
+            bnRow("Tarama çizgisi", $doc.scan, 0...0.5)
         }
     }
 
