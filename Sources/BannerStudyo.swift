@@ -187,6 +187,7 @@ struct BannerStudyoView: View {
     @State private var pickBg = false
     @State private var showShare = false
     @State private var showProjects = false
+    @State private var saveMsg = ""
     @State private var shareItems: [Any] = []
     @State private var dragStart: CGPoint? = nil
 
@@ -206,6 +207,9 @@ struct BannerStudyoView: View {
     var body: some View {
         VStack(spacing: 8) {
             header
+            if !saveMsg.isEmpty {
+                Text(saveMsg).font(.caption).foregroundColor(.green)
+            }
             preview
             Picker("", selection: $tab) {
                 Text("Katmanlar").tag(0)
@@ -273,6 +277,16 @@ struct BannerStudyoView: View {
             }
             .buttonStyle(.bordered)
             .disabled(!doc.canRedo)
+            Button {
+                if let im = BNExport.image(doc: doc) {
+                    UIImageWriteToSavedPhotosAlbum(im, nil, nil, nil)
+                    saveMsg = "Fotoğraflara kaydedildi"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saveMsg = "" }
+                }
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+            }
+            .buttonStyle(.bordered)
             Button {
                 if let im = BNExport.image(doc: doc) {
                     if doc.transparent, let u = BNExport.pngURL(im) {
