@@ -66,6 +66,16 @@ struct BNLayerC: Codable {
     var arcSweep: Double?
     var waves: Int?
     var plusThick: Double?
+    // Adım 1b-1 (hepsi opsiyonel)
+    var fillKind: Int?
+    var fillColor: BNColorC?
+    var fillColor2: BNColorC?
+    var fillColor3: BNColorC?
+    var fillStops: Int?
+    var fillAngle: Double?
+    var strokeOn: Bool?
+    var flipH: Bool?
+    var flipV: Bool?
 
     init(_ l: BNLayer) {
         switch l.kind {
@@ -112,6 +122,42 @@ struct BNLayerC: Codable {
         arcSweep = l.arcSweep
         waves = l.waves
         plusThick = l.plusThick
+        fillKind = l.fillKind.rawValue
+        fillColor = BNColorC(l.fillColor)
+        fillColor2 = BNColorC(l.fillColor2)
+        fillColor3 = BNColorC(l.fillColor3)
+        fillStops = l.fillStops
+        fillAngle = l.fillAngle
+        strokeOn = l.strokeOn
+        flipH = l.flipH
+        flipV = l.flipV
+    }
+
+    // Dolgu alanlarını yükler; eski kayıtlarda filled == true ise düz dolguya çevirir
+    private func loadFill(into l: inout BNLayer) {
+        if let fk = fillKind {
+            l.fillKind = BNFillKind(rawValue: fk) ?? .none
+            l.fillColor = fillColor?.color ?? color.color
+            l.strokeOn = strokeOn ?? true
+        } else if filled {
+            l.fillKind = .solid
+            l.fillColor = color.color
+            l.strokeOn = false
+        } else {
+            l.fillKind = .none
+            l.fillColor = color.color
+            l.strokeOn = true
+        }
+        if let c2 = fillColor2 {
+            l.fillColor2 = c2.color
+        }
+        if let c3 = fillColor3 {
+            l.fillColor3 = c3.color
+        }
+        l.fillStops = fillStops ?? 2
+        l.fillAngle = fillAngle ?? 90
+        l.flipH = flipH ?? false
+        l.flipV = flipV ?? false
     }
 
     func make() -> BNLayer {
@@ -160,6 +206,7 @@ struct BNLayerC: Codable {
         l.arcSweep = arcSweep ?? 240
         l.waves = waves ?? 3
         l.plusThick = plusThick ?? 0.3
+        loadFill(into: &l)
         return l
     }
 }
