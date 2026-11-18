@@ -89,6 +89,10 @@ struct BNLayer: Identifiable {
     var shadowX: Double = 10
     var shadowY: Double = 10
     var blend: BNBlend = .normal
+    var name = ""
+    var hidden = false
+    var gradOn = false
+    var color2: Color = Color(red: 0.3, green: 0.6, blue: 1)
 }
 
 struct BNPreset: Identifiable {
@@ -426,6 +430,23 @@ struct BNLayerView: View {
             .fixedSize()
     }
 
+    private var gradientText: some View {
+        textCopy(.clear)
+            .overlay(
+                LinearGradient(colors: [l.color, l.color2], startPoint: .top, endPoint: .bottom)
+                    .mask(textCopy(.black))
+            )
+    }
+
+    @ViewBuilder
+    private var fillText: some View {
+        if l.gradOn {
+            gradientText
+        } else {
+            textCopy(l.color)
+        }
+    }
+
     @ViewBuilder
     private var outlineCopies: some View {
         if l.outlineWidth > 0 {
@@ -441,7 +462,7 @@ struct BNLayerView: View {
         fx(
             ZStack {
                 outlineCopies
-                textCopy(l.color)
+                fillText
             }
         )
     }
@@ -485,9 +506,11 @@ struct BNCanvasContent: View {
         ZStack {
             BNBackground(doc: doc)
             ForEach(doc.layers) { l in
-                BNLayerView(l: l)
-                    .position(x: doc.size.width / 2 + CGFloat(l.x),
-                              y: doc.size.height / 2 + CGFloat(l.y))
+                if !l.hidden {
+                    BNLayerView(l: l)
+                        .position(x: doc.size.width / 2 + CGFloat(l.x),
+                                  y: doc.size.height / 2 + CGFloat(l.y))
+                }
             }
         }
         .frame(width: doc.size.width, height: doc.size.height)
