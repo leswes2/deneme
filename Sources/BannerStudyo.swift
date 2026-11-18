@@ -190,6 +190,9 @@ struct BannerStudyoView: View {
     @State private var saveMsg = ""
     @State private var shareItems: [Any] = []
     @State private var dragStart: CGPoint? = nil
+    @State private var pinchA: Double? = nil
+    @State private var pinchB: Double? = nil
+    @State private var rotBase: Double? = nil
 
     private let sizes: [(String, CGSize)] = [
         ("Yatay 16:9 (YouTube) 1280x720", CGSize(width: 1280, height: 720)),
@@ -305,6 +308,55 @@ struct BannerStudyoView: View {
         .padding(.top, 8)
     }
 
+    private func clampD(_ v: Double, _ lo: Double, _ hi: Double) -> Double {
+        return min(hi, max(lo, v))
+    }
+
+    private func normAngle(_ v: Double) -> Double {
+        var r = (v + 180).truncatingRemainder(dividingBy: 360)
+        if r < 0 { r += 360 }
+        return r - 180
+    }
+
+    private func applyPinch(_ m: Double) {
+        guard let i = doc.index(doc.selected), !doc.layers[i].locked else { return }
+        if pinchA == nil {
+            doc.record()
+            switch doc.layers[i].kind {
+            case .text:
+                pinchA = doc.layers[i].fontSize
+            case .shape:
+                pinchA = doc.layers[i].w
+                pinchB = doc.layers[i].h
+            case .image:
+                pinchA = doc.layers[i].w
+            }
+        }
+        guard let a = pinchA else { return }
+        switch doc.layers[i].kind {
+        case .text:
+            doc.layers[i].fontSize = clampD(a * m, 20, 700)
+        case .shape:
+            doc.layers[i].w = clampD(a * m, 20, 1800)
+            if doc.layers[i].shape != .line, let bb = pinchB {
+                doc.layers[i].h = clampD(bb * m, 20, 1800)
+            }
+        case .image:
+            doc.layers[i].w = clampD(a * m, 50, 2000)
+        }
+    }
+
+    private func applyRotate(_ deg: Double) {
+        guard let i = doc.index(doc.selected), !doc.layers[i].locked else { return }
+        if rotBase == nil {
+            doc.record()
+            rotBase = doc.layers[i].rotation
+        }
+        if let base = rotBase {
+            doc.layers[i].rotation = normAngle(base + deg)
+        }
+    }
+
     private var preview: some View {
         GeometryReader { g in
             let s = min(g.size.width / doc.size.width, g.size.height / doc.size.height)
@@ -329,6 +381,19 @@ struct BannerStudyoView: View {
                         }
                     }
                     .onEnded { _ in dragStart = nil }
+            )
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onChanged { m in applyPinch(Double(m)) }
+                    .onEnded { _ in
+                        pinchA = nil
+                        pinchB = nil
+                    }
+            )
+            .simultaneousGesture(
+                RotationGesture()
+                    .onChanged { a in applyRotate(a.degrees) }
+                    .onEnded { _ in rotBase = nil }
             )
         }
         .frame(height: 260)
@@ -373,7 +438,7 @@ struct BannerStudyoView: View {
                 }
             }
             if let sel = doc.layers.first(where: { $0.id == doc.selected }) {
-                Text("Seçili katmanı önizlemede parmakla sürükleyebilirsin.")
+                Text("Önizlemede: tek parmak taşır, iki parmak büyütür/küçültür ve döndürür.")
                     .font(.caption)
                     .foregroundColor(.secondary)
                 BNLayerEditor(doc: doc, layer: sel)
