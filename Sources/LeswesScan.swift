@@ -2066,6 +2066,8 @@ final class LeswesScan: @unchecked Sendable {
                                 note: noteText, link: link)
             if !Task.isCancelled {
                 await enrich(session, site, user, secondFetch, used, &res)
+                await deepEnrich(session, site, user, &res)
+
             }
             return res
         }
