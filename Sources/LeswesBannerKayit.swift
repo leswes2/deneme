@@ -53,6 +53,10 @@ struct BNLayerC: Codable {
     var shadowX: Double
     var shadowY: Double
     var blend: Int
+    var name: String?
+    var hidden: Bool?
+    var gradOn: Bool?
+    var color2: BNColorC?
 
     init(_ l: BNLayer) {
         switch l.kind {
@@ -91,6 +95,10 @@ struct BNLayerC: Codable {
         shadowX = l.shadowX
         shadowY = l.shadowY
         blend = l.blend.rawValue
+        name = l.name
+        hidden = l.hidden
+        gradOn = l.gradOn
+        color2 = BNColorC(l.color2)
     }
 
     func make() -> BNLayer {
@@ -125,6 +133,12 @@ struct BNLayerC: Codable {
         l.shadowX = shadowX
         l.shadowY = shadowY
         l.blend = BNBlend(rawValue: blend) ?? .normal
+        l.name = name ?? ""
+        l.hidden = hidden ?? false
+        l.gradOn = gradOn ?? false
+        if let c2 = color2 {
+            l.color2 = c2.color
+        }
         return l
     }
 }
