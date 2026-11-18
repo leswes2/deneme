@@ -424,7 +424,7 @@ struct SifXHesapForm: View {
     let kaydet: (SifXHesap) -> Void
     let sil: () -> Void
     @Environment(\.presentationMode) private var pm
-    @AppStorage("accentHex") private var accentHex = Theme.defineHexPlaceholder
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @State private var silOnay = false
     @State private var uzunluk = 20
 
@@ -508,7 +508,7 @@ struct SifXKartForm: View {
     let kaydet: (SifXKart) -> Void
     let sil: () -> Void
     @Environment(\.presentationMode) private var pm
-    @AppStorage("accentHex") private var accentHex = Theme.defineHexPlaceholder
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @State private var silOnay = false
 
     init(k: SifXKart, yeni: Bool, kaydet: @escaping (SifXKart) -> Void, sil: @escaping () -> Void) {
