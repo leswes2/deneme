@@ -54,6 +54,20 @@ enum BNShapeKind: Int, CaseIterable {
     }
 }
 
+// Şekil dolgu türü (Adım 1b-1)
+enum BNFillKind: Int, CaseIterable {
+    case none, solid, linear, radial
+
+    var name: String {
+        switch self {
+        case .none: return "Yok"
+        case .solid: return "Düz"
+        case .linear: return "Gradyan"
+        case .radial: return "Radyal"
+        }
+    }
+}
+
 enum BNBgKind { case solid, gradient, photo }
 
 enum BNBlend: Int, CaseIterable {
@@ -90,6 +104,14 @@ func bnFont(_ idx: Int, _ size: Double) -> Font {
         return .system(size: CGFloat(size), weight: .black)
     }
     return .custom(BNFonts.ps[idx], size: CGFloat(size))
+}
+
+// Açıdan (derece) gradyan başlangıç/bitiş noktaları
+func bnAnglePts(_ angle: Double) -> (UnitPoint, UnitPoint) {
+    let r = angle * Double.pi / 180
+    let s = UnitPoint(x: 0.5 - cos(r) / 2, y: 0.5 - sin(r) / 2)
+    let e = UnitPoint(x: 0.5 + cos(r) / 2, y: 0.5 + sin(r) / 2)
+    return (s, e)
 }
 
 extension View {
@@ -153,6 +175,16 @@ struct BNLayer: Identifiable {
     var arcSweep: Double = 240
     var waves: Int = 3
     var plusThick: Double = 0.3
+    // Dolgu, çizgi, çevirme (Adım 1b-1)
+    var fillKind: BNFillKind = .none
+    var fillColor: Color = .white
+    var fillColor2: Color = Color(red: 0.3, green: 0.6, blue: 1)
+    var fillColor3: Color = Color(red: 1, green: 0.2, blue: 0.5)
+    var fillStops: Int = 2
+    var fillAngle: Double = 90
+    var strokeOn = true
+    var flipH = false
+    var flipV = false
 }
 
 struct BNPreset: Identifiable {
@@ -270,6 +302,7 @@ final class BNDoc: ObservableObject {
         s.h = 200
         if let f = layers.first(where: { $0.kind != .image }) {
             s.color = f.color
+            s.fillColor = f.color
             s.glowColor = f.glowColor
         }
         layers.append(s)
@@ -432,13 +465,11 @@ struct BNBackground: View {
     }
 
     private var startPt: UnitPoint {
-        let r = doc.angle * Double.pi / 180
-        return UnitPoint(x: 0.5 - cos(r) / 2, y: 0.5 - sin(r) / 2)
+        return bnAnglePts(doc.angle).0
     }
 
     private var endPt: UnitPoint {
-        let r = doc.angle * Double.pi / 180
-        return UnitPoint(x: 0.5 + cos(r) / 2, y: 0.5 + sin(r) / 2)
+        return bnAnglePts(doc.angle).1
     }
 }
 
@@ -531,12 +562,66 @@ struct BNLayerView: View {
         return StrokeStyle(lineWidth: CGFloat(l.lineWidth), lineCap: .round, lineJoin: .round)
     }
 
+    // Dolgu gradyanı (2 veya 3 renk)
+    private var fillGradient: Gradient {
+        if l.fillStops >= 3 {
+            return Gradient(colors: [l.fillColor, l.fillColor2, l.fillColor3])
+        }
+        return Gradient(colors: [l.fillColor, l.fillColor2])
+    }
+
+    private var linearFill: LinearGradient {
+        let p = bnAnglePts(l.fillAngle)
+        return LinearGradient(gradient: fillGradient, startPoint: p.0, endPoint: p.1)
+    }
+
+    private var radialFill: RadialGradient {
+        return RadialGradient(
+            gradient: fillGradient,
+            center: .center,
+            startRadius: 0,
+            endRadius: CGFloat(max(l.w, l.h) / 2)
+        )
+    }
+
     @ViewBuilder
-    private func outline<S: Shape>(_ s: S) -> some View {
-        if l.filled {
-            s.fill(l.color)
+    private func fillView<S: Shape>(_ s: S, eo: Bool) -> some View {
+        switch l.fillKind {
+        case .none:
+            EmptyView()
+        case .solid:
+            s.fill(l.fillColor, style: FillStyle(eoFill: eo))
+        case .linear:
+            s.fill(linearFill, style: FillStyle(eoFill: eo))
+        case .radial:
+            s.fill(radialFill, style: FillStyle(eoFill: eo))
+        }
+    }
+
+    // Dolgu + çizgi aynı anda; dolgu yoksa çizgi her zaman çizilir
+    @ViewBuilder
+    private func shapeDraw<S: Shape>(_ s: S) -> some View {
+        ZStack {
+            fillView(s, eo: false)
+            if l.fillKind == .none || l.strokeOn {
+                s.stroke(l.color, style: strokeStyle)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var ringView: some View {
+        if l.fillKind == .none {
+            BNRingShape(thick: CGFloat(l.ringThick))
+                .fill(l.color, style: FillStyle(eoFill: true))
         } else {
-            s.stroke(l.color, style: strokeStyle)
+            ZStack {
+                fillView(BNRingShape(thick: CGFloat(l.ringThick)), eo: true)
+                if l.strokeOn {
+                    BNRingShape(thick: CGFloat(l.ringThick))
+                        .stroke(l.color, style: strokeStyle)
+                }
+            }
         }
     }
 
@@ -548,46 +633,45 @@ struct BNLayerView: View {
     private var shapeCore: some View {
         switch l.shape {
         case .rect:
-            outline(RoundedRectangle(cornerRadius: CGFloat(l.corner)))
+            shapeDraw(RoundedRectangle(cornerRadius: CGFloat(l.corner)))
         case .circle:
-            outline(Ellipse())
+            shapeDraw(Ellipse())
         case .line:
-            outline(Rectangle())
+            shapeDraw(Rectangle())
         case .triangle:
-            outline(BNPolyShape(sides: 3, corner: CGFloat(l.corner)))
+            shapeDraw(BNPolyShape(sides: 3, corner: CGFloat(l.corner)))
         case .star:
-            outline(BNStarShape(points: l.starPoints, inner: CGFloat(l.starInner), corner: CGFloat(l.corner)))
+            shapeDraw(BNStarShape(points: l.starPoints, inner: CGFloat(l.starInner), corner: CGFloat(l.corner)))
         case .heart:
-            outline(BNHeartShape())
+            shapeDraw(BNHeartShape())
         case .arrow:
-            outline(BNArrowShape(double: false, corner: CGFloat(l.corner)))
+            shapeDraw(BNArrowShape(double: false, corner: CGFloat(l.corner)))
         case .doubleArrow:
-            outline(BNArrowShape(double: true, corner: CGFloat(l.corner)))
+            shapeDraw(BNArrowShape(double: true, corner: CGFloat(l.corner)))
         case .hexagon:
-            outline(BNPolyShape(sides: 6, corner: CGFloat(l.corner)))
+            shapeDraw(BNPolyShape(sides: 6, corner: CGFloat(l.corner)))
         case .octagon:
-            outline(BNPolyShape(sides: 8, corner: CGFloat(l.corner)))
+            shapeDraw(BNPolyShape(sides: 8, corner: CGFloat(l.corner)))
         case .polygon:
-            outline(BNPolyShape(sides: l.polySides, corner: CGFloat(l.corner)))
+            shapeDraw(BNPolyShape(sides: l.polySides, corner: CGFloat(l.corner)))
         case .diamond:
-            outline(BNPolyShape(sides: 4, corner: CGFloat(l.corner)))
+            shapeDraw(BNPolyShape(sides: 4, corner: CGFloat(l.corner)))
         case .plus:
-            outline(BNPlusShape(cross: false, thick: CGFloat(l.plusThick), corner: CGFloat(l.corner)))
+            shapeDraw(BNPlusShape(cross: false, thick: CGFloat(l.plusThick), corner: CGFloat(l.corner)))
         case .cross:
-            outline(BNPlusShape(cross: true, thick: CGFloat(l.plusThick), corner: CGFloat(l.corner)))
+            shapeDraw(BNPlusShape(cross: true, thick: CGFloat(l.plusThick), corner: CGFloat(l.corner)))
         case .ring:
-            BNRingShape(thick: CGFloat(l.ringThick))
-                .fill(l.color, style: FillStyle(eoFill: true))
+            ringView
         case .halfCircle:
-            outline(BNHalfCircleShape())
+            shapeDraw(BNHalfCircleShape())
         case .arc:
             openLine(BNArcShape(sweep: l.arcSweep))
         case .cloud:
-            outline(BNCloudShape())
+            shapeDraw(BNCloudShape())
         case .lightning:
-            outline(BNLightningShape())
+            shapeDraw(BNLightningShape())
         case .bubble:
-            outline(BNBubbleShape(corner: CGFloat(l.corner)))
+            shapeDraw(BNBubbleShape(corner: CGFloat(l.corner)))
         case .wave:
             openLine(BNWaveShape(waves: l.waves))
         case .bracket:
@@ -607,6 +691,7 @@ struct BNLayerView: View {
             fx(
                 shapeCore
                     .frame(width: CGFloat(l.w), height: CGFloat(l.h))
+                    .scaleEffect(x: l.flipH ? -1 : 1, y: l.flipV ? -1 : 1)
             )
         }
     }
