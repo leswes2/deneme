@@ -9,6 +9,12 @@ enum BNShapeKind: Int, CaseIterable {
     case hexagon, octagon, polygon, diamond
     case plus, cross, ring, halfCircle, arc
     case cloud, lightning, bubble, wave, bracket
+    // Adım 1c: yeni şekiller. SIRA DEĞİŞMEMELİ, yeniler hep sona eklenir.
+    case parallelogram, trapezoid, shield, drop, crescent, chevron
+    case check, play, pin, infinity, tag, eye, crosshair, doubleChevron
+    case hudCorners, scanFrame, cyberFrame, ticket, folded, badge, ribbon
+    case flower, leaf, flame, crown, gear, burst, spiral
+    case zigzag, slash, doubleSlash, sawtooth, stairs
 
     var name: String {
         switch self {
@@ -34,23 +40,121 @@ enum BNShapeKind: Int, CaseIterable {
         case .bubble: return "Konuşma balonu"
         case .wave: return "Dalga çizgisi"
         case .bracket: return "Parantez"
+        case .parallelogram: return "Paralelkenar"
+        case .trapezoid: return "Yamuk"
+        case .shield: return "Kalkan"
+        case .drop: return "Damla"
+        case .crescent: return "Hilal"
+        case .chevron: return "Chevron"
+        case .check: return "Onay işareti"
+        case .play: return "Oynat"
+        case .pin: return "Konum iğnesi"
+        case .infinity: return "Sonsuzluk"
+        case .tag: return "Etiket"
+        case .eye: return "Göz"
+        case .crosshair: return "Nişangâh"
+        case .doubleChevron: return "Çift chevron"
+        case .hudCorners: return "HUD köşeleri"
+        case .scanFrame: return "Tarayıcı çerçevesi"
+        case .cyberFrame: return "Siber çerçeve"
+        case .ticket: return "Bilet"
+        case .folded: return "Katlanmış köşe"
+        case .badge: return "Rozet"
+        case .ribbon: return "Şerit"
+        case .flower: return "Çiçek"
+        case .leaf: return "Yaprak"
+        case .flame: return "Alev"
+        case .crown: return "Taç"
+        case .gear: return "Dişli"
+        case .burst: return "Patlama"
+        case .spiral: return "Spiral"
+        case .zigzag: return "Zikzak"
+        case .slash: return "Eğik şerit"
+        case .doubleSlash: return "Çift eğik şerit"
+        case .sawtooth: return "Testere dişi"
+        case .stairs: return "Basamak"
         }
     }
 
     // Sadece çizgi olarak çizilen (dolgusu olmayan) şekiller
     var isOpen: Bool {
-        return self == .arc || self == .wave || self == .bracket
+        switch self {
+        case .arc, .wave, .bracket, .infinity, .eye, .crosshair,
+             .hudCorners, .scanFrame, .spiral, .zigzag:
+            return true
+        default:
+            return false
+        }
     }
 
     // Köşe yuvarlama kaydırıcısı gösterilen şekiller
     var hasCorner: Bool {
         switch self {
         case .rect, .triangle, .star, .arrow, .doubleArrow, .hexagon, .octagon,
-             .polygon, .diamond, .plus, .cross, .bubble:
+             .polygon, .diamond, .plus, .cross, .bubble,
+             .parallelogram, .trapezoid, .chevron, .check, .play, .tag,
+             .doubleChevron, .cyberFrame, .folded, .ribbon, .crown, .gear,
+             .burst, .slash, .doubleSlash, .stairs:
             return true
         default:
             return false
         }
+    }
+
+    // Yeni şekillerin BNNewShape id'si (eski şekiller için -1)
+    var extraId: Int {
+        return rawValue >= 22 ? rawValue - 22 : -1
+    }
+
+    // Çiçek, dişli, patlama: "köşe sayısı" (starPoints) alanını kullanır
+    var usesPoints: Bool {
+        return self == .flower || self == .gear || self == .burst
+    }
+
+    // Spiral, zigzag, testere, basamak: "dalga sayısı" (waves) alanını kullanır
+    var usesWaveCount: Bool {
+        return self == .spiral || self == .zigzag || self == .sawtooth || self == .stairs
+    }
+
+    var category: BNShapeCategory {
+        let e = extraId
+        if e >= 0 {
+            if e <= 5 { return .temel }
+            if e <= 13 { return .oklar }
+            if e <= 20 { return .cerceve }
+            if e <= 27 { return .doga }
+            return .cizgiler
+        }
+        switch self {
+        case .rect, .circle, .triangle, .hexagon, .octagon, .polygon, .diamond,
+             .ring, .halfCircle, .plus, .cross:
+            return .temel
+        case .arrow, .doubleArrow, .bubble:
+            return .oklar
+        case .star, .heart, .cloud, .lightning:
+            return .doga
+        default:
+            return .cizgiler
+        }
+    }
+}
+
+// Şekil kategorileri (Adım 1c)
+enum BNShapeCategory: Int, CaseIterable {
+    case temel, oklar, cerceve, doga, cizgiler
+
+    var name: String {
+        switch self {
+        case .temel: return "Temel"
+        case .oklar: return "Oklar ve işaretler"
+        case .cerceve: return "Çerçeve / HUD"
+        case .doga: return "Doğa ve semboller"
+        case .cizgiler: return "Çizgiler"
+        }
+    }
+
+    var shapes: [BNShapeKind] {
+        return BNShapeKind.allCases.filter { $0.category == self }
     }
 }
 
@@ -629,6 +733,25 @@ struct BNLayerView: View {
         s.stroke(l.color, style: strokeStyle)
     }
 
+    // Adım 1c: yeni şekiller (BNNewShape). Açık olanlar sadece çizgi.
+    private var extraCount: Int {
+        return l.shape.usesWaveCount ? l.waves : l.starPoints
+    }
+
+    private var extraShapeValue: BNNewShape {
+        return BNNewShape(id: l.shape.extraId, corner: CGFloat(l.corner),
+                          count: extraCount, inner: CGFloat(l.starInner))
+    }
+
+    @ViewBuilder
+    private var extraView: some View {
+        if l.shape.isOpen {
+            openLine(extraShapeValue)
+        } else {
+            shapeDraw(extraShapeValue)
+        }
+    }
+
     @ViewBuilder
     private var shapeCore: some View {
         switch l.shape {
@@ -676,6 +799,8 @@ struct BNLayerView: View {
             openLine(BNWaveShape(waves: l.waves))
         case .bracket:
             openLine(BNBracketShape())
+        default:
+            extraView
         }
     }
 
