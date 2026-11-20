@@ -1,3 +1,4 @@
+// Sources/App.swift
 import SwiftUI
 
 @main
@@ -12,6 +13,10 @@ struct MainTabs: View {
     @State private var tab = 0
     @State private var kbShown = false
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    @AppStorage("accent2On") private var accent2On = false
+    @AppStorage("accent2Hex") private var accent2Hex = Theme.defaultHex2
+    @AppStorage("glowOn") private var glowOn = false
+    @AppStorage("glowLevel") private var glowLevel = 8.0
     private let items: [(String, String)] = [
         ("IP", "network"), ("Port", "scope"), ("EXIF", "photo"),
         ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Kasa", "lock.shield"),
@@ -28,23 +33,33 @@ struct MainTabs: View {
         if tab == i { return }
         Haptics.light()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        tab = i
+        withAnimation(Theme.spring) { tab = i }
     }
     private var bar: some View {
         let accent = Color(hex: accentHex)
+        let grad = Theme.gradient(accentHex, accent2On ? accent2Hex : nil)
         return HStack(spacing: 0) {
             ForEach(0..<items.count, id: \.self) { i in
+                let selected = tab == i
                 Button { select(i) } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: items[i].1).font(.system(size: 19))
-                        Text(items[i].0)
-                            .font(.system(size: 10, weight: .medium))
+                    VStack(spacing: 3) {
+                        Capsule()
+                            .fill(selected ? grad : Theme.gradient("00000000", nil))
+                            .frame(width: 16, height: 3)
+                            .opacity(selected ? 1 : 0)
+                            .neonGlow(accent, on: glowOn && selected, level: glowLevel)
+                        Image(systemName: items[i].1)
+                            .font(.system(size: selected ? 21 : 19))
+                            .neonGlow(accent, on: glowOn && selected, level: glowLevel)
+                        Text(selected ? items[i].0 : " ")
+                            .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                            .fixedSize()
+                            .frame(height: 12)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .foregroundColor(tab == i ? accent : .gray)
+                    .padding(.vertical, 5)
+                    .foregroundColor(selected ? accent : .gray)
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
