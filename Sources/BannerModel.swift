@@ -1,3 +1,4 @@
+// Sources/BannerModel.swift
 import SwiftUI
 import UIKit
 
@@ -15,6 +16,12 @@ enum BNShapeKind: Int, CaseIterable {
     case hudCorners, scanFrame, cyberFrame, ticket, folded, badge, ribbon
     case flower, leaf, flame, crown, gear, burst, spiral
     case zigzag, slash, doubleSlash, sawtooth, stairs
+    // Adım 1d: 28 yeni şekil (id 33...60). SIRA DEĞİŞMEMELİ.
+    case elegantHeart, doubleHeart, brokenHeart, heartArrow, heartBeat
+    case sparkle, twinSparkle, sun, moonStar, snowflake, compassStar, gem
+    case lock, power, terminal, wifi, signalBars, barcode
+    case radar, target, honeycomb, cutFrame, circuit
+    case refresh, curvedArrow, flag, home, envelope
 
     var name: String {
         switch self {
@@ -73,6 +80,34 @@ enum BNShapeKind: Int, CaseIterable {
         case .doubleSlash: return "Çift eğik şerit"
         case .sawtooth: return "Testere dişi"
         case .stairs: return "Basamak"
+        case .elegantHeart: return "Kalp (zarif)"
+        case .doubleHeart: return "Çift kalp"
+        case .brokenHeart: return "Kırık kalp"
+        case .heartArrow: return "Okla kalp"
+        case .heartBeat: return "Kalp atışı"
+        case .sparkle: return "Kıvılcım"
+        case .twinSparkle: return "Çift kıvılcım"
+        case .sun: return "Güneş"
+        case .moonStar: return "Ay ve yıldız"
+        case .snowflake: return "Kar tanesi"
+        case .compassStar: return "Pusula yıldızı"
+        case .gem: return "Mücevher"
+        case .lock: return "Kilit"
+        case .power: return "Güç düğmesi"
+        case .terminal: return "Terminal"
+        case .wifi: return "Sinyal (Wi-Fi)"
+        case .signalBars: return "Sinyal çubukları"
+        case .barcode: return "Barkod"
+        case .radar: return "Radar"
+        case .target: return "Hedef"
+        case .honeycomb: return "Petek"
+        case .cutFrame: return "Kesik köşe çerçeve"
+        case .circuit: return "Devre hattı"
+        case .refresh: return "Yenile oku"
+        case .curvedArrow: return "Kıvrık ok"
+        case .flag: return "Bayrak"
+        case .home: return "Ev"
+        case .envelope: return "Zarf"
         }
     }
 
@@ -80,7 +115,9 @@ enum BNShapeKind: Int, CaseIterable {
     var isOpen: Bool {
         switch self {
         case .arc, .wave, .bracket, .infinity, .eye, .crosshair,
-             .hudCorners, .scanFrame, .spiral, .zigzag:
+             .hudCorners, .scanFrame, .spiral, .zigzag,
+             .heartBeat, .snowflake, .power, .terminal, .wifi, .radar, .target,
+             .cutFrame, .circuit, .refresh, .curvedArrow:
             return true
         default:
             return false
@@ -94,7 +131,8 @@ enum BNShapeKind: Int, CaseIterable {
              .polygon, .diamond, .plus, .cross, .bubble,
              .parallelogram, .trapezoid, .chevron, .check, .play, .tag,
              .doubleChevron, .cyberFrame, .folded, .ribbon, .crown, .gear,
-             .burst, .slash, .doubleSlash, .stairs:
+             .burst, .slash, .doubleSlash, .stairs,
+             .lock, .signalBars, .home, .envelope:
             return true
         default:
             return false
@@ -106,49 +144,57 @@ enum BNShapeKind: Int, CaseIterable {
         return rawValue >= 22 ? rawValue - 22 : -1
     }
 
-    // Çiçek, dişli, patlama: "köşe sayısı" (starPoints) alanını kullanır
+    // Çiçek, dişli, patlama, güneş: "köşe sayısı" (starPoints) alanını kullanır
     var usesPoints: Bool {
-        return self == .flower || self == .gear || self == .burst
+        return self == .flower || self == .gear || self == .burst || self == .sun
     }
 
-    // Spiral, zigzag, testere, basamak: "dalga sayısı" (waves) alanını kullanır
+    // Spiral, zigzag, testere, basamak, sinyal çubukları: "dalga sayısı" (waves) alanını kullanır
     var usesWaveCount: Bool {
         return self == .spiral || self == .zigzag || self == .sawtooth || self == .stairs
+            || self == .signalBars
     }
 
     var category: BNShapeCategory {
-        let e = extraId
-        if e >= 0 {
-            if e <= 5 { return .temel }
-            if e <= 13 { return .oklar }
-            if e <= 20 { return .cerceve }
-            if e <= 27 { return .doga }
-            return .cizgiler
-        }
         switch self {
         case .rect, .circle, .triangle, .hexagon, .octagon, .polygon, .diamond,
-             .ring, .halfCircle, .plus, .cross:
+             .ring, .halfCircle, .plus, .cross, .parallelogram, .trapezoid,
+             .shield, .drop, .crescent:
             return .temel
-        case .arrow, .doubleArrow, .bubble:
+        case .heart, .elegantHeart, .doubleHeart, .brokenHeart, .heartArrow, .heartBeat:
+            return .ask
+        case .arrow, .doubleArrow, .chevron, .doubleChevron, .refresh, .curvedArrow:
             return .oklar
-        case .star, .heart, .cloud, .lightning:
+        case .hudCorners, .scanFrame, .cyberFrame, .ticket, .folded, .badge, .ribbon,
+             .radar, .target, .cutFrame, .circuit, .honeycomb:
+            return .cerceve
+        case .star, .cloud, .lightning, .flower, .leaf, .flame, .crown, .gear, .burst,
+             .spiral, .sparkle, .twinSparkle, .sun, .moonStar, .snowflake,
+             .compassStar, .gem:
             return .doga
-        default:
+        case .bubble, .check, .play, .pin, .infinity, .tag, .eye, .crosshair,
+             .lock, .power, .terminal, .wifi, .signalBars, .barcode, .flag, .home,
+             .envelope:
+            return .sembol
+        case .line, .wave, .bracket, .arc, .zigzag, .slash, .doubleSlash,
+             .sawtooth, .stairs:
             return .cizgiler
         }
     }
 }
 
-// Şekil kategorileri (Adım 1c)
+// Şekil kategorileri
 enum BNShapeCategory: Int, CaseIterable {
-    case temel, oklar, cerceve, doga, cizgiler
+    case temel, ask, oklar, cerceve, doga, sembol, cizgiler
 
     var name: String {
         switch self {
         case .temel: return "Temel"
-        case .oklar: return "Oklar ve işaretler"
+        case .ask: return "Kalp ve aşk"
+        case .oklar: return "Oklar"
         case .cerceve: return "Çerçeve / HUD"
-        case .doga: return "Doğa ve semboller"
+        case .doga: return "Doğa ve parıltı"
+        case .sembol: return "Teknoloji ve semboller"
         case .cizgiler: return "Çizgiler"
         }
     }
@@ -289,6 +335,8 @@ struct BNLayer: Identifiable {
     var strokeOn = true
     var flipH = false
     var flipV = false
+    // Foto ayarları ve filtreler (BannerFoto.swift)
+    var photo = BNPhotoAdj()
 }
 
 struct BNPreset: Identifiable {
@@ -596,12 +644,31 @@ struct BNLayerView: View {
             shapeView
         case .image:
             if let im = l.image {
-                Image(uiImage: im)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: CGFloat(l.w))
-                    .bnDropShadow(l.shadowOn, l.shadowColor, l.shadowBlur, l.shadowX, l.shadowY)
+                photoView(im)
             }
+        }
+    }
+
+    // Foto katmanı: ayarlar/filtre (BNPhotoFX), köşe yuvarlama, çerçeve, gölge
+    @ViewBuilder
+    private func photoView(_ im: UIImage) -> some View {
+        let p = l.photo
+        Image(uiImage: BNPhotoFX.render(im, p))
+            .resizable()
+            .scaledToFit()
+            .frame(width: CGFloat(l.w))
+            .clipShape(RoundedRectangle(cornerRadius: CGFloat(p.corner)))
+            .overlay(photoFrame(p))
+            .bnDropShadow(l.shadowOn, l.shadowColor, l.shadowBlur, l.shadowX, l.shadowY)
+    }
+
+    @ViewBuilder
+    private func photoFrame(_ p: BNPhotoAdj) -> some View {
+        if p.frameW > 0 {
+            RoundedRectangle(cornerRadius: CGFloat(p.corner))
+                .stroke(p.frameColor, lineWidth: CGFloat(p.frameW))
+        } else {
+            EmptyView()
         }
     }
 
@@ -733,7 +800,7 @@ struct BNLayerView: View {
         s.stroke(l.color, style: strokeStyle)
     }
 
-    // Adım 1c: yeni şekiller (BNNewShape). Açık olanlar sadece çizgi.
+    // Adım 1c/1d: yeni şekiller (BNNewShape). Açık olanlar sadece çizgi.
     private var extraCount: Int {
         return l.shape.usesWaveCount ? l.waves : l.starPoints
     }
