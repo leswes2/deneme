@@ -1,3 +1,4 @@
+// Sources/SettingsView.swift
 import SwiftUI
 
 struct ChangePinView: View {
@@ -76,6 +77,11 @@ struct SettingsView: View {
     @ObservedObject private var history = ScanHistory.shared
     @AppStorage("themeMode") private var themeMode = 0
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    @AppStorage("accent2On") private var accent2On = false
+    @AppStorage("accent2Hex") private var accent2Hex = Theme.defaultHex2
+    @AppStorage("glowOn") private var glowOn = false
+    @AppStorage("glowLevel") private var glowLevel = 8.0
+    @AppStorage("hapticsOn") private var hapticsOn = true
     @AppStorage("autoLockSec") private var autoLockSec = 30
     @AppStorage("idleSec") private var idleSec = 300
     @AppStorage("bioEnabled") private var bioEnabled = false
@@ -87,10 +93,12 @@ struct SettingsView: View {
             Form {
                 lockSection
                 appearanceSection
+                generalSection
                 historySection
                 Section {
                     Button("Tüm verileri sil ve sıfırla") { showWipe = true }.foregroundColor(.red)
                 }
+                infoSection
             }
             .navigationTitle("Ayarlar")
             .alert(isPresented: $showWipe) {
@@ -112,9 +120,12 @@ struct SettingsView: View {
     private var customColor: Binding<Color> {
         Binding(get: { Color(hex: accentHex) }, set: { accentHex = $0.hexString })
     }
+    private var customColor2: Binding<Color> {
+        Binding(get: { Color(hex: accent2Hex) }, set: { accent2Hex = $0.hexString })
+    }
 
     private var lockSection: some View {
-        Section(header: Text("Kilit"),
+        Section(header: Label("Kilit", systemImage: "lock.fill"),
                 footer: Text(Biometrics.available ? "" : "Bu cihazda / bu ortamda biyometrik doğrulama kullanılamıyor; PIN kullanılır.")) {
             Picker("Otomatik kilit", selection: $autoLockSec) {
                 Text("Hemen").tag(0); Text("30 sn").tag(30); Text("1 dk").tag(60); Text("5 dk").tag(300)
@@ -127,29 +138,107 @@ struct SettingsView: View {
             Button("Şimdi kilitle") { lock.lockNow() }
         }
     }
-    private var appearanceSection: some View {
-        Section(header: Text("Görünüm")) {
-            Picker("Tema", selection: $themeMode) {
-                Text("Sistem").tag(0); Text("Açık").tag(1); Text("Koyu").tag(2)
-            }.pickerStyle(.segmented)
+
+    private func swatchRow(selected: String, set: @escaping (String) -> Void) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
                 ForEach(Theme.presets) { p in
                     Circle().fill(Color(hex: p.hex)).frame(width: 26, height: 26)
-                        .overlay(Circle().stroke(Color.primary, lineWidth: accentHex.uppercased() == p.hex ? 2 : 0).padding(-4))
-                        .onTapGesture { withAnimation(Theme.spring) { accentHex = p.hex }; Haptics.light() }
+                        .overlay(Circle().stroke(Color.primary, lineWidth: selected.uppercased() == p.hex ? 2 : 0).padding(-4))
+                        .onTapGesture { withAnimation(Theme.spring) { set(p.hex) }; Haptics.light() }
                         .accessibilityLabel(Text(p.name))
                 }
-            }.padding(.vertical, 4)
-            ColorPicker("Özel renk", selection: customColor, supportsOpacity: false)
+            }.padding(.vertical, 8).padding(.horizontal, 6)
         }
     }
+
+    private var previewBar: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(Theme.gradient(accentHex, accent2On ? accent2Hex : nil))
+            .frame(height: 34)
+            .neonGlow(Color(hex: accentHex), on: glowOn, level: glowLevel)
+            .padding(.vertical, 6)
+    }
+
+    private var neonPairRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                ForEach(Theme.neonPairs) { n in
+                    VStack(spacing: 4) {
+                        Circle().fill(Theme.gradient(n.hex1, n.hex2)).frame(width: 34, height: 34)
+                            .neonGlow(Color(hex: n.hex1), on: true, level: 6)
+                        Text(n.name).font(.caption2).foregroundColor(.secondary)
+                    }
+                    .onTapGesture {
+                        withAnimation(Theme.spring) { accentHex = n.hex1; accent2Hex = n.hex2; accent2On = true }
+                        Haptics.light()
+                    }
+                }
+            }.padding(.vertical, 8).padding(.horizontal, 6)
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section(header: Label("Görünüm", systemImage: "paintpalette.fill")) {
+            Picker("Tema", selection: $themeMode) {
+                Text("Sistem").tag(0); Text("Açık").tag(1); Text("Koyu").tag(2)
+            }.pickerStyle(.segmented)
+            previewBar
+            Text("Ana renk").font(.footnote).foregroundColor(.secondary)
+            swatchRow(selected: accentHex) { accentHex = $0 }
+            ColorPicker("Özel renk", selection: customColor, supportsOpacity: false)
+            Toggle("İkinci renk (çift renk)", isOn: $accent2On)
+            if accent2On {
+                Text("İkinci renk").font(.footnote).foregroundColor(.secondary)
+                swatchRow(selected: accent2Hex) { accent2Hex = $0 }
+                ColorPicker("İkinci özel renk", selection: customColor2, supportsOpacity: false)
+            }
+            Text("Neon çiftler").font(.footnote).foregroundColor(.secondary)
+            neonPairRow
+            Toggle("Neon parlama", isOn: $glowOn)
+            if glowOn {
+                HStack {
+                    Text("Parlama şiddeti")
+                    Slider(value: $glowLevel, in: 2...20)
+                }
+            }
+            Button("Renkleri sıfırla") {
+                withAnimation(Theme.spring) {
+                    accentHex = Theme.defaultHex; accent2Hex = Theme.defaultHex2
+                    accent2On = false; glowOn = false; glowLevel = 8.0
+                }
+                Haptics.light()
+            }
+        }
+    }
+
+    private var generalSection: some View {
+        Section(header: Label("Genel", systemImage: "slider.horizontal.3")) {
+            Toggle("Titreşim", isOn: $hapticsOn)
+        }
+    }
+
     private var historySection: some View {
-        Section(header: Text("Geçmiş")) {
+        Section(header: Label("Geçmiş", systemImage: "clock.fill")) {
             Picker("Geçmişi otomatik sil", selection: $historyDays) {
                 Text("Hiçbir zaman").tag(0); Text("7 gün sonra").tag(7); Text("30 gün sonra").tag(30)
             }
             .onChange(of: historyDays) { _ in ScanHistory.shared.prune() }
             NavigationLink("Son taramalar (\(history.items.count))") { HistoryView() }
+        }
+    }
+
+    private var infoSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Geliştirici: leswes2 (emre)")
+                Text("Uygulama sürümü: 1.1.9 alpha")
+                Text("Not: Bu uygulama Yardımcı araçlardır")
+            }
+            .font(.footnote).foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .listRowBackground(Color.primary.opacity(0.06))
         }
     }
 }
