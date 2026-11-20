@@ -1,3 +1,4 @@
+// Sources/BannerSekil.swift
 import SwiftUI
 
 // Birim kareden (0...1) verilen rect'e dönüştürür
@@ -270,10 +271,12 @@ struct BNBracketShape: Shape {
 }
 
 // =====================================================================
-// ADIM 1c: 33 yeni şekil. id sırası, BNShapeKind'e 22'den sonra eklenecek
+// ADIM 1c + 1d: 61 yeni şekil. id sırası, BNShapeKind'e 22'den sonra eklenen
 // case'lerin sırasıyla AYNIDIR (id = rawValue - 22).
-// Açık (sadece çizgi) olanlar: 9, 11, 12, 14, 15, 27, 28
-// Sayı (count): çiçek/dişli/patlama için starPoints, spiral/zigzag/testere/basamak için waves
+// Açık (sadece çizgi) olanlar: 9, 11, 12, 14, 15, 27, 28, 37, 42, 46, 47, 48,
+// 51, 52, 54, 55, 56, 57
+// Sayı (count): çiçek/dişli/patlama/güneş için starPoints,
+// spiral/zigzag/testere/basamak/sinyal çubukları için waves
 // =====================================================================
 
 func bnPolyUnit(_ u: [(CGFloat, CGFloat)], _ r: CGRect, _ corner: CGFloat) -> Path {
@@ -332,7 +335,35 @@ struct BNNewShape: Shape {
         case 29: return bnPolyUnit(BNPts.slash, rect, corner)
         case 30: return doubleSlashPath(rect)
         case 31: return sawtoothPath(rect)
-        default: return stairsPath(rect)
+        case 32: return stairsPath(rect)
+        case 33: return elegantHeartPath(rect)
+        case 34: return doubleHeartPath(rect)
+        case 35: return brokenHeartPath(rect)
+        case 36: return heartArrowPath(rect)
+        case 37: return heartBeatPath(rect)
+        case 38: return bnUnit(sparkleUnit(0.5, 0.5, 1), rect)
+        case 39: return twinSparklePath(rect)
+        case 40: return sunPath(rect)
+        case 41: return moonStarPath(rect)
+        case 42: return snowflakePath(rect)
+        case 43: return compassPath(rect)
+        case 44: return gemPath(rect)
+        case 45: return lockPath(rect)
+        case 46: return powerPath(rect)
+        case 47: return terminalPath(rect)
+        case 48: return wifiPath(rect)
+        case 49: return barsPath(rect)
+        case 50: return barcodePath(rect)
+        case 51: return radarPath(rect)
+        case 52: return targetPath(rect)
+        case 53: return honeycombPath(rect)
+        case 54: return cutFramePath(rect)
+        case 55: return circuitPath(rect)
+        case 56: return refreshPath(rect)
+        case 57: return curvedArrowPath(rect)
+        case 58: return flagPath(rect)
+        case 59: return homePath(rect)
+        default: return envelopePath(rect)
         }
     }
 
@@ -670,5 +701,466 @@ struct BNNewShape: Shape {
         }
         u.append((1, 1))
         return bnPoly(bnUnitPts(u, rect), corner)
+    }
+
+    // ---------------------------------------------------------------
+    // ADIM 1d: 28 yeni şekil (id 33...60)
+    // ---------------------------------------------------------------
+
+    // Noktaları saat yönüne çevirir (üst üste binen parçalar birleşsin diye)
+    private func cwPts(_ pts: [CGPoint]) -> [CGPoint] {
+        var a: CGFloat = 0
+        for i in 0..<pts.count {
+            let p = pts[i]
+            let q = pts[(i + 1) % pts.count]
+            a += p.x * q.y - q.x * p.y
+        }
+        return a < 0 ? Array(pts.reversed()) : pts
+    }
+
+    // Birim koordinatlı kapalı çokgen (rect'e çevirmez)
+    private func polyUnitPath(_ pts: [CGPoint]) -> Path {
+        var p = Path()
+        guard let f = pts.first else { return p }
+        p.move(to: f)
+        for q in pts.dropFirst() { p.addLine(to: q) }
+        p.closeSubpath()
+        return p
+    }
+
+    // Birim koordinatlı açık çizgiler
+    private func openPaths(_ segs: [[(CGFloat, CGFloat)]], _ rect: CGRect) -> Path {
+        var p = Path()
+        for s in segs {
+            let q = bnUnitPts(s, rect)
+            guard let f = q.first else { continue }
+            p.move(to: f)
+            for pt in q.dropFirst() { p.addLine(to: pt) }
+        }
+        return p
+    }
+
+    private func circleRect(_ cx: Double, _ cy: Double, _ r: Double) -> CGRect {
+        return CGRect(x: CGFloat(cx - r), y: CGFloat(cy - r), width: CGFloat(r * 2), height: CGFloat(r * 2))
+    }
+
+    // Ok ucu: tip noktasından geriye iki çizgi
+    private func addHead(_ p: inout Path, _ tip: CGPoint, _ from: CGPoint, _ size: CGFloat) {
+        let dx = tip.x - from.x
+        let dy = tip.y - from.y
+        let len = max(0.0001, hypot(dx, dy))
+        let vx = -dx / len
+        let vy = -dy / len
+        for s in [CGFloat(1), CGFloat(-1)] {
+            let ang = Double(s) * Double.pi / 6
+            let c = CGFloat(cos(ang))
+            let sn = CGFloat(sin(ang))
+            let rx = vx * c - vy * sn
+            let ry = vx * sn + vy * c
+            p.move(to: tip)
+            p.addLine(to: CGPoint(x: tip.x + rx * size, y: tip.y + ry * size))
+        }
+    }
+
+    // Klasik kalp eğrisi (birim koordinat)
+    private func heartPts(_ cx: CGFloat, _ cy: CGFloat, _ s: CGFloat) -> [CGPoint] {
+        var out: [CGPoint] = []
+        let steps = 120
+        for i in 0..<steps {
+            let t = Double(i) * 2 * Double.pi / Double(steps)
+            let x = 16 * pow(sin(t), 3)
+            let y1 = 13 * cos(t) - 5 * cos(2 * t)
+            let y2 = 2 * cos(3 * t) + cos(4 * t)
+            let y = y1 - y2
+            out.append(CGPoint(x: cx + CGFloat(x / 32) * s,
+                               y: cy + CGFloat((12 - y) / 29 - 0.5) * s))
+        }
+        return cwPts(out)
+    }
+
+    private func elegantHeartPath(_ rect: CGRect) -> Path {
+        return bnUnit(polyUnitPath(heartPts(0.5, 0.5, 1)), rect)
+    }
+
+    private func doubleHeartPath(_ rect: CGRect) -> Path {
+        var p = polyUnitPath(heartPts(0.42, 0.56, 0.84))
+        p.addPath(polyUnitPath(heartPts(0.75, 0.29, 0.46)))
+        return bnUnit(p, rect)
+    }
+
+    private func brokenHeartPath(_ rect: CGRect) -> Path {
+        func hp(_ t: Double, _ dx: CGFloat) -> CGPoint {
+            let x = 16 * pow(sin(t), 3)
+            let y1 = 13 * cos(t) - 5 * cos(2 * t)
+            let y2 = 2 * cos(3 * t) + cos(4 * t)
+            let y = y1 - y2
+            return CGPoint(x: 0.5 + CGFloat(x / 32) * 0.9 + dx, y: CGFloat((12 - y) / 29))
+        }
+        let zig: [CGPoint] = [CGPoint(x: 0.58, y: 0.42), CGPoint(x: 0.44, y: 0.56), CGPoint(x: 0.57, y: 0.74)]
+        var p = Path()
+        // sağ yarım
+        p.move(to: hp(0, 0.03))
+        for i in 1...60 { p.addLine(to: hp(Double(i) * Double.pi / 60, 0.03)) }
+        for z in zig.reversed() { p.addLine(to: CGPoint(x: z.x + 0.03, y: z.y)) }
+        p.closeSubpath()
+        // sol yarım
+        p.move(to: hp(Double.pi, -0.03))
+        for i in 1...60 { p.addLine(to: hp(Double.pi + Double(i) * Double.pi / 60, -0.03)) }
+        for z in zig { p.addLine(to: CGPoint(x: z.x - 0.03, y: z.y)) }
+        p.closeSubpath()
+        return bnUnit(p, rect)
+    }
+
+    private func heartArrowPath(_ rect: CGRect) -> Path {
+        var p = polyUnitPath(heartPts(0.5, 0.54, 0.88))
+        let d = CGPoint(x: 0.7071, y: -0.7071)
+        let n = CGPoint(x: 0.7071, y: 0.7071)
+        let a = CGPoint(x: 0.1, y: 0.88)
+        func q(_ l: CGFloat, _ w: CGFloat) -> CGPoint {
+            return CGPoint(x: a.x + d.x * l + n.x * w, y: a.y + d.y * l + n.y * w)
+        }
+        let parts: [[CGPoint]] = [
+            [q(0, -0.018), q(1.05, -0.018), q(1.05, 0.018), q(0, 0.018)],
+            [q(1.22, 0), q(1.04, 0.085), q(1.04, -0.085)],
+            [q(0, 0.018), q(0.18, 0.018), q(0.08, 0.1), q(-0.1, 0.1)],
+            [q(0, -0.018), q(0.18, -0.018), q(0.08, -0.1), q(-0.1, -0.1)]
+        ]
+        for pts in parts {
+            p.addPath(polyUnitPath(cwPts(pts)))
+        }
+        return bnUnit(p, rect)
+    }
+
+    private func heartBeatPath(_ rect: CGRect) -> Path {
+        let segs: [[(CGFloat, CGFloat)]] = [
+            [(0, 0.5), (0.22, 0.5), (0.3, 0.36), (0.38, 0.5), (0.44, 0.5), (0.5, 0.04),
+             (0.58, 0.96), (0.65, 0.5), (0.7, 0.5), (0.78, 0.4), (0.86, 0.5), (1, 0.5)]
+        ]
+        return openPaths(segs, rect)
+    }
+
+    // 4 köşeli içbükey parıltı (birim koordinat)
+    private func sparkleUnit(_ cx: CGFloat, _ cy: CGFloat, _ s: CGFloat) -> Path {
+        let h = s / 2
+        let k = s * 0.09
+        var p = Path()
+        p.move(to: CGPoint(x: cx, y: cy - h))
+        p.addQuadCurve(to: CGPoint(x: cx + h, y: cy), control: CGPoint(x: cx + k, y: cy - k))
+        p.addQuadCurve(to: CGPoint(x: cx, y: cy + h), control: CGPoint(x: cx + k, y: cy + k))
+        p.addQuadCurve(to: CGPoint(x: cx - h, y: cy), control: CGPoint(x: cx - k, y: cy + k))
+        p.addQuadCurve(to: CGPoint(x: cx, y: cy - h), control: CGPoint(x: cx - k, y: cy - k))
+        p.closeSubpath()
+        return p
+    }
+
+    private func twinSparklePath(_ rect: CGRect) -> Path {
+        var p = sparkleUnit(0.36, 0.62, 0.7)
+        p.addPath(sparkleUnit(0.8, 0.22, 0.36))
+        return bnUnit(p, rect)
+    }
+
+    private func sunPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        p.addEllipse(in: circleRect(0.5, 0.5, 0.23))
+        let n = max(8, min(24, count * 2))
+        for i in 0..<n {
+            let a = -Double.pi / 2 + Double(i) * 2 * Double.pi / Double(n)
+            let w = Double.pi / Double(n) * 0.55
+            let r2 = (i % 2 == 0) ? 0.5 : 0.42
+            p.move(to: CGPoint(x: CGFloat(0.5 + 0.34 * cos(a - w)), y: CGFloat(0.5 + 0.34 * sin(a - w))))
+            p.addLine(to: CGPoint(x: CGFloat(0.5 + r2 * cos(a)), y: CGFloat(0.5 + r2 * sin(a))))
+            p.addLine(to: CGPoint(x: CGFloat(0.5 + 0.34 * cos(a + w)), y: CGFloat(0.5 + 0.34 * sin(a + w))))
+            p.closeSubpath()
+        }
+        return bnUnit(p, rect)
+    }
+
+    private func moonStarPath(_ rect: CGRect) -> Path {
+        let moonRect = CGRect(x: rect.minX, y: rect.minY + rect.height * 0.04,
+                              width: rect.width * 0.8, height: rect.height * 0.92)
+        var p = crescentPath(moonRect)
+        var u: [(CGFloat, CGFloat)] = []
+        for i in 0..<10 {
+            let a = -Double.pi / 2 + Double(i) * Double.pi / 5
+            let rr = (i % 2 == 0) ? 0.15 : 0.07
+            u.append((CGFloat(0.85 + rr * cos(a)), CGFloat(0.27 + rr * sin(a))))
+        }
+        p.addPath(bnPolyUnit(u, rect, 0))
+        return p
+    }
+
+    private func snowflakePath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let branches: [(Double, Double)] = [(0.32, 0.15), (0.18, 0.09)]
+        for k in 0..<6 {
+            let a = Double(k) * Double.pi / 3 - Double.pi / 2
+            let dx = cos(a)
+            let dy = sin(a)
+            p.move(to: CGPoint(x: 0.5, y: 0.5))
+            p.addLine(to: CGPoint(x: CGFloat(0.5 + 0.48 * dx), y: CGFloat(0.5 + 0.48 * dy)))
+            for br in branches {
+                let bx = 0.5 + br.0 * dx
+                let by = 0.5 + br.0 * dy
+                for s in [-1.0, 1.0] {
+                    let ba = a + s * Double.pi / 3
+                    p.move(to: CGPoint(x: CGFloat(bx), y: CGFloat(by)))
+                    p.addLine(to: CGPoint(x: CGFloat(bx + br.1 * cos(ba)), y: CGFloat(by + br.1 * sin(ba))))
+                }
+            }
+        }
+        return bnUnit(p, rect)
+    }
+
+    private func compassPath(_ rect: CGRect) -> Path {
+        var pts: [CGPoint] = []
+        for i in 0..<16 {
+            let a = -Double.pi / 2 + Double(i) * Double.pi / 8
+            var rr = 0.22
+            if i % 2 == 0 {
+                rr = ((i / 2) % 2 == 0) ? 1.0 : 0.62
+            }
+            pts.append(CGPoint(x: rect.midX + rect.width / 2 * CGFloat(rr * cos(a)),
+                               y: rect.midY + rect.height / 2 * CGFloat(rr * sin(a))))
+        }
+        return bnPoly(pts, 0)
+    }
+
+    private func gemPath(_ rect: CGRect) -> Path {
+        let outline: [(CGFloat, CGFloat)] = [(0.2, 0), (0.8, 0), (1, 0.32), (0.5, 1), (0, 0.32)]
+        var p = bnPolyUnit(outline, rect, 0)
+        let segs: [[(CGFloat, CGFloat)]] = [
+            [(0, 0.32), (1, 0.32)],
+            [(0.2, 0), (0.35, 0.32)],
+            [(0.8, 0), (0.65, 0.32)],
+            [(0.35, 0.32), (0.5, 1)],
+            [(0.65, 0.32), (0.5, 1)],
+            [(0.5, 0), (0.35, 0.32)],
+            [(0.5, 0), (0.65, 0.32)]
+        ]
+        p.addPath(openPaths(segs, rect))
+        return p
+    }
+
+    private func lockPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let body = CGRect(x: rect.minX + rect.width * 0.12, y: rect.minY + rect.height * 0.43,
+                          width: rect.width * 0.76, height: rect.height * 0.57)
+        let r = max(0, min(corner, min(body.width, body.height) / 2))
+        p.addRoundedRect(in: body, cornerSize: CGSize(width: r, height: r))
+        var u: [CGPoint] = [CGPoint(x: 0.26, y: 0.43), CGPoint(x: 0.26, y: 0.3)]
+        for i in 1...24 {
+            let a = Double.pi + Double(i) * Double.pi / 24
+            u.append(CGPoint(x: CGFloat(0.5 + 0.24 * cos(a)), y: CGFloat(0.3 + 0.24 * sin(a))))
+        }
+        u.append(CGPoint(x: 0.74, y: 0.43))
+        u.append(CGPoint(x: 0.64, y: 0.43))
+        for i in 0...24 {
+            let a = 2 * Double.pi - Double(i) * Double.pi / 24
+            u.append(CGPoint(x: CGFloat(0.5 + 0.14 * cos(a)), y: CGFloat(0.3 + 0.14 * sin(a))))
+        }
+        u.append(CGPoint(x: 0.36, y: 0.43))
+        p.addPath(bnUnit(polyUnitPath(u), rect))
+        return p
+    }
+
+    private func powerPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let steps = 60
+        for i in 0...steps {
+            let deg = -50.0 + 280.0 * Double(i) / Double(steps)
+            let a = deg * Double.pi / 180
+            let pt = CGPoint(x: CGFloat(0.5 + 0.42 * cos(a)), y: CGFloat(0.56 + 0.42 * sin(a)))
+            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+        }
+        p.move(to: CGPoint(x: 0.5, y: 0.04))
+        p.addLine(to: CGPoint(x: 0.5, y: 0.5))
+        return bnUnit(p, rect)
+    }
+
+    private func terminalPath(_ rect: CGRect) -> Path {
+        let segs: [[(CGFloat, CGFloat)]] = [
+            [(0, 0.1), (1, 0.1), (1, 0.9), (0, 0.9), (0, 0.1)],
+            [(0, 0.3), (1, 0.3)],
+            [(0.12, 0.45), (0.27, 0.6), (0.12, 0.75)],
+            [(0.34, 0.75), (0.56, 0.75)]
+        ]
+        return openPaths(segs, rect)
+    }
+
+    private func wifiPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let radii: [Double] = [0.22, 0.5, 0.78]
+        for r in radii {
+            for i in 0...40 {
+                let deg = -130.0 + 80.0 * Double(i) / 40.0
+                let a = deg * Double.pi / 180
+                let pt = CGPoint(x: CGFloat(0.5 + r * cos(a)), y: CGFloat(0.92 + r * sin(a)))
+                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+        }
+        p.addEllipse(in: circleRect(0.5, 0.92, 0.035))
+        return bnUnit(p, rect)
+    }
+
+    private func barsPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let n = max(2, min(8, count + 1))
+        let gap = 0.4
+        let bw = 1.0 / (Double(n) + Double(n - 1) * gap)
+        for i in 0..<n {
+            let x = Double(i) * bw * (1 + gap)
+            let hf = Double(i + 1) / Double(n)
+            let r = CGRect(x: rect.minX + rect.width * CGFloat(x),
+                           y: rect.minY + rect.height * CGFloat(1 - hf),
+                           width: rect.width * CGFloat(bw),
+                           height: rect.height * CGFloat(hf))
+            let rad = max(0, min(corner, min(r.width, r.height) / 2))
+            p.addRoundedRect(in: r, cornerSize: CGSize(width: rad, height: rad))
+        }
+        return p
+    }
+
+    private func barcodePath(_ rect: CGRect) -> Path {
+        let bars: [Double] = [2, 1, 3, 1, 2, 1, 1, 3, 1, 2, 3, 1, 1, 2, 1, 3, 2]
+        let gap = 1.2
+        var total = 0.0
+        for b in bars { total += b }
+        total += gap * Double(bars.count - 1)
+        var p = Path()
+        var x = 0.0
+        for b in bars {
+            p.addRect(CGRect(x: rect.minX + rect.width * CGFloat(x / total), y: rect.minY,
+                             width: rect.width * CGFloat(b / total), height: rect.height))
+            x += b + gap
+        }
+        return p
+    }
+
+    private func radarPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let radii: [Double] = [0.5, 0.33, 0.16]
+        for r in radii {
+            p.addEllipse(in: circleRect(0.5, 0.5, r))
+        }
+        p.move(to: CGPoint(x: 0.5, y: 0))
+        p.addLine(to: CGPoint(x: 0.5, y: 1))
+        p.move(to: CGPoint(x: 0, y: 0.5))
+        p.addLine(to: CGPoint(x: 1, y: 0.5))
+        p.move(to: CGPoint(x: 0.5, y: 0.5))
+        p.addLine(to: CGPoint(x: 0.85, y: 0.15))
+        return bnUnit(p, rect)
+    }
+
+    private func targetPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let radii: [Double] = [0.5, 0.37, 0.24, 0.11]
+        for r in radii {
+            p.addEllipse(in: circleRect(0.5, 0.5, r))
+        }
+        return bnUnit(p, rect)
+    }
+
+    private func honeycombPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        let r = 0.19
+        let d = sqrt(3.0) * r
+        var centers: [(Double, Double)] = [(0.5, 0.5)]
+        for k in 0..<6 {
+            let a = Double(k) * Double.pi / 3
+            centers.append((0.5 + d * cos(a), 0.5 + d * sin(a)))
+        }
+        let cr = r * 0.9
+        for c in centers {
+            var pts: [(CGFloat, CGFloat)] = []
+            for i in 0..<6 {
+                let a = -Double.pi / 2 + Double(i) * Double.pi / 3
+                pts.append((CGFloat(c.0 + cr * cos(a)), CGFloat(c.1 + cr * sin(a))))
+            }
+            p.addPath(bnPolyUnit(pts, rect, 0))
+        }
+        return p
+    }
+
+    private func cutFramePath(_ rect: CGRect) -> Path {
+        let segs: [[(CGFloat, CGFloat)]] = [
+            [(0.08, 0), (1, 0), (1, 0.92), (0.92, 1), (0, 1), (0, 0.08), (0.08, 0)],
+            [(0.14, 0.12), (0.45, 0.12)],
+            [(0.55, 0.88), (0.86, 0.88)]
+        ]
+        return openPaths(segs, rect)
+    }
+
+    private func circuitPath(_ rect: CGRect) -> Path {
+        let lines: [[(CGFloat, CGFloat)]] = [
+            [(0.05, 0.15), (0.35, 0.15), (0.5, 0.3), (0.5, 0.55), (0.72, 0.8), (0.95, 0.8)],
+            [(0.05, 0.55), (0.2, 0.55), (0.3, 0.65), (0.3, 0.92)],
+            [(0.68, 0.05), (0.68, 0.2), (0.82, 0.34), (0.95, 0.34)]
+        ]
+        var p = openPaths(lines, rect)
+        var nodes = Path()
+        let pts: [(Double, Double)] = [(0.05, 0.15), (0.95, 0.8), (0.05, 0.55),
+                                       (0.3, 0.92), (0.68, 0.05), (0.95, 0.34)]
+        for c in pts {
+            nodes.addEllipse(in: circleRect(c.0, c.1, 0.035))
+        }
+        p.addPath(bnUnit(nodes, rect))
+        return p
+    }
+
+    private func refreshPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        var last = CGPoint.zero
+        var prev = CGPoint.zero
+        let steps = 70
+        for i in 0...steps {
+            let deg = -40.0 + 290.0 * Double(i) / Double(steps)
+            let a = deg * Double.pi / 180
+            let pt = CGPoint(x: CGFloat(0.5 + 0.4 * cos(a)), y: CGFloat(0.5 + 0.4 * sin(a)))
+            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            prev = last
+            last = pt
+        }
+        addHead(&p, last, prev, 0.2)
+        return bnUnit(p, rect)
+    }
+
+    private func curvedArrowPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0.05, y: 0.88))
+        p.addQuadCurve(to: CGPoint(x: 0.88, y: 0.2), control: CGPoint(x: 0.12, y: 0.15))
+        addHead(&p, CGPoint(x: 0.88, y: 0.2), CGPoint(x: 0.72, y: 0.19), 0.2)
+        return bnUnit(p, rect)
+    }
+
+    private func flagPath(_ rect: CGRect) -> Path {
+        var p = Path()
+        p.addRect(CGRect(x: 0.04, y: 0, width: 0.08, height: 1))
+        p.move(to: CGPoint(x: 0.12, y: 0.06))
+        p.addCurve(to: CGPoint(x: 0.96, y: 0.12), control1: CGPoint(x: 0.38, y: -0.02), control2: CGPoint(x: 0.62, y: 0.26))
+        p.addLine(to: CGPoint(x: 0.96, y: 0.64))
+        p.addCurve(to: CGPoint(x: 0.12, y: 0.58), control1: CGPoint(x: 0.62, y: 0.78), control2: CGPoint(x: 0.38, y: 0.4))
+        p.closeSubpath()
+        return bnUnit(p, rect)
+    }
+
+    // Ev: kapı, dolguda boşluk olarak görünür
+    private func homePath(_ rect: CGRect) -> Path {
+        let house: [(CGFloat, CGFloat)] = [(0.5, 0), (1, 0.46), (0.86, 0.46), (0.86, 1),
+                                           (0.14, 1), (0.14, 0.46), (0, 0.46)]
+        var p = bnPolyUnit(house, rect, corner)
+        let door: [(CGFloat, CGFloat)] = [(0.4, 1), (0.6, 1), (0.6, 0.64), (0.4, 0.64)]
+        p.addPath(bnPolyUnit(door, rect, 0))
+        return p
+    }
+
+    private func envelopePath(_ rect: CGRect) -> Path {
+        let body = CGRect(x: rect.minX, y: rect.minY + rect.height * 0.12,
+                          width: rect.width, height: rect.height * 0.76)
+        let r = max(0, min(corner, min(body.width, body.height) / 2))
+        var p = Path()
+        p.addRoundedRect(in: body, cornerSize: CGSize(width: r, height: r))
+        let flap: [[(CGFloat, CGFloat)]] = [[(0.04, 0.17), (0.5, 0.54), (0.96, 0.17)]]
+        p.addPath(openPaths(flap, rect))
+        return p
     }
 }
