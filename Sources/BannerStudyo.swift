@@ -1,3 +1,4 @@
+// Sources/BannerStudyo.swift
 import SwiftUI
 import UIKit
 import PhotosUI
@@ -6,6 +7,14 @@ func bnRow(_ title: String, _ v: Binding<Double>, _ r: ClosedRange<Double>) -> s
     let shown = r.upperBound <= 1.5 ? "\(Int(v.wrappedValue * 100))%" : "\(Int(v.wrappedValue))"
     return VStack(alignment: .leading, spacing: 2) {
         Text("\(title): \(shown)").font(.caption)
+        Slider(value: v, in: r)
+    }
+}
+
+// Ondalıklı değer gösteren kaydırıcı (foto ayarları için)
+func bnRowN(_ title: String, _ v: Binding<Double>, _ r: ClosedRange<Double>) -> some View {
+    return VStack(alignment: .leading, spacing: 2) {
+        Text("\(title): \(String(format: "%.2f", v.wrappedValue))").font(.caption)
         Slider(value: v, in: r)
     }
 }
@@ -51,9 +60,105 @@ struct BNShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
+// Şekil seçicideki küçük önizleme
+struct BNShapeThumb: View {
+    let kind: BNShapeKind
+
+    private var layer: BNLayer {
+        var l = BNLayer(kind: .shape)
+        l.shape = kind
+        l.w = 100
+        l.h = 100
+        l.lineWidth = 7
+        l.color = Color.primary
+        l.glow = 0
+        l.glowColor = Color.clear
+        l.fillKind = .none
+        l.corner = 14
+        return l
+    }
+
+    var body: some View {
+        BNLayerView(l: layer)
+            .frame(width: 100, height: 100)
+            .scaleEffect(0.55)
+            .frame(width: 60, height: 60)
+    }
+}
+
+// Kategorili, küçük resimli şekil seçici
+struct BNShapePicker: View {
+    let current: BNShapeKind
+    let onPick: (BNShapeKind) -> Void
+    @State private var cat: BNShapeCategory
+    @Environment(\.presentationMode) private var pm
+
+    init(current: BNShapeKind, onPick: @escaping (BNShapeKind) -> Void) {
+        self.current = current
+        self.onPick = onPick
+        _cat = State(initialValue: current.category)
+    }
+
+    private var columns: [GridItem] {
+        return Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    }
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(BNShapeCategory.allCases, id: \.self) { c in
+                            Button { cat = c } label: {
+                                Text(c.name)
+                                    .font(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(cat == c ? Color.accentColor : Color.gray.opacity(0.3))
+                                    .foregroundColor(cat == c ? Color.white : Color.primary)
+                                    .cornerRadius(8)
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(cat.shapes, id: \.self) { k in
+                            Button {
+                                onPick(k)
+                                pm.wrappedValue.dismiss()
+                            } label: {
+                                VStack(spacing: 4) {
+                                    BNShapeThumb(kind: k)
+                                        .frame(width: 60, height: 60)
+                                    Text(k.name)
+                                        .font(.caption2)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(6)
+                                .background(k == current ? Color.accentColor.opacity(0.35) : Color.gray.opacity(0.2))
+                                .cornerRadius(10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.bottom, 16)
+                }
+            }
+            .navigationBarTitle("Şekil seç", displayMode: .inline)
+            .navigationBarItems(trailing: Button("Kapat") { pm.wrappedValue.dismiss() })
+        }
+    }
+}
+
 struct BNLayerEditor: View {
     @ObservedObject var doc: BNDoc
     let layer: BNLayer
+    @State private var showShapes = false
 
     private func b<T>(_ kp: WritableKeyPath<BNLayer, T>) -> Binding<T> {
         let fb = layer[keyPath: kp]
@@ -160,7 +265,96 @@ struct BNLayerEditor: View {
         case .shape:
             shapeControls
         case .image:
+            photoControls
+        }
+    }
+
+    // ---------- Foto katmanı: ayarlar, filtreler, kırpma, çerçeve ----------
+
+    private func rotatePhoto(_ d: Int) {
+        let r = b(\.photo.rot90)
+        r.wrappedValue = r.wrappedValue + d
+    }
+
+    private func resetPhoto() {
+        if let i = doc.layers.firstIndex(where: { $0.id == layer.id }) {
+            doc.record()
+            doc.layers[i].photo = BNPhotoAdj()
+        }
+    }
+
+    private var photoControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
             bnRow("Genişlik", b(\.w), 50...2000)
+            DisclosureGroup("Kırp ve döndür") { photoGeo }
+            DisclosureGroup("Işık ve renk") { photoLight }
+            DisclosureGroup("Filtreler") { photoFilters }
+            DisclosureGroup("Köşe ve çerçeve") { photoFrameBox }
+            Button { resetPhoto() } label: { Text("Foto ayarlarını sıfırla") }
+                .buttonStyle(.bordered)
+        }
+    }
+
+    private var photoGeo: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            bnRow("Kırp sol", b(\.photo.cropL), 0...0.45)
+            bnRow("Kırp sağ", b(\.photo.cropR), 0...0.45)
+            bnRow("Kırp üst", b(\.photo.cropT), 0...0.45)
+            bnRow("Kırp alt", b(\.photo.cropB), 0...0.45)
+            HStack {
+                Button { rotatePhoto(1) } label: { Text("90° sağa") }
+                    .buttonStyle(.bordered)
+                Button { rotatePhoto(-1) } label: { Text("90° sola") }
+                    .buttonStyle(.bordered)
+            }
+            Toggle("Yatay çevir", isOn: b(\.photo.flipH))
+            Toggle("Dikey çevir", isOn: b(\.photo.flipV))
+        }
+    }
+
+    private var photoLight: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            bnRowN("Pozlama", b(\.photo.exposure), -2...2)
+            bnRowN("Parlaklık", b(\.photo.brightness), -0.5...0.5)
+            bnRowN("Kontrast", b(\.photo.contrast), 0.5...1.5)
+            bnRowN("Doygunluk", b(\.photo.saturation), 0...2)
+            bnRowN("Sıcaklık", b(\.photo.warmth), -1...1)
+            bnRowN("Gölgeleri aç", b(\.photo.shadows), -1...1)
+            bnRowN("Parlak alanı azalt", b(\.photo.highlights), 0...1)
+            bnRowN("Keskinlik", b(\.photo.sharpness), 0...2)
+        }
+    }
+
+    private var photoFilters: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    ForEach(BNFilter.allCases, id: \.self) { f in
+                        Button { b(\.photo.filter).wrappedValue = f } label: {
+                            Text(f.name)
+                                .font(.caption)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(layer.photo.filter == f ? Color.accentColor : Color.gray.opacity(0.3))
+                                .foregroundColor(layer.photo.filter == f ? Color.white : Color.primary)
+                                .cornerRadius(8)
+                        }
+                    }
+                }
+            }
+            if layer.photo.filter != .none {
+                bnRow("Filtre gücü", b(\.photo.filterAmount), 0...1)
+            }
+        }
+    }
+
+    private var photoFrameBox: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            bnRow("Köşe yuvarlama", b(\.photo.corner), 0...400)
+            bnRow("Çerçeve kalınlığı", b(\.photo.frameW), 0...60)
+            if layer.photo.frameW > 0 {
+                ColorPicker("Çerçeve rengi", selection: b(\.photo.frameColor))
+            }
         }
     }
 
@@ -214,12 +408,8 @@ struct BNLayerEditor: View {
             HStack {
                 Text("Şekil")
                 Spacer()
-                Picker("Şekil", selection: b(\.shape)) {
-                    ForEach(BNShapeKind.allCases, id: \.self) { k in
-                        Text(k.name).tag(k)
-                    }
-                }
-                .pickerStyle(.menu)
+                Button { showShapes = true } label: { Text(layer.shape.name) }
+                    .buttonStyle(.bordered)
             }
             bnRow("Genişlik", b(\.w), 20...1800)
             if layer.shape != .line {
@@ -235,6 +425,11 @@ struct BNLayerEditor: View {
             }
             ColorPicker("Parlama rengi", selection: b(\.glowColor))
             bnRow("Parlama", b(\.glow), 0...120)
+        }
+        .sheet(isPresented: $showShapes) {
+            BNShapePicker(current: layer.shape) { k in
+                b(\.shape).wrappedValue = k
+            }
         }
     }
 
@@ -296,6 +491,15 @@ struct BNLayerEditor: View {
         if layer.shape == .star {
             bnRow("Köşe sayısı", bi(\.starPoints), 3...12)
             bnRow("İç yarıçap", b(\.starInner), 0.1...0.95)
+        }
+        if layer.shape.usesPoints {
+            bnRow("Köşe / ışın sayısı", bi(\.starPoints), 3...12)
+        }
+        if layer.shape == .burst {
+            bnRow("İç yarıçap", b(\.starInner), 0.2...0.9)
+        }
+        if layer.shape.usesWaveCount {
+            bnRow("Adet", bi(\.waves), 1...12)
         }
         if layer.shape == .polygon {
             bnRow("Kenar sayısı", bi(\.polySides), 3...12)
