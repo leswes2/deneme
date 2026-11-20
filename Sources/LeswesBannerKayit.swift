@@ -1,3 +1,4 @@
+// Sources/LeswesBannerKayit.swift
 import SwiftUI
 import UIKit
 
@@ -21,6 +22,78 @@ struct BNColorC: Codable {
 
     var color: Color {
         Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+    }
+}
+
+// Foto ayarları ve filtreler (hepsi BNLayerC içinde opsiyonel, eski kayıtlar açılır)
+struct BNPhotoC: Codable {
+    var brightness: Double
+    var contrast: Double
+    var saturation: Double
+    var sharpness: Double
+    var exposure: Double
+    var warmth: Double
+    var shadows: Double
+    var highlights: Double
+    var filter: Int
+    var filterAmount: Double
+    var cropL: Double
+    var cropR: Double
+    var cropT: Double
+    var cropB: Double
+    var rot90: Int
+    var flipH: Bool
+    var flipV: Bool
+    var corner: Double
+    var frameW: Double
+    var frameColor: BNColorC
+
+    init(_ a: BNPhotoAdj) {
+        brightness = a.brightness
+        contrast = a.contrast
+        saturation = a.saturation
+        sharpness = a.sharpness
+        exposure = a.exposure
+        warmth = a.warmth
+        shadows = a.shadows
+        highlights = a.highlights
+        filter = a.filter.rawValue
+        filterAmount = a.filterAmount
+        cropL = a.cropL
+        cropR = a.cropR
+        cropT = a.cropT
+        cropB = a.cropB
+        rot90 = a.rot90
+        flipH = a.flipH
+        flipV = a.flipV
+        corner = a.corner
+        frameW = a.frameW
+        frameColor = BNColorC(a.frameColor)
+    }
+
+    func make() -> BNPhotoAdj {
+        var a = BNPhotoAdj()
+        a.brightness = brightness
+        a.contrast = contrast
+        a.saturation = saturation
+        a.sharpness = sharpness
+        a.exposure = exposure
+        a.warmth = warmth
+        a.shadows = shadows
+        a.highlights = highlights
+        a.filter = BNFilter(rawValue: filter) ?? .none
+        a.filterAmount = filterAmount
+        a.cropL = cropL
+        a.cropR = cropR
+        a.cropT = cropT
+        a.cropB = cropB
+        a.rot90 = rot90
+        a.flipH = flipH
+        a.flipV = flipV
+        a.corner = corner
+        a.frameW = frameW
+        a.frameColor = frameColor.color
+        return a
     }
 }
 
@@ -76,6 +149,8 @@ struct BNLayerC: Codable {
     var strokeOn: Bool?
     var flipH: Bool?
     var flipV: Bool?
+    // Foto ayarları (opsiyonel)
+    var photoJ: BNPhotoC?
 
     init(_ l: BNLayer) {
         switch l.kind {
@@ -131,6 +206,7 @@ struct BNLayerC: Codable {
         strokeOn = l.strokeOn
         flipH = l.flipH
         flipV = l.flipV
+        photoJ = BNPhotoC(l.photo)
     }
 
     // Dolgu alanlarını yükler; eski kayıtlarda filled == true ise düz dolguya çevirir
@@ -207,6 +283,9 @@ struct BNLayerC: Codable {
         l.waves = waves ?? 3
         l.plusThick = plusThick ?? 0.3
         loadFill(into: &l)
+        if let pj = photoJ {
+            l.photo = pj.make()
+        }
         return l
     }
 }
