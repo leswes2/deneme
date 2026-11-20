@@ -1,3 +1,4 @@
+// Sources/LockViews.swift
 import SwiftUI
 
 struct ShakeEffect: GeometryEffect {
@@ -29,11 +30,17 @@ struct PrivacyCover: View {
 // MARK: - Ortak görünüm parçaları
 struct LockBackground: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    @AppStorage("accent2On") private var accent2On = false
+    @AppStorage("accent2Hex") private var accent2Hex = Theme.defaultHex2
     var body: some View {
         ZStack {
             Color.black
-            RadialGradient(gradient: Gradient(colors: [Color(hex: accentHex).opacity(0.28), Color.clear]),
+            RadialGradient(gradient: Gradient(colors: [Color(hex: accentHex).opacity(0.32), Color.clear]),
                            center: .top, startRadius: 10, endRadius: 420)
+            if accent2On {
+                RadialGradient(gradient: Gradient(colors: [Color(hex: accent2Hex).opacity(0.26), Color.clear]),
+                               center: .bottom, startRadius: 10, endRadius: 380)
+            }
         }
         .ignoresSafeArea()
     }
@@ -42,6 +49,11 @@ struct LockBackground: View {
 struct LockGlyph: View {
     var symbol = "lock.fill"
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    @AppStorage("accent2On") private var accent2On = false
+    @AppStorage("accent2Hex") private var accent2Hex = Theme.defaultHex2
+    @AppStorage("glowOn") private var glowOn = false
+    @AppStorage("glowLevel") private var glowLevel = 8.0
+    @State private var pulse = false
     var body: some View {
         let accent = Color(hex: accentHex)
         return ZStack {
@@ -49,15 +61,20 @@ struct LockGlyph: View {
                 .fill(RadialGradient(gradient: Gradient(colors: [accent.opacity(0.45), Color.clear]),
                                      center: .center, startRadius: 4, endRadius: 70))
                 .frame(width: 140, height: 140)
+                .scaleEffect(pulse ? 1.08 : 0.94)
             Circle()
                 .fill(Color.white.opacity(0.06))
                 .frame(width: 72, height: 72)
-                .overlay(Circle().stroke(accent.opacity(0.7), lineWidth: 1.5))
+                .overlay(Circle().stroke(Theme.gradient(accentHex, accent2On ? accent2Hex : nil), lineWidth: 1.8))
             Image(systemName: symbol)
                 .font(.system(size: 28, weight: .semibold))
                 .foregroundColor(accent)
+                .neonGlow(accent, on: glowOn, level: glowLevel)
         }
         .frame(height: 110)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) { pulse = true }
+        }
     }
 }
 
@@ -81,6 +98,8 @@ struct PinEntry: View {
     var submitTitle = "Devam"
     var onSubmit: () -> Void
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+    @AppStorage("accent2On") private var accent2On = false
+    @AppStorage("accent2Hex") private var accent2Hex = Theme.defaultHex2
 
     private var accent: Color { Color(hex: accentHex) }
     private var dotCount: Int { min(maxLen, max(minLen, text.count)) }
@@ -180,7 +199,7 @@ struct PinEntry: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .background(Capsule().fill(accent.opacity(ok ? 1 : 0.3)))
+                .background(Capsule().fill(Theme.gradient(accentHex, accent2On ? accent2Hex : nil)).opacity(ok ? 1 : 0.3))
                 .shadow(color: accent.opacity(ok ? 0.45 : 0), radius: 10, y: 3)
         }
         .disabled(!ok)
@@ -192,6 +211,7 @@ struct PinEntry: View {
 struct PinCreateFlow: View {
     var title: String
     var onDone: (String) -> Void
+    @State private var len = 4
     @State private var first = ""
     @State private var input = ""
     @State private var confirming = false
@@ -203,20 +223,30 @@ struct PinCreateFlow: View {
             Spacer(minLength: 10)
             LockGlyph(symbol: confirming ? "checkmark.shield.fill" : "lock.shield.fill")
             LockTitle(text: confirming ? "PIN'i tekrar gir" : title)
-            Text(msg.isEmpty ? (confirming ? "Aynı PIN'i yeniden gir." : "4–6 haneli bir PIN seç.") : msg)
+            if !confirming {
+                Picker("", selection: $len) {
+                    Text("4 hane").tag(4)
+                    Text("6 hane").tag(6)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 220)
+                .onChange(of: len) { _ in input = "" }
+            }
+            Text(msg.isEmpty ? (confirming ? "Aynı PIN'i yeniden gir." : "\(len) haneli bir PIN seç.") : msg)
                 .font(.footnote).foregroundColor(msg.isEmpty ? .secondary : .red)
                 .multilineTextAlignment(.center).frame(minHeight: 34)
-            PinEntry(text: $input, maxLen: 6, minLen: 4, shake: shake, autoSubmit: confirming && first.count == 6, onSubmit: submit)
+            PinEntry(text: $input, maxLen: len, minLen: len, shake: shake, autoSubmit: true, onSubmit: submit)
             Spacer(minLength: 0)
         }
         .padding()
     }
     private func submit() {
         if !confirming {
-            guard input.count >= 4 else { return }
+            guard input.count >= len else { return }
             first = input; input = ""
             withAnimation(Theme.spring) { confirming = true; msg = "" }
         } else if input == first {
+            UserDefaults.standard.set(first.count, forKey: "pinLen")
             onDone(first)
         } else {
             Haptics.error()
@@ -297,6 +327,7 @@ struct LockView: View {
     @EnvironmentObject private var lock: AppLock
     @Environment(\.scenePhase) private var phase
     @AppStorage("bioEnabled") private var bioEnabled = false
+    @AppStorage("pinLen") private var pinLen = 0
     @State private var mode = LockMode.pin
     @State private var pin = ""
     @State private var code = ""
@@ -362,7 +393,8 @@ struct LockView: View {
             Text(remaining > 0 ? lockText : (msg.isEmpty ? "PIN gir" : msg))
                 .font(.footnote).foregroundColor(remaining > 0 || !msg.isEmpty ? .red : .secondary)
                 .multilineTextAlignment(.center).frame(minHeight: 34)
-            PinEntry(text: $pin, disabled: remaining > 0, shake: shake,
+            PinEntry(text: $pin, maxLen: pinLen > 0 ? pinLen : 6, minLen: pinLen > 0 ? pinLen : 4,
+                     disabled: remaining > 0, shake: shake,
                      bioSymbol: (bioEnabled && bioAvail) ? Biometrics.symbol : nil, onBio: { runBio() }, submitTitle: "Aç", onSubmit: tryPin)
             Button("PIN'imi unuttum") { msg = ""; pin = ""; mode = .recovery }
                 .font(.footnote).foregroundColor(.secondary)
