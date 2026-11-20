@@ -1,3 +1,4 @@
+// Sources/Support.swift
 import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
@@ -9,6 +10,7 @@ import UniformTypeIdentifiers
 enum Prefs {
     static var autoLockSec: Int { (UserDefaults.standard.object(forKey: "autoLockSec") as? Int) ?? 30 }
     static var idleSec: Int { (UserDefaults.standard.object(forKey: "idleSec") as? Int) ?? 300 }
+    static var hapticsOn: Bool { (UserDefaults.standard.object(forKey: "hapticsOn") as? Bool) ?? true }
 }
 
 // MARK: - Tema
@@ -17,14 +19,57 @@ struct AccentPreset: Identifiable {
     let hex: String
     var id: String { hex }
 }
+struct NeonPair: Identifiable {
+    let name: String
+    let hex1: String
+    let hex2: String
+    var id: String { name }
+}
 enum Theme {
     static let defaultHex = "D93A2F"
+    static let defaultHex2 = "2F6FD0"
     static let spring = Animation.spring(response: 0.35, dampingFraction: 0.85)
     static let presets: [AccentPreset] = [
         AccentPreset(name: "Kırmızı", hex: "D93A2F"), AccentPreset(name: "Turuncu", hex: "E0782A"),
         AccentPreset(name: "Sarı", hex: "D4A417"), AccentPreset(name: "Yeşil", hex: "3C9A4F"),
         AccentPreset(name: "Turkuaz", hex: "2A9D9A"), AccentPreset(name: "Mavi", hex: "2F6FD0"),
-        AccentPreset(name: "Kahve", hex: "8B5E3C"), AccentPreset(name: "Gri", hex: "6B7280")]
+        AccentPreset(name: "Kahve", hex: "8B5E3C"), AccentPreset(name: "Gri", hex: "6B7280"),
+        AccentPreset(name: "Neon Pembe", hex: "FF2E93"), AccentPreset(name: "Neon Mor", hex: "B026FF"),
+        AccentPreset(name: "Neon Mavi", hex: "1F51FF"), AccentPreset(name: "Neon Camgöbeği", hex: "00F0FF"),
+        AccentPreset(name: "Neon Yeşil", hex: "39FF14"), AccentPreset(name: "Neon Limon", hex: "CCFF00"),
+        AccentPreset(name: "Neon Sarı", hex: "FFE700"), AccentPreset(name: "Neon Turuncu", hex: "FF6A00"),
+        AccentPreset(name: "Neon Kırmızı", hex: "FF073A"), AccentPreset(name: "Fuşya", hex: "FF00FF"),
+        AccentPreset(name: "Mor", hex: "7B2FF7"), AccentPreset(name: "Lacivert", hex: "1E3A8A"),
+        AccentPreset(name: "Zümrüt", hex: "00C896"), AccentPreset(name: "Gül", hex: "FF6B9D"),
+        AccentPreset(name: "Altın", hex: "FFB800"), AccentPreset(name: "Beyaz", hex: "F2F2F2")]
+    static let neonPairs: [NeonPair] = [
+        NeonPair(name: "Siber", hex1: "FF2E93", hex2: "00F0FF"),
+        NeonPair(name: "Gün Batımı", hex1: "FF6A00", hex2: "FF2E93"),
+        NeonPair(name: "Okyanus", hex1: "1F51FF", hex2: "00F0FF"),
+        NeonPair(name: "Zehir", hex1: "39FF14", hex2: "B026FF"),
+        NeonPair(name: "Lav", hex1: "FF073A", hex2: "FFE700"),
+        NeonPair(name: "Orman", hex1: "00C896", hex2: "CCFF00"),
+        NeonPair(name: "Galaksi", hex1: "7B2FF7", hex2: "1F51FF"),
+        NeonPair(name: "Şeker", hex1: "FF6B9D", hex2: "00F0FF"),
+        NeonPair(name: "Ateş", hex1: "FF073A", hex2: "FF6A00"),
+        NeonPair(name: "Buz", hex1: "00F0FF", hex2: "F2F2F2")]
+    static func gradient(_ h1: String, _ h2: String?) -> LinearGradient {
+        LinearGradient(gradient: Gradient(colors: [Color(hex: h1), Color(hex: h2 ?? h1)]),
+                       startPoint: .leading, endPoint: .trailing)
+    }
+}
+struct NeonGlow: ViewModifier {
+    var color: Color
+    var on: Bool
+    var level: Double
+    func body(content: Content) -> some View {
+        content.shadow(color: on ? color.opacity(0.9) : Color.clear, radius: on ? CGFloat(level) : 0)
+    }
+}
+extension View {
+    func neonGlow(_ color: Color, on: Bool, level: Double) -> some View {
+        modifier(NeonGlow(color: color, on: on, level: level))
+    }
 }
 extension Color {
     init(hex: String) {
@@ -50,9 +95,9 @@ enum Stamp {
 
 // MARK: - Haptic
 enum Haptics {
-    static func success() { DispatchQueue.main.async { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
-    static func error() { DispatchQueue.main.async { UINotificationFeedbackGenerator().notificationOccurred(.error) } }
-    static func light() { DispatchQueue.main.async { UIImpactFeedbackGenerator(style: .light).impactOccurred() } }
+    static func success() { guard Prefs.hapticsOn else { return }; DispatchQueue.main.async { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
+    static func error() { guard Prefs.hapticsOn else { return }; DispatchQueue.main.async { UINotificationFeedbackGenerator().notificationOccurred(.error) } }
+    static func light() { guard Prefs.hapticsOn else { return }; DispatchQueue.main.async { UIImpactFeedbackGenerator(style: .light).impactOccurred() } }
 }
 
 // MARK: - Tarama geçmişi
