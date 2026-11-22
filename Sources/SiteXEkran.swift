@@ -25,6 +25,9 @@ struct SiteXEkran: View {
     @State private var seciliSilOnay = false
     @State private var hepsiSilOnay = false
     @State private var cikisOnay = false
+    @State private var tokenSilOnay = false
+    @State private var tokenSheet = false
+    @State private var tokenGirisi = ""
     @State private var paylas: SiteXPaylas? = nil
     @State private var kopyalandi = false
 
@@ -37,13 +40,17 @@ struct SiteXEkran: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if c.kurulu { ana } else { kurulum }
+            if c.kurulu {
+                ana.sheet(isPresented: $tokenSheet) { tokenSayfa }
+            } else {
+                kurulum
+            }
         }
         .background(Color(.systemBackground).ignoresSafeArea())
         .onAppear { if active && c.kurulu { Task { await c.yenile(zorla: true) } } }
         .onChange(of: active) { a in if a && c.kurulu { Task { await c.yenile(zorla: true) } } }
         .onReceive(zamanlayici) { _ in
-            if active && c.kurulu && !c.islemde { Task { await c.yenile() } }
+            if active && c.kurulu && !c.islemde && !c.uyandiriliyor { Task { await c.yenile() } }
         }
         .sheet(item: $paylas) { p in ActivityView(items: [p.url]) }
         .confirmationDialog("Seçilen \(secili.count) IP silinsin mi?", isPresented: $seciliSilOnay, titleVisibility: .visible) {
@@ -61,6 +68,10 @@ struct SiteXEkran: View {
         }
         .confirmationDialog("Kayıtlı adres ve anahtar silinsin mi?", isPresented: $cikisOnay, titleVisibility: .visible) {
             Button("Çıkış yap", role: .destructive) { c.cikis(); secili = []; secimModu = false }
+            Button("Vazgeç", role: .cancel) {}
+        }
+        .confirmationDialog("GitHub token silinsin mi?", isPresented: $tokenSilOnay, titleVisibility: .visible) {
+            Button("Token'ı sil", role: .destructive) { c.tokenSil() }
             Button("Vazgeç", role: .cancel) {}
         }
     }
@@ -112,6 +123,50 @@ struct SiteXEkran: View {
         }
     }
 
+    // MARK: GitHub token sayfası
+    private var tokenSayfa: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("GitHub token").font(.system(size: 22, weight: .bold))
+            Text("Codespace uyuyunca uygulama kendini uyandırsın diye. Token sadece bu telefonda, Keychain'de saklanır.")
+                .font(.subheadline).foregroundColor(.secondary)
+            SecureField("github_pat_...", text: $tokenGirisi)
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12).fill(kart))
+            HStack(spacing: 10) {
+                Button {
+                    if let s = UIPasteboard.general.string { tokenGirisi = s }
+                } label: {
+                    Label("Panodan yapıştır", systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .overlay(Capsule().stroke(grad, lineWidth: 1.5))
+                        .foregroundColor(accent)
+                }.buttonStyle(.plain)
+                Button {
+                    if c.tokenKaydet(tokenGirisi) {
+                        tokenGirisi = ""
+                        tokenSheet = false
+                        Haptics.success()
+                    } else { Haptics.error() }
+                } label: {
+                    Label("Kaydet", systemImage: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .overlay(Capsule().stroke(grad, lineWidth: 1.5))
+                        .foregroundColor(accent)
+                }.buttonStyle(.plain)
+            }
+            if let h = c.hataMetni {
+                Text(h).font(.footnote).foregroundColor(accent2)
+            }
+            Spacer()
+        }
+        .padding(16)
+        .background(Color(.systemBackground).ignoresSafeArea())
+    }
+
     // MARK: Ana ekran
     private var ana: some View {
         VStack(spacing: 0) {
@@ -119,6 +174,7 @@ struct SiteXEkran: View {
             ScrollView {
                 LazyVStack(spacing: 12) {
                     if let h = c.hataMetni { hataBanner(h) }
+                    else if c.uyandiriliyor { hataBanner("Uyandırılıyor…") }
                     tunelKart
                     ozetKart
                     filtre
@@ -139,10 +195,13 @@ struct SiteXEkran: View {
                 .font(.system(size: 9))
                 .foregroundColor(c.bagli ? accent : .secondary)
                 .neonGlow(accent, on: glowOn && c.bagli, level: glowLevel)
-            if c.yukleniyor || c.islemde { ProgressView().scaleEffect(0.8) }
+            if c.yukleniyor || c.islemde || c.uyandiriliyor { ProgressView().scaleEffect(0.8) }
             Spacer()
             Menu {
                 Button { Task { await c.yenile(zorla: true) } } label: { Label("Yenile", systemImage: "arrow.clockwise") }
+                if c.tokenVar {
+                    Button { Task { await c.uyandir() } } label: { Label("Codespace'i uyandır", systemImage: "power") }
+                }
                 Button {
                     secimModu.toggle(); if !secimModu { secili = [] }
                 } label: { Label(secimModu ? "Seçimi kapat" : "Seç", systemImage: "checkmark.circle") }
@@ -153,6 +212,12 @@ struct SiteXEkran: View {
                     Label("Tek dosya (hepsi)", systemImage: c.mod == "tek" ? "checkmark" : "circle")
                 }
                 Button { indir([]) } label: { Label("Tüm logu indir", systemImage: "square.and.arrow.down") }
+                Button { tokenSheet = true } label: {
+                    Label(c.tokenVar ? "GitHub token değiştir" : "GitHub token gir", systemImage: "key")
+                }
+                if c.tokenVar {
+                    Button(role: .destructive) { tokenSilOnay = true } label: { Label("GitHub token sil", systemImage: "key.slash") }
+                }
                 Button(role: .destructive) { hepsiSilOnay = true } label: { Label("Hepsini sil", systemImage: "trash") }
                 Button(role: .destructive) { cikisOnay = true } label: { Label("Adres/anahtarı sil", systemImage: "rectangle.portrait.and.arrow.right") }
             } label: {
@@ -163,12 +228,32 @@ struct SiteXEkran: View {
     }
 
     private func hataBanner(_ h: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(accent2)
-            Text(h).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
-            Button { Task { await c.yenile(zorla: true) } } label: {
-                Text("Tekrar dene").font(.footnote.weight(.semibold)).foregroundColor(accent)
-            }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(accent2)
+                Text(h).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if c.uyandiriliyor {
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.8)
+                    Text(c.uyandirmaMetni ?? "Uyandırılıyor…").font(.footnote).foregroundColor(.secondary)
+                }
+            } else {
+                HStack(spacing: 18) {
+                    Button { Task { await c.yenile(zorla: true) } } label: {
+                        Text("Tekrar dene").font(.footnote.weight(.semibold)).foregroundColor(accent)
+                    }.buttonStyle(.plain)
+                    if c.tokenVar {
+                        Button { Task { await c.uyandir() } } label: {
+                            Text("Uyandır").font(.footnote.weight(.semibold)).foregroundColor(accent)
+                        }.buttonStyle(.plain)
+                    } else {
+                        Button { tokenSheet = true } label: {
+                            Text("Token gir").font(.footnote.weight(.semibold)).foregroundColor(accent)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12).fill(kart))
@@ -193,7 +278,7 @@ struct SiteXEkran: View {
                         .foregroundColor(accent)
                 }
                 .buttonStyle(.plain)
-                .disabled(c.islemde || c.aciliyor)
+                .disabled(c.islemde || c.aciliyor || c.uyandiriliyor)
             }
             if let l = c.link, c.tunelAcik {
                 HStack(spacing: 12) {
