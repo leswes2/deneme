@@ -1,4 +1,5 @@
 // Sources/App.swift
+// build tetik 1
 import SwiftUI
 
 @main
