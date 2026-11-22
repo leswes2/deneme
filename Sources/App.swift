@@ -25,6 +25,7 @@ struct MainTabs: View {
         ("Şifreler", "key.fill"),
         ("Banner", "paintbrush"),
         ("Proxy", "globe"),
+        ("Site", "antenna.radiowaves.left.and.right"),
         ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -85,7 +86,8 @@ struct MainTabs: View {
             page(10) { SifXView(active: tab == 10) }
             page(11) { BannerStudyoView() }
             page(12) { ProxXEkran() }
-            page(13) { SettingsView() }
+            page(13) { SiteXEkran(active: tab == 13) }
+            page(14) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
