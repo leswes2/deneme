@@ -24,8 +24,10 @@ enum BruteSonucTuru {
     case basarili, hatali, hata, zamanAsimi
 }
 
+// DÜZELTİLDİ: tcpZamanAsimi eklendi — TCP bağlantı kurma aşamasındaki zaman
+// aşımı artık genel "zamanAsimi"dan ayrı, net bir hata olarak işaretleniyor.
 enum BruteSoketHata: Error {
-    case baglanamadi, proxyReddetti, zamanAsimi, bosYanit, cokBuyukYanit
+    case baglanamadi, proxyReddetti, zamanAsimi, tcpZamanAsimi, bosYanit, cokBuyukYanit
 }
 
 struct BruteLogSatiri: Identifiable {
@@ -348,6 +350,15 @@ final class BruteMotor: ObservableObject {
         }
     }
 
+    // DÜZELTİLDİ: TCP bağlantı seviyesinde kesin başarısızlık (port kapalı/
+    // filtreleniyor) artık tekrar denenmiyor — aynı sonucu vermesi garanti,
+    // boşuna ikinci kez zaman aşımı beklemek yerine hemen sıradaki denemeye geçiliyor.
+    private func tekrarDenenebilirMi(_ sonuc: (BruteSonucTuru, String)) -> Bool {
+        guard sonuc.0 == .hata || sonuc.0 == .zamanAsimi else { return false }
+        let kalıcıHataIpuclari = ["TCP bağlantı", "Bağlantı kurulamadı", "reddedildi"]
+        return !kalıcıHataIpuclari.contains { sonuc.1.contains($0) }
+    }
+
     private func tekDeneme(protokol: BruteProtokol, hedefIP: String, port: Int, kullanici: String, sifre: String, proxy: String?, zamanAsimiSn: Double, formAyarlar: BruteFormAyarlar?) async -> (BruteSonucTuru, String) {
         func denemeYap() async -> (BruteSonucTuru, String) {
             await zamanAsimliCalistir(zamanAsimiSn) { [weak self] in
@@ -361,7 +372,7 @@ final class BruteMotor: ObservableObject {
             }
         }
         let ilk = await denemeYap()
-        if ilk.0 == .hata || ilk.0 == .zamanAsimi {
+        if tekrarDenenebilirMi(ilk) {
             return await denemeYap()
         }
         return ilk
@@ -373,6 +384,7 @@ final class BruteMotor: ObservableObject {
             case .baglanamadi: return "Bağlantı kurulamadı"
             case .proxyReddetti: return "Proxy isteği reddetti"
             case .zamanAsimi: return "Zaman aşımı"
+            case .tcpZamanAsimi: return "TCP bağlantı zaman aşımı — port kapalı veya ağ tarafından filtreleniyor olabilir"
             case .bosYanit: return "Sunucu beklenmedik şekilde bağlantıyı kapattı"
             case .cokBuyukYanit: return "Sunucu çok büyük/anlamsız yanıt gönderdi"
             }
@@ -381,7 +393,7 @@ final class BruteMotor: ObservableObject {
             switch e {
             case .posix(let kod):
                 if kod == .ECONNREFUSED { return "Bağlantı reddedildi (port kapalı olabilir)" }
-                if kod == .ETIMEDOUT { return "Zaman aşımı" }
+                if kod == .ETIMEDOUT { return "TCP bağlantı zaman aşımı (port kapalı/filtrelenmiş olabilir)" }
                 if kod == .ECONNRESET { return "Bağlantı sıfırlandı" }
                 return "Ağ hatası (\(kod))"
             default: return "Ağ hatası: \(e)"
@@ -390,8 +402,6 @@ final class BruteMotor: ObservableObject {
         return "\(error)"
     }
 
-    // DÜZELTİLDİ: tek "auth" kelimesi yerine birden fazla ipucu; kütüphanenin
-    // tam hata metnini doğrulayamadığım için bu hâlâ bir sezgi, garanti değil.
     private func sshDene(hedefIP: String, port: Int, kullanici: String, sifre: String) async -> (BruteSonucTuru, String) {
         do {
             let client = try await SSHClient.connect(
@@ -413,8 +423,6 @@ final class BruteMotor: ObservableObject {
         }
     }
 
-    // DÜZELTİLDİ: 421 (geçici servis hatası) ve 530 (reddedildi) artık ayrı
-    // ele alınıyor; beklenmeyen kodlar sessizce yutulmuyor, "hata" + kod loglanıyor.
     private func ftpDene(hedefIP: String, port: Int, kullanici: String, sifre: String, proxy: String?, zamanAsimiSn: Double) async -> (BruteSonucTuru, String) {
         do {
             let baglanti = try await BruteSoket.ac(hedefIP: hedefIP, port: port, proxy: proxy, zamanAsimiSn: zamanAsimiSn)
@@ -493,8 +501,11 @@ final class BruteSoket {
         return sonuc
     }
 
+    // DÜZELTİLDİ: bağlantı aşamasındaki zaman aşımı artık .tcpZamanAsimi — "Zaman
+    // aşımı (Xsn)" genel mesajıyla karışmıyor, port kapalı/filtreli ihtimalini net söylüyor.
+    // Ayrıca geçersiz port UInt16'ya çökmeden önce güvenle reddediliyor.
     private static func tcpBaglan(ip: String, port: Int, zamanAsimiSn: Double) async throws -> NWConnection {
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
+        guard port > 0, port <= 65535, let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             throw BruteSoketHata.baglanamadi
         }
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<NWConnection, Error>) in
@@ -518,7 +529,7 @@ final class BruteSoket {
             }
             c.start(queue: .global())
             DispatchQueue.global().asyncAfter(deadline: .now() + zamanAsimiSn) {
-                tekSeferBitir { c.cancel(); cont.resume(throwing: BruteSoketHata.zamanAsimi) }
+                tekSeferBitir { c.cancel(); cont.resume(throwing: BruteSoketHata.tcpZamanAsimi) }
             }
         }
     }
