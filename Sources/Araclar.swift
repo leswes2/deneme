@@ -37,7 +37,7 @@ struct ATRow: View {
     }
 }
 
-// Yeni "Araçlar" sekmesi: Hash / Wi-Fi / Karekod
+// Yeni "Araçlar" sekmesi: Hash / Wi-Fi / Karekod / Brute
 struct ATAraclarView: View {
     var active: Bool
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
@@ -51,12 +51,14 @@ struct ATAraclarView: View {
                 Text("Hash").tag(0)
                 Text("Wi-Fi").tag(1)
                 Text("Karekod").tag(2)
+                Text("Brute").tag(3)
             }.pickerStyle(.segmented)
             Group {
                 switch sel {
                 case 0: HXHashView()
                 case 1: WFWifiView()
-                default: KQQRView(active: active)
+                case 2: KQQRView(active: active)
+                default: BruteView()
                 }
             }
         }
