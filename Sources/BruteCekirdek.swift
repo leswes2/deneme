@@ -390,6 +390,8 @@ final class BruteMotor: ObservableObject {
         return "\(error)"
     }
 
+    // DÜZELTİLDİ: tek "auth" kelimesi yerine birden fazla ipucu; kütüphanenin
+    // tam hata metnini doğrulayamadığım için bu hâlâ bir sezgi, garanti değil.
     private func sshDene(hedefIP: String, port: Int, kullanici: String, sifre: String) async -> (BruteSonucTuru, String) {
         do {
             let client = try await SSHClient.connect(
@@ -403,11 +405,16 @@ final class BruteMotor: ObservableObject {
             return (.basarili, "SSH girişi başarılı")
         } catch {
             let msg = "\(error)".lowercased()
-            if msg.contains("auth") { return (.hatali, "Yanlış kullanıcı/şifre") }
+            let yanlisSifreIpuclari = ["auth", "denied", "credential", "permission", "unauthorized", "password"]
+            if yanlisSifreIpuclari.contains(where: { msg.contains($0) }) {
+                return (.hatali, "Yanlış kullanıcı/şifre")
+            }
             return (.hata, hataMesaji(error))
         }
     }
 
+    // DÜZELTİLDİ: 421 (geçici servis hatası) ve 530 (reddedildi) artık ayrı
+    // ele alınıyor; beklenmeyen kodlar sessizce yutulmuyor, "hata" + kod loglanıyor.
     private func ftpDene(hedefIP: String, port: Int, kullanici: String, sifre: String, proxy: String?, zamanAsimiSn: Double) async -> (BruteSonucTuru, String) {
         do {
             let baglanti = try await BruteSoket.ac(hedefIP: hedefIP, port: port, proxy: proxy, zamanAsimiSn: zamanAsimiSn)
@@ -415,14 +422,39 @@ final class BruteMotor: ObservableObject {
             _ = try await baglanti.yanitOku()
             try await baglanti.yaz("USER \(kullanici)")
             let r1 = try await baglanti.yanitOku()
-            if r1.hasPrefix("5") { return (.hatali, "USER reddedildi: \(r1)") }
+
+            if r1.hasPrefix("230") {
+                return (.basarili, "FTP girişi başarılı (şifresiz kabul: \(r1))")
+            }
+            if r1.hasPrefix("421") {
+                return (.hata, "Sunucu geçici olarak reddetti: \(r1)")
+            }
+            if r1.hasPrefix("530") {
+                return (.hatali, "Kullanıcı reddedildi: \(r1)")
+            }
+            if r1.hasPrefix("5") {
+                return (.hatali, "USER reddedildi: \(r1)")
+            }
+            if !r1.hasPrefix("3") {
+                return (.hata, "Beklenmeyen USER yanıtı: \(r1)")
+            }
+
             try await baglanti.yaz("PASS \(sifre)")
             let r2 = try await baglanti.yanitOku()
+
             if r2.hasPrefix("230") {
                 return (.basarili, "FTP girişi başarılı")
-            } else {
+            }
+            if r2.hasPrefix("421") {
+                return (.hata, "Sunucu geçici olarak reddetti: \(r2)")
+            }
+            if r2.hasPrefix("530") {
                 return (.hatali, "Yanlış şifre: \(r2)")
             }
+            if r2.hasPrefix("5") {
+                return (.hatali, "PASS reddedildi: \(r2)")
+            }
+            return (.hata, "Beklenmeyen PASS yanıtı: \(r2)")
         } catch {
             return (.hata, hataMesaji(error))
         }
