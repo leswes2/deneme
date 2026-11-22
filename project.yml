@@ -8,6 +8,10 @@ settings:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
     TARGETED_DEVICE_FAMILY: "1"
+packages:
+  Citadel:
+    url: https://github.com/orlandos-nl/Citadel
+    from: "0.7.0"
 targets:
   DarkTools:
     type: application
@@ -15,6 +19,8 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: Sources
+    dependencies:
+      - package: Citadel
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dark.tools
