@@ -10,6 +10,9 @@ enum SiteXYardim {
             ($0.value >= 48 && $0.value <= 57) || ($0.value >= 65 && $0.value <= 90) || ($0.value >= 97 && $0.value <= 122)
         }))
     }
+    static func tokenMi(_ s: String) -> Bool {
+        s.hasPrefix("github_pat_") || s.hasPrefix("ghp_")
+    }
     /// "adres|anahtar" (veya boşlukla ayrılmış) girdiyi çözer
     static func coz(_ girdi: String) -> (adres: String, anahtar: String)? {
         let t = girdi.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -200,26 +203,62 @@ final class SiteXCekirdek: ObservableObject {
         c.timeoutIntervalForRequest = 20
         c.waitsForConnectivity = false
         oturum = URLSession(configuration: c)
-        if let a = SiteXKasa.oku("adres"), let k = SiteXKasa.oku("anahtar"), !a.isEmpty, !k.isEmpty {
-            adres = a; anahtar = SiteXYardim.temizle(k); kurulu = true
-        }
-        if let t = SiteXKasa.oku("ghtoken"), !t.isEmpty {
-            ghToken = t; tokenVar = true
-        }
+        if let k = SiteXKasa.oku("anahtar"), !k.isEmpty { anahtar = SiteXYardim.temizle(k) }
+        if let a = SiteXKasa.oku("adres"), !a.isEmpty { adres = a }
+        if let t = SiteXKasa.oku("ghtoken"), !t.isEmpty { ghToken = t; tokenVar = true }
+        kurulu = !anahtar.isEmpty && (!adres.isEmpty || tokenVar)
     }
 
     // MARK: Giriş
+    /// Kabul edilen biçimler:
+    /// 1) github_pat_...|ANAHTAR  (adres otomatik bulunur)
+    /// 2) sadece ANAHTAR (token zaten kayıtlıysa)
+    /// 3) adres|ANAHTAR (eski biçim)
     @discardableResult
     func kaydet(_ girdi: String) -> Bool {
-        guard let r = SiteXYardim.coz(girdi) else {
-            hataMetni = "Geçersiz giriş. Şu biçimde yapıştır: adres|anahtar"
-            return false
+        let t = girdi.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kelimeler = t.split(whereSeparator: { $0 == "|" || $0.isWhitespace }).map(String.init)
+
+        // 1) token + anahtar
+        if let tk = kelimeler.first(where: { SiteXYardim.tokenMi($0) }) {
+            let digerleri = kelimeler.filter { !SiteXYardim.tokenMi($0) && !$0.contains(".") }
+            var ak = anahtar
+            if let son = digerleri.last {
+                let tmz = SiteXYardim.temizle(son)
+                if tmz.count >= 24 { ak = tmz }
+            }
+            guard ak.count >= 24 else {
+                hataMetni = "Anahtar eksik. Şu biçimde yapıştır: github_pat_...|anahtar"
+                return false
+            }
+            SiteXKasa.yaz("ghtoken", tk); ghToken = tk; tokenVar = true
+            SiteXKasa.yaz("anahtar", ak); anahtar = ak
+            SiteXKasa.sil("adres"); adres = ""
+            kurulu = true; hataMetni = nil; bagli = false
+            return true
         }
-        SiteXKasa.yaz("adres", r.adres)
-        SiteXKasa.yaz("anahtar", r.anahtar)
-        adres = r.adres; anahtar = r.anahtar; kurulu = true
-        hataMetni = nil; bagli = false
-        return true
+
+        // 3) eski biçim: adres|anahtar
+        if let r = SiteXYardim.coz(girdi) {
+            SiteXKasa.yaz("adres", r.adres)
+            SiteXKasa.yaz("anahtar", r.anahtar)
+            adres = r.adres; anahtar = r.anahtar; kurulu = true
+            hataMetni = nil; bagli = false
+            return true
+        }
+
+        // 2) sadece anahtar (token kayıtlıysa adres otomatik bulunur)
+        if tokenVar, let son = kelimeler.last {
+            let tmz = SiteXYardim.temizle(son)
+            if tmz.count >= 24 {
+                SiteXKasa.yaz("anahtar", tmz); anahtar = tmz
+                kurulu = true; hataMetni = nil; bagli = false
+                return true
+            }
+        }
+
+        hataMetni = "Geçersiz giriş. Şu biçimde yapıştır: github_pat_...|anahtar"
+        return false
     }
     func cikis() {
         SiteXKasa.sil("adres"); SiteXKasa.sil("anahtar")
@@ -248,7 +287,8 @@ final class SiteXCekirdek: ObservableObject {
 
     // MARK: Ağ
     private func istek(_ yol: String, yontem: String = "GET", govde: [String: Any]? = nil, zaman: TimeInterval = 20) async throws -> Data {
-        guard kurulu, let url = URL(string: adres + yol) else { throw SiteXHata.ayarYok }
+        guard kurulu else { throw SiteXHata.ayarYok }
+        guard !adres.isEmpty, let url = URL(string: adres + yol) else { throw SiteXHata.baglanamadi }
         var r = URLRequest(url: url)
         r.httpMethod = yontem
         r.timeoutInterval = zaman
@@ -319,9 +359,33 @@ final class SiteXCekirdek: ObservableObject {
         }
     }
 
+    // MARK: Codespace bulma
+    private func codespaceBul() async throws -> SiteXGHKod {
+        let liste = try cozumle(SiteXGHListe.self, try await ghIstek("/repos/leswes2/deneme/codespaces"))
+        let kodlar = liste.codespaces ?? []
+        guard let k = kodlar.first(where: { ($0.state ?? "") == "Available" }) ?? kodlar.first else {
+            throw SiteXHata.github("deneme reposunda Codespace bulunamadı.")
+        }
+        return k
+    }
+    /// Yönetim adresini Codespace adından üretir ve kaydeder
+    private func adresAyarla(_ ad: String) {
+        let yeni = "https://\(ad)-3001.app.github.dev"
+        if adres != yeni {
+            adres = yeni
+            SiteXKasa.yaz("adres", yeni)
+        }
+        kurulu = !anahtar.isEmpty
+    }
+
     // MARK: İşlemler
     func yenile(zorla: Bool = false) async {
         guard kurulu else { return }
+        if adres.isEmpty {
+            if tokenVar { await uyandir() }
+            else { hataMetni = "Sunucu adresi yok. GitHub token gir." }
+            return
+        }
         if yukleniyor && !zorla { return }
         yukleniyor = true
         defer { yukleniyor = false }
@@ -346,7 +410,7 @@ final class SiteXCekirdek: ObservableObject {
         }
     }
 
-    /// GitHub'dan Codespace'i bulur, gerekirse başlatır, sunucu cevap verene kadar bekler.
+    /// GitHub'dan Codespace'i bulur, adresi ayarlar, gerekirse başlatır, sunucu cevap verene kadar bekler.
     func uyandir() async {
         guard !uyandiriliyor else { return }
         guard tokenVar else { hataMetni = SiteXHata.tokenYok.metin; return }
@@ -354,11 +418,8 @@ final class SiteXCekirdek: ObservableObject {
         defer { uyandiriliyor = false; uyandirmaMetni = nil }
         do {
             uyandirmaMetni = "Codespace aranıyor…"
-            let liste = try cozumle(SiteXGHListe.self, try await ghIstek("/repos/leswes2/deneme/codespaces"))
-            let kodlar = liste.codespaces ?? []
-            guard let k = kodlar.first(where: { ($0.state ?? "") == "Available" }) ?? kodlar.first else {
-                throw SiteXHata.github("deneme reposunda Codespace bulunamadı.")
-            }
+            let k = try await codespaceBul()
+            adresAyarla(k.name)
             let calisiyor = ["Available", "Starting", "Provisioning", "Queued", "Rebuilding"]
             if !calisiyor.contains(k.state ?? "") {
                 uyandirmaMetni = "Başlatılıyor…"
