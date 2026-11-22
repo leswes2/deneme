@@ -94,9 +94,10 @@ struct BruteView: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: protokol) { yeni in portMetin = "\(yeni.varsayilanPort)" }
+                .disabled(motor.calisiyor)
 
-                hizliBaslatPaneli
-                sonOturumPaneli
+                hizliBaslatPaneli.disabled(motor.calisiyor)
+                sonOturumPaneli.disabled(motor.calisiyor)
 
                 alanBasligi(hedefAlaniBasligi)
                 TextEditor(text: $hedefMetin)
@@ -104,12 +105,14 @@ struct BruteView: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
+                    .disabled(motor.calisiyor)
                 HStack(spacing: 8) {
                     Text("Port").font(.caption2).foregroundColor(.gray)
                     TextField("Port", text: $portMetin)
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.numberPad)
                         .frame(width: 70)
+                        .disabled(motor.calisiyor)
                     if hedefler.count > 1 {
                         Text("\(hedefler.count) hedef sırayla taranacak").font(.caption2).foregroundColor(.gray)
                     }
@@ -122,7 +125,7 @@ struct BruteView: View {
                 }
 
                 if protokol == .httpForm {
-                    formAyarPaneli
+                    formAyarPaneli.disabled(motor.calisiyor)
                 }
 
                 HStack {
@@ -131,6 +134,7 @@ struct BruteView: View {
                     Button { kullaniciDosyaSecici = true } label: {
                         Label("Dosyadan yükle", systemImage: "doc.badge.plus").font(.caption2)
                     }
+                    .disabled(motor.calisiyor)
                 }
                 TextEditor(text: $kullaniciMetin)
                     .frame(height: 70)
@@ -140,6 +144,7 @@ struct BruteView: View {
                             kullaniciMetin = BruteDosyaOkuyucu.satirlariOku(url: url).joined(separator: "\n")
                         }
                     }
+                    .disabled(motor.calisiyor)
 
                 HStack {
                     alanBasligi("Şifreler (bir satıra bir tane)")
@@ -147,6 +152,7 @@ struct BruteView: View {
                     Button { sifreDosyaSecici = true } label: {
                         Label("Dosyadan yükle", systemImage: "doc.badge.plus").font(.caption2)
                     }
+                    .disabled(motor.calisiyor)
                 }
                 TextEditor(text: $sifreMetin)
                     .frame(height: 90)
@@ -163,17 +169,22 @@ struct BruteView: View {
                             }
                         }
                     }
+                    .disabled(motor.calisiyor)
 
                 Toggle("Akıllı sıralama (zayıf kombinasyonları önce dene)", isOn: $akilliSiralamaAcik)
+                    .disabled(motor.calisiyor)
                 Toggle("SOCKS5 proxy kullan (sadece FTP)", isOn: $proxyKullan)
+                    .disabled(motor.calisiyor)
                 if proxyKullan {
                     alanBasligi("Proxy listesi (ip:port, bir satıra bir tane)")
                     TextEditor(text: $proxyMetin)
                         .frame(height: 70)
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                        .disabled(motor.calisiyor)
                 }
 
                 Toggle("İlk başarılı girişte dur", isOn: $ilkBasarilidaDur)
+                    .disabled(motor.calisiyor)
 
                 VStack(alignment: .leading, spacing: 4) {
                     alanBasligi("Hız (1 yavaş — 5 hızlı)")
@@ -181,6 +192,7 @@ struct BruteView: View {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
                     }.pickerStyle(.segmented)
                 }
+                .disabled(motor.calisiyor)
 
                 izleyiciBanneri
 
