@@ -13,7 +13,10 @@ const AYAR = path.join(KLASOR, "ayar.json");
 
 fs.mkdirSync(KLASOR, { recursive: true });
 
-const ANAHTAR = process.env.ANAHTAR || "";
+// Anahtardaki boşluk/satır sonu/görünmez karakterler atılır, sadece harf ve rakam kalır
+function temizle(s) { return String(s || "").replace(/[^0-9a-zA-Z]/g, ""); }
+
+const ANAHTAR = temizle(process.env.ANAHTAR);
 if (ANAHTAR.length < 24) {
   console.error("HATA: ANAHTAR yok veya çok kısa (en az 24 karakter). Codespaces secret'ını kontrol et.");
   process.exit(1);
@@ -21,7 +24,7 @@ if (ANAHTAR.length < 24) {
 const ANAHTAR_HASH = crypto.createHash("sha256").update(ANAHTAR).digest();
 
 function anahtarDogru(req) {
-  const g = String(req.headers["x-key"] || "");
+  const g = temizle(req.headers["x-key"]);
   const h = crypto.createHash("sha256").update(g).digest();
   return crypto.timingSafeEqual(h, ANAHTAR_HASH);
 }
