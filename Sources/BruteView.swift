@@ -1,9 +1,11 @@
 // Sources/BruteView.swift
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BruteView: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @StateObject private var motor = BruteMotor()
+    @StateObject private var izleyici = BruteIzleyici()
 
     @State private var protokol: BruteProtokol = .ssh
     @State private var hedefIP = ""
@@ -14,6 +16,12 @@ struct BruteView: View {
     @State private var proxyMetin = ""
     @State private var ilkBasarilidaDur = true
     @State private var hiz = 3
+
+    // MARK: Eklenen durum değişkenleri (Hızlı Başlat, dosya içe/dışa aktarma)
+    @State private var kullaniciDosyaSecici = false
+    @State private var sifreDosyaSecici = false
+    @State private var disaAktarPaylas = false
+    @State private var disaAktarilanURL: URL? = nil
 
     private var accent: Color { Color(hex: accentHex) }
 
@@ -44,6 +52,8 @@ struct BruteView: View {
                 .pickerStyle(.segmented)
                 .onChange(of: protokol) { yeni in portMetin = "\(yeni.varsayilanPort)" }
 
+                hizliBaslatPaneli
+
                 HStack(spacing: 8) {
                     TextField("Hedef IP", text: $hedefIP)
                         .textFieldStyle(.roundedBorder)
@@ -55,15 +65,46 @@ struct BruteView: View {
                         .frame(width: 70)
                 }
 
-                alanBasligi("Kullanıcı adları (bir satıra bir tane)")
+                HStack {
+                    alanBasligi("Kullanıcı adları (bir satıra bir tane)")
+                    Spacer()
+                    Button { kullaniciDosyaSecici = true } label: {
+                        Label("Dosyadan yükle", systemImage: "doc.badge.plus").font(.caption2)
+                    }
+                }
                 TextEditor(text: $kullaniciMetin)
                     .frame(height: 70)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                    .fileImporter(isPresented: $kullaniciDosyaSecici, allowedContentTypes: [.text, .plainText]) { sonuc in
+                        if case .success(let url) = sonuc {
+                            let satirlar = BruteDosyaOkuyucu.satirlariOku(url: url)
+                            kullaniciMetin = satirlar.joined(separator: "\n")
+                        }
+                    }
 
-                alanBasligi("Şifreler (bir satıra bir tane)")
+                HStack {
+                    alanBasligi("Şifreler (bir satıra bir tane)")
+                    Spacer()
+                    Button { sifreDosyaSecici = true } label: {
+                        Label("Dosyadan yükle", systemImage: "doc.badge.plus").font(.caption2)
+                    }
+                }
                 TextEditor(text: $sifreMetin)
                     .frame(height: 90)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                    .fileImporter(isPresented: $sifreDosyaSecici, allowedContentTypes: [.text, .plainText]) { sonuc in
+                        if case .success(let url) = sonuc {
+                            let satirlar = BruteDosyaOkuyucu.satirlariOku(url: url)
+                            // Dosya "kullanici:sifre" formatlı birleşik bir liste ise otomatik ayrıştır
+                            if BruteDosyaOkuyucu.birlesikListeMi(satirlar) {
+                                let ciftler = BruteDosyaOkuyucu.eslesmisCiftleriAyristir(satirlar)
+                                kullaniciMetin = Array(Set(ciftler.map { $0.0 })).joined(separator: "\n")
+                                sifreMetin = Array(Set(ciftler.map { $0.1 })).joined(separator: "\n")
+                            } else {
+                                sifreMetin = satirlar.joined(separator: "\n")
+                            }
+                        }
+                    }
 
                 Toggle("SOCKS5 proxy kullan (sadece FTP)", isOn: $proxyKullan)
                 if proxyKullan {
@@ -82,14 +123,20 @@ struct BruteView: View {
                     }.pickerStyle(.segmented)
                 }
 
+                izleyiciBanneri
+
                 HStack {
                     if motor.calisiyor {
-                        Button("Durdur") { motor.durdur() }
+                        Button("Durdur") {
+                            motor.durdur()
+                            izleyici.izlemeyiDurdur()
+                        }
                             .buttonStyle(.borderedProminent).tint(.red)
                     } else {
                         Button("Başlat") {
                             let ip = hedefIP.trimmingCharacters(in: .whitespaces)
                             let port = Int(portMetin) ?? protokol.varsayilanPort
+                            izleyici.izlemeyeBasla(motor)
                             Task {
                                 await motor.baslat(
                                     protokol: protokol, hedefIP: ip, port: port,
@@ -97,10 +144,30 @@ struct BruteView: View {
                                     proxyListesi: proxyListesi, proxyKullan: proxyKullan,
                                     hiz: hiz, ilkBasarilidaDur: ilkBasarilidaDur
                                 )
+                                izleyici.izlemeyiDurdur()
                             }
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(!baslatilabilir)
+
+                        if motor.denenen > 0 && motor.denenen < motor.toplam {
+                            Button("Kaldığı yerden devam et") {
+                                let ip = hedefIP.trimmingCharacters(in: .whitespaces)
+                                let port = Int(portMetin) ?? protokol.varsayilanPort
+                                let kalan = motor.kalanKombinasyonlar(kullanicilar: kullanicilar, sifreler: sifreler)
+                                izleyici.izlemeyeBasla(motor)
+                                Task {
+                                    await motor.baslat(
+                                        protokol: protokol, hedefIP: ip, port: port,
+                                        kullanicilar: kalan.kullanicilar, sifreler: kalan.sifreler,
+                                        proxyListesi: proxyListesi, proxyKullan: proxyKullan,
+                                        hiz: hiz, ilkBasarilidaDur: ilkBasarilidaDur
+                                    )
+                                    izleyici.izlemeyiDurdur()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
                     Spacer()
                     Text(motor.durum).font(.caption).foregroundColor(.gray)
@@ -108,14 +175,24 @@ struct BruteView: View {
 
                 if motor.toplam > 0 {
                     ProgressView(value: Double(motor.denenen), total: Double(motor.toplam))
-                    Text("\(motor.denenen)/\(motor.toplam) denendi")
-                        .font(.caption2).foregroundColor(.gray)
+                    HStack {
+                        Text("\(motor.denenen)/\(motor.toplam) denendi")
+                            .font(.caption2).foregroundColor(.gray)
+                        Spacer()
+                        if izleyici.saniyedeDeneme > 0 {
+                            Text(String(format: "%.1f istek/sn", izleyici.saniyedeDeneme))
+                                .font(.caption2).foregroundColor(.gray)
+                        }
+                    }
                 }
 
                 if !motor.bulunanlar.isEmpty {
                     ATCard(title: "Bulunan hesaplar", accent: .green) {
-                        ForEach(motor.bulunanlar, id: \.self) { b in
-                            ATRow(key: "", value: b)
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(motor.bulunanlar, id: \.self) { b in
+                                ATRow(key: "", value: b)
+                            }
+                            disaAktarmaButonlari
                         }
                     }
                 }
@@ -143,6 +220,94 @@ struct BruteView: View {
         case .basarili: return .green
         case .hatali: return .gray
         case .hata, .zamanAsimi: return .red
+        }
+    }
+
+    // MARK: ════════════════════════════════════════════════════════════
+    // MARK: - EKLENTİ BÖLÜMÜ (aşağısı tamamen yeni — yukarıdaki arayüze dokunulmadı)
+    // MARK: ════════════════════════════════════════════════════════════
+
+    /// Tek tıkla dahili mini wordlist'leri (ve protokole özel klasik varsayılan
+    /// hesapları) kullanıcı/şifre alanlarına dolduran hızlı başlangıç paneli.
+    private var hizliBaslatPaneli: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            alanBasligi("Hızlı Başlat")
+            HStack(spacing: 8) {
+                Button {
+                    kullaniciMetin = BruteWordlist.yaygınKullanicilar.joined(separator: "\n")
+                    sifreMetin = BruteWordlist.yaygınSifreler.joined(separator: "\n")
+                } label: {
+                    Label("Mini wordlist doldur", systemImage: "list.bullet.rectangle")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    let ciftler = BruteWordlist.protokoleOzelCiftler(protokol)
+                    kullaniciMetin = ciftler.map { $0.0 }.joined(separator: "\n")
+                    sifreMetin = ciftler.map { $0.1 }.joined(separator: "\n")
+                } label: {
+                    Label("Klasik varsayılanlar", systemImage: "bolt.fill")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    /// İzleyicinin tespit ettiği olası engellenme/rate-limit durumunu gösteren uyarı şeridi.
+    /// Proxy ile atlatma önermez — hızı düşürmeyi/durup beklemeyi önerir.
+    @ViewBuilder
+    private var izleyiciBanneri: some View {
+        if let uyari = izleyici.sonUyari {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: izleyici.engellenmeSeviyesi >= 2 ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    .foregroundColor(izleyici.engellenmeSeviyesi >= 2 ? .red : .orange)
+                Text(uyari)
+                    .font(.caption)
+                    .foregroundColor(izleyici.engellenmeSeviyesi >= 2 ? .red : .orange)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background((izleyici.engellenmeSeviyesi >= 2 ? Color.red : Color.orange).opacity(0.12))
+            .cornerRadius(8)
+        }
+        if let uyari = motor.uyari {
+            Text(uyari)
+                .font(.caption2)
+                .foregroundColor(.orange)
+        }
+    }
+
+    /// Bulunan hesapları ve tam logu metin/CSV olarak paylaşmak için butonlar.
+    private var disaAktarmaButonlari: some View {
+        HStack(spacing: 10) {
+            Button {
+                let icerik = motor.bulunanlariMetneDonustur(hedef: "\(hedefIP):\(portMetin)", protokol: protokol)
+                if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "bulunan_hesaplar.txt") {
+                    disaAktarilanURL = url
+                    disaAktarPaylas = true
+                }
+            } label: {
+                Label("Sonuçları paylaş (.txt)", systemImage: "square.and.arrow.up")
+                    .font(.caption)
+            }
+
+            Button {
+                let icerik = motor.loguCSVDonustur()
+                if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log.csv") {
+                    disaAktarilanURL = url
+                    disaAktarPaylas = true
+                }
+            } label: {
+                Label("Tam logu paylaş (.csv)", systemImage: "tablecells")
+                    .font(.caption)
+            }
+        }
+        .sheet(isPresented: $disaAktarPaylas) {
+            if let url = disaAktarilanURL {
+                ActivityView(items: [url])
+            }
         }
     }
 }
