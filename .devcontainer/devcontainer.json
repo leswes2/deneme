@@ -1,0 +1,4 @@
+{
+  "name": "deneme",
+  "postStartCommand": "bash -c 'cd /workspaces/deneme/site && (setsid nohup npm start > /tmp/site.log 2>&1 &); sleep 5; gh codespace ports visibility 3001:public -c $CODESPACE_NAME || true'"
+}
