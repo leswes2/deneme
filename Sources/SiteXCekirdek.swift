@@ -66,8 +66,9 @@ enum SiteXKasa {
 
 // MARK: - Hata
 enum SiteXHata: Error {
-    case ayarYok, anahtarYanlis, portKapali, baglanamadi, cozumlenemedi
+    case ayarYok, anahtarYanlis, portKapali, baglanamadi, cozumlenemedi, tokenYok
     case sunucu(String)
+    case github(String)
     var metin: String {
         switch self {
         case .ayarYok: return "Sunucu adresi ve anahtar girilmemiş."
@@ -75,7 +76,9 @@ enum SiteXHata: Error {
         case .portKapali: return "Port 3001 herkese açık değil. Codespace'te 3001'i Public yap."
         case .baglanamadi: return "Bağlanamadı. Codespace uyumuş olabilir."
         case .cozumlenemedi: return "Beklenmeyen cevap geldi (Codespace uyumuş olabilir)."
+        case .tokenYok: return "GitHub token girilmemiş. Menüden \"GitHub token gir\" de."
         case .sunucu(let m): return "Sunucu hatası: \(m)"
+        case .github(let m): return "GitHub: \(m)"
         }
     }
 }
@@ -162,6 +165,9 @@ private struct SiteXDurum: Decodable { let tunel: SiteXTunel?; let mod: String? 
 private struct SiteXLogCevap: Decodable { let kayitlar: [SiteXKayit]?; let ozet: SiteXOzet?; let mod: String? }
 private struct SiteXLinkCevap: Decodable { let link: String? }
 private struct SiteXHataCevap: Decodable { let hata: String? }
+private struct SiteXGHKod: Decodable { let name: String; let state: String? }
+private struct SiteXGHListe: Decodable { let codespaces: [SiteXGHKod]? }
+private struct SiteXGHHata: Decodable { let message: String? }
 
 // MARK: - Çekirdek
 @MainActor
@@ -178,10 +184,15 @@ final class SiteXCekirdek: ObservableObject {
     @Published private(set) var kayitlar: [SiteXKayit] = []
     @Published private(set) var ozet: SiteXOzet? = nil
     @Published private(set) var sonYenileme: Date? = nil
+    @Published private(set) var tokenVar = false
+    @Published private(set) var uyandiriliyor = false
+    @Published private(set) var uyandirmaMetni: String? = nil
     @Published var hataMetni: String? = nil
     @Published var ziyaretSayisi = 30
 
     private var anahtar = ""
+    private var ghToken = ""
+    private var sonOtoUyandirma = Date.distantPast
     private let oturum: URLSession
 
     init() {
@@ -191,6 +202,9 @@ final class SiteXCekirdek: ObservableObject {
         oturum = URLSession(configuration: c)
         if let a = SiteXKasa.oku("adres"), let k = SiteXKasa.oku("anahtar"), !a.isEmpty, !k.isEmpty {
             adres = a; anahtar = SiteXYardim.temizle(k); kurulu = true
+        }
+        if let t = SiteXKasa.oku("ghtoken"), !t.isEmpty {
+            ghToken = t; tokenVar = true
         }
     }
 
@@ -212,6 +226,24 @@ final class SiteXCekirdek: ObservableObject {
         adres = ""; anahtar = ""; kurulu = false; bagli = false
         tunelAcik = false; aciliyor = false; link = nil
         kayitlar = []; ozet = nil; hataMetni = nil; sonYenileme = nil
+    }
+
+    // MARK: GitHub token
+    @discardableResult
+    func tokenKaydet(_ girdi: String) -> Bool {
+        let t = girdi.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count >= 20, !t.contains(" ") else {
+            hataMetni = "Geçersiz GitHub token."
+            return false
+        }
+        SiteXKasa.yaz("ghtoken", t)
+        ghToken = t; tokenVar = true
+        hataMetni = nil
+        return true
+    }
+    func tokenSil() {
+        SiteXKasa.sil("ghtoken")
+        ghToken = ""; tokenVar = false
     }
 
     // MARK: Ağ
@@ -243,6 +275,33 @@ final class SiteXCekirdek: ObservableObject {
             throw SiteXHata.sunucu("HTTP \(h.statusCode)")
         }
     }
+    private func ghIstek(_ yol: String, yontem: String = "GET") async throws -> Data {
+        guard !ghToken.isEmpty else { throw SiteXHata.tokenYok }
+        guard let url = URL(string: "https://api.github.com" + yol) else { throw SiteXHata.github("Geçersiz adres.") }
+        var r = URLRequest(url: url)
+        r.httpMethod = yontem
+        r.timeoutInterval = 25
+        r.setValue("Bearer " + ghToken, forHTTPHeaderField: "Authorization")
+        r.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        r.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        let d: Data
+        let y: URLResponse
+        do {
+            (d, y) = try await oturum.data(for: r)
+        } catch let e as URLError {
+            if e.code == .cancelled { throw CancellationError() }
+            throw SiteXHata.github("GitHub'a bağlanılamadı (internet?).")
+        }
+        guard let h = y as? HTTPURLResponse else { throw SiteXHata.github("Cevap okunamadı.") }
+        switch h.statusCode {
+        case 200...299: return d
+        case 401: throw SiteXHata.github("Token geçersiz veya süresi dolmuş (401).")
+        case 403, 404: throw SiteXHata.github("İzin yok veya bulunamadı (\(h.statusCode)). Token izinlerini kontrol et.")
+        default:
+            if let g = try? JSONDecoder().decode(SiteXGHHata.self, from: d), let m = g.message { throw SiteXHata.github(m) }
+            throw SiteXHata.github("HTTP \(h.statusCode)")
+        }
+    }
     private func cozumle<T: Decodable>(_ t: T.Type, _ d: Data) throws -> T {
         do { return try JSONDecoder().decode(t, from: d) } catch { throw SiteXHata.cozumlenemedi }
     }
@@ -251,6 +310,13 @@ final class SiteXCekirdek: ObservableObject {
         hataMetni = (e as? SiteXHata)?.metin ?? e.localizedDescription
         if let h = e as? SiteXHata, case .sunucu = h { return }
         bagli = false
+    }
+    private func uyudu(_ e: Error) -> Bool {
+        guard let h = e as? SiteXHata else { return false }
+        switch h {
+        case .baglanamadi, .cozumlenemedi: return true
+        default: return false
+        }
     }
 
     // MARK: İşlemler
@@ -270,7 +336,50 @@ final class SiteXCekirdek: ObservableObject {
             ozet = lc.ozet
             if let m = lc.mod { mod = m }
             hataMetni = nil; bagli = true; sonYenileme = Date()
-        } catch { hataYaz(error) }
+        } catch {
+            hataYaz(error)
+            // Uyumuşsa ve token varsa otomatik uyandır (5 dk'da bir en fazla)
+            if uyudu(error), tokenVar, !uyandiriliyor, Date().timeIntervalSince(sonOtoUyandirma) > 300 {
+                sonOtoUyandirma = Date()
+                Task { await uyandir() }
+            }
+        }
+    }
+
+    /// GitHub'dan Codespace'i bulur, gerekirse başlatır, sunucu cevap verene kadar bekler.
+    func uyandir() async {
+        guard !uyandiriliyor else { return }
+        guard tokenVar else { hataMetni = SiteXHata.tokenYok.metin; return }
+        uyandiriliyor = true
+        defer { uyandiriliyor = false; uyandirmaMetni = nil }
+        do {
+            uyandirmaMetni = "Codespace aranıyor…"
+            let liste = try cozumle(SiteXGHListe.self, try await ghIstek("/repos/leswes2/deneme/codespaces"))
+            let kodlar = liste.codespaces ?? []
+            guard let k = kodlar.first(where: { ($0.state ?? "") == "Available" }) ?? kodlar.first else {
+                throw SiteXHata.github("deneme reposunda Codespace bulunamadı.")
+            }
+            let calisiyor = ["Available", "Starting", "Provisioning", "Queued", "Rebuilding"]
+            if !calisiyor.contains(k.state ?? "") {
+                uyandirmaMetni = "Başlatılıyor…"
+                _ = try await ghIstek("/user/codespaces/\(k.name)/start", yontem: "POST")
+            }
+            for n in 1...15 {
+                uyandirmaMetni = "Sunucu bekleniyor (\(n)/15)…"
+                if let d = try? await istek("/durum", zaman: 10),
+                   (try? JSONDecoder().decode(SiteXDurum.self, from: d)) != nil {
+                    await yenile(zorla: true)
+                    Haptics.success()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+            }
+            hataMetni = "Codespace başlatıldı ama sunucu cevap vermiyor. Port 3001 Public olmayabilir veya sunucu henüz açılmadı."
+            Haptics.error()
+        } catch {
+            hataYaz(error)
+            Haptics.error()
+        }
     }
 
     func tunelAc() async {
