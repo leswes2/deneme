@@ -2,12 +2,20 @@
 import Foundation
 import Network
 import Citadel
+import Combine
 
 enum BruteProtokol: String, CaseIterable, Identifiable {
     case ssh = "SSH"
     case ftp = "FTP"
+    case httpBasic = "HTTP"
     var id: String { rawValue }
-    var varsayilanPort: Int { self == .ssh ? 22 : 21 }
+    var varsayilanPort: Int {
+        switch self {
+        case .ssh: return 22
+        case .ftp: return 21
+        case .httpBasic: return 80
+        }
+    }
 }
 
 enum BruteSonucTuru {
@@ -206,6 +214,7 @@ final class BruteMotor: ObservableObject {
                 switch protokol {
                 case .ssh: return await self.sshDene(hedefIP: hedefIP, port: port, kullanici: kullanici, sifre: sifre)
                 case .ftp: return await self.ftpDene(hedefIP: hedefIP, port: port, kullanici: kullanici, sifre: sifre, proxy: proxy)
+                case .httpBasic: return await self.httpBasicDene(hedefIP: hedefIP, port: port, kullanici: kullanici, sifre: sifre)
                 }
             }
         }
@@ -423,4 +432,258 @@ final class BruteSoket {
     }
 
     func cancel() { baglanti.cancel() }
+}
+
+// MARK: ════════════════════════════════════════════════════════════════
+// MARK: - EKLENTİ BÖLÜMÜ (aşağısı tamamen yeni kod — yukarıdaki motor mantığına dokunulmadı)
+// MARK: ════════════════════════════════════════════════════════════════
+
+// MARK: - Dahili mini wordlist'ler
+/// Hızlı Başlat modunda tek tıkla doldurmak için küçük, yaygın kombinasyon listeleri.
+/// Gerçek bir pentest'te rockyou.txt gibi büyük listeler kullanılır; burada sadece
+/// hızlı deneme/eğitim amaçlı küçük bir çekirdek set tutuyoruz.
+enum BruteWordlist {
+    static let yaygınKullanicilar: [String] = [
+        "root", "admin", "administrator", "user", "test", "guest",
+        "ubuntu", "pi", "oracle", "postgres", "ftp", "www", "web",
+        "service", "support", "backup", "demo", "operator", "deploy"
+    ]
+
+    static let yaygınSifreler: [String] = [
+        "123456", "password", "admin", "root", "toor", "12345678",
+        "qwerty", "letmein", "welcome", "changeme", "password123",
+        "admin123", "test123", "12345", "1234", "1234567890",
+        "iloveyou", "abc123", "000000", "trustno1", "guest", "ftp"
+    ]
+
+    /// Protokole göre öne çıkan varsayılan kombinasyonlar (SSH/FTP sunucularında
+    /// gerçekten sık rastlanan birkaç klasik varsayılan hesap).
+    static func protokoleOzelCiftler(_ p: BruteProtokol) -> [(String, String)] {
+        switch p {
+        case .ssh:
+            return [("root", "toor"), ("root", "root"), ("admin", "admin"), ("pi", "raspberry")]
+        case .ftp:
+            return [("anonymous", ""), ("ftp", "ftp"), ("admin", "admin")]
+        case .httpBasic:
+            return [("admin", "admin"), ("admin", "password")]
+        }
+    }
+}
+
+// MARK: - Dosyadan / metinden liste okuma
+/// Kullanıcı bir .txt wordlist dosyası seçtiğinde ya da "kullanici:sifre" formatlı
+/// birleşik bir liste yapıştırdığında ayrıştırmak için kullanılır.
+enum BruteDosyaOkuyucu {
+    /// Bir metin dosyasını satır satır okuyup boş satırları ve "#" ile başlayan
+    /// yorum satırlarını eler.
+    static func satirlariOku(url: URL) -> [String] {
+        let erisimAlindi = url.startAccessingSecurityScopedResource()
+        defer { if erisimAlindi { url.stopAccessingSecurityScopedResource() } }
+        guard let veri = try? Data(contentsOf: url),
+              let metin = String(data: veri, encoding: .utf8) ?? String(data: veri, encoding: .isoLatin1) else {
+            return []
+        }
+        return satirlariAyikla(metin)
+    }
+
+    static func satirlariAyikla(_ metin: String) -> [String] {
+        metin
+            .split(whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    }
+
+    /// "kullanici:sifre" formatlı (rockyou/combo-list tarzı) satırları ayrıştırır.
+    /// Örn: "admin:123456" -> ("admin", "123456")
+    static func eslesmisCiftleriAyristir(_ satirlar: [String]) -> [(String, String)] {
+        satirlar.compactMap { satir -> (String, String)? in
+            guard let ayracIndex = satir.firstIndex(of: ":") else { return nil }
+            let kullanici = String(satir[satir.startIndex..<ayracIndex])
+            let sifre = String(satir[satir.index(after: ayracIndex)...])
+            guard !kullanici.isEmpty else { return nil }
+            return (kullanici, sifre)
+        }
+    }
+
+    /// Bir metnin "kullanici:sifre" formatlı birleşik liste mi yoksa düz liste mi
+    /// olduğunu kaba bir sezgiyle tahmin eder (satırların çoğunda ":" varsa birleşik kabul eder).
+    static func birlesikListeMi(_ satirlar: [String]) -> Bool {
+        guard !satirlar.isEmpty else { return false }
+        let ikiNoktaliSayisi = satirlar.filter { $0.contains(":") }.count
+        return Double(ikiNoktaliSayisi) / Double(satirlar.count) > 0.6
+    }
+}
+
+// MARK: - HTTP Basic Auth desteği
+/// TryHackMe odalarında SSH/FTP kadar sık karşılaşılan bir senaryo: web arayüzünde
+/// HTTP Basic Auth korumalı bir sayfa/panel. Mevcut SSH/FTP motoruna paralel,
+/// aynı akışa (tekDeneme → zamanAsimliCalistir → sonucuIsle) bağlanan ayrı bir deneme fonksiyonu.
+extension BruteMotor {
+    func httpBasicDene(hedefIP: String, port: Int, kullanici: String, sifre: String) async -> (BruteSonucTuru, String) {
+        let semaIceriyorMu = hedefIP.lowercased().hasPrefix("http://") || hedefIP.lowercased().hasPrefix("https://")
+        let temelAdres = semaIceriyorMu ? hedefIP : "http://\(hedefIP):\(port)"
+        guard let url = URL(string: temelAdres) else {
+            return (.hata, "Geçersiz hedef adres")
+        }
+
+        var istek = URLRequest(url: url)
+        istek.timeoutInterval = 6
+        istek.httpMethod = "GET"
+        let kimlikMetni = "\(kullanici):\(sifre)"
+        guard let kimlikVerisi = kimlikMetni.data(using: .utf8) else {
+            return (.hata, "Kimlik bilgisi kodlanamadı")
+        }
+        istek.setValue("Basic \(kimlikVerisi.base64EncodedString())", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (_, yanit) = try await URLSession.shared.data(for: istek)
+            guard let http = yanit as? HTTPURLResponse else {
+                return (.hata, "HTTP yanıtı okunamadı")
+            }
+            switch http.statusCode {
+            case 200..<300:
+                return (.basarili, "HTTP \(http.statusCode) — giriş kabul edildi")
+            case 401, 403:
+                return (.hatali, "HTTP \(http.statusCode) — reddedildi")
+            default:
+                return (.hata, "HTTP \(http.statusCode) — beklenmeyen yanıt")
+            }
+        } catch {
+            return (.hata, "Bağlantı hatası: \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - Sonuçları dışa aktarma
+/// Taramadan sonra bulunan hesapları ve tam logu paylaşılabilir metin/CSV haline getirir.
+/// Mevcut motor mantığına dokunmaz, sadece @Published alanları (loglar/bulunanlar) okur.
+extension BruteMotor {
+    func bulunanlariMetneDonustur(hedef: String, protokol: BruteProtokol) -> String {
+        var satirlar = [
+            "# Brute-force sonuç raporu",
+            "# Hedef: \(hedef) — Protokol: \(protokol.rawValue)",
+            "# Oluşturulma: \(Stamp.now())",
+            "# Toplam deneme: \(denenen)/\(toplam)",
+            ""
+        ]
+        if bulunanlar.isEmpty {
+            satirlar.append("Bulunan hesap yok.")
+        } else {
+            satirlar.append("Bulunan hesaplar:")
+            satirlar.append(contentsOf: bulunanlar.map { "  - \($0)" })
+        }
+        return satirlar.joined(separator: "\n")
+    }
+
+    func loguCSVDonustur() -> String {
+        var satirlar = ["kullanici,sifre,proxy,sonuc,detay"]
+        for l in loglar {
+            let proxyMetin = l.proxy ?? ""
+            let turMetin: String
+            switch l.tur {
+            case .basarili: turMetin = "basarili"
+            case .hatali: turMetin = "hatali"
+            case .hata: turMetin = "hata"
+            case .zamanAsimi: turMetin = "zaman_asimi"
+            }
+            let guvenliDetay = l.detay
+                .replacingOccurrences(of: ",", with: ";")
+                .replacingOccurrences(of: "\n", with: " ")
+            satirlar.append("\(l.kullanici),\(l.sifre),\(proxyMetin),\(turMetin),\(guvenliDetay)")
+        }
+        return satirlar.joined(separator: "\n")
+    }
+
+    /// Verilen metni geçici bir dosyaya yazar ve paylaşım/kaydetme için URL döner (ShareButton ile kullanılır).
+    func metniGeciciDosyayaYaz(_ icerik: String, dosyaAdi: String) -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(dosyaAdi)
+        do {
+            try icerik.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    /// "Kaldığı yerden devam et": durdurulan bir taramada hangi kombinasyonların
+    /// henüz denenmediğini, orijinal kullanıcı/şifre listelerinden hesaplar.
+    /// Motorun iç akışına dokunmaz; View bu listeyi alıp yeni bir `baslat` çağrısı yapar.
+    func kalanKombinasyonlar(kullanicilar: [String], sifreler: [String]) -> (kullanicilar: [String], sifreler: [String]) {
+        guard denenen > 0, denenen < toplam else { return (kullanicilar, sifreler) }
+        let denenmisKullanicilar = Set(loglar.map { $0.kullanici })
+        // Basit ve güvenli yaklaşım: tamamen denenmiş kullanıcı adlarını listeden çıkar,
+        // şifre listesini olduğu gibi bırak (kullanıcı×şifre çarpımı yeniden kurulur).
+        let kalanKullanicilar = kullanicilar.filter { !denenmisKullanicilar.contains($0) || !tamamenDenendiMi($0, sifreler: sifreler) }
+        return (kalanKullanicilar.isEmpty ? kullanicilar : kalanKullanicilar, sifreler)
+    }
+
+    private func tamamenDenendiMi(_ kullanici: String, sifreler: [String]) -> Bool {
+        let buKullanicininDenemeleri = Set(loglar.filter { $0.kullanici == kullanici }.map { $0.sifre })
+        return Set(sifreler).isSubset(of: buKullanicininDenemeleri)
+    }
+}
+
+// MARK: - Olası IP engellenmesi / rate-limit izleyicisi
+/// BruteMotor'a hiç dokunmadan, Combine ile `loglar` akışını dışarıdan izler.
+/// Ardışık hata/zaman-aşımı oranı yükselirse kullanıcıyı uyarır — proxy ile atlatmak
+/// yerine hızı düşürüp/durdurmayı önerir (savunma amaçlı, atlatma amaçlı değil).
+@MainActor
+final class BruteIzleyici: ObservableObject {
+    @Published private(set) var sonUyari: String? = nil
+    @Published private(set) var saniyedeDeneme: Double = 0
+    @Published private(set) var engellenmeSeviyesi: Int = 0 // 0 normal, 1 dikkat, 2 kritik
+
+    private var iptal: AnyCancellable?
+    private var sonDenenenSayisi = 0
+    private var sonOlcumZamani = Date()
+
+    func izlemeyeBasla(_ motor: BruteMotor) {
+        sıfirla()
+        iptal = motor.$loglar
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] loglar in
+                self?.analizEt(loglar)
+            }
+    }
+
+    func izlemeyiDurdur() {
+        iptal?.cancel()
+        iptal = nil
+        sıfirla()
+    }
+
+    private func sıfirla() {
+        sonUyari = nil
+        saniyedeDeneme = 0
+        engellenmeSeviyesi = 0
+        sonDenenenSayisi = 0
+        sonOlcumZamani = Date()
+    }
+
+    private func analizEt(_ loglar: [BruteLogSatiri]) {
+        let simdi = Date()
+        let gecenSure = simdi.timeIntervalSince(sonOlcumZamani)
+        if gecenSure > 0.4 {
+            let delta = max(0, loglar.count - sonDenenenSayisi)
+            saniyedeDeneme = Double(delta) / gecenSure
+            sonDenenenSayisi = loglar.count
+            sonOlcumZamani = simdi
+        }
+
+        let pencere = loglar.suffix(15)
+        guard pencere.count >= 8 else { return }
+        let hataSayisi = pencere.filter { $0.tur == .hata || $0.tur == .zamanAsimi }.count
+        let oran = Double(hataSayisi) / Double(pencere.count)
+
+        if oran >= 0.7 {
+            engellenmeSeviyesi = 2
+            sonUyari = "Son denemelerin çoğu hata/zaman aşımı veriyor — hedef muhtemelen seni engellemeye başladı. Durdurup biraz bekle veya hızı düşür."
+        } else if oran >= 0.4 {
+            engellenmeSeviyesi = 1
+            sonUyari = "Hata oranı artıyor. Bir kademe yavaşlatmanı öneririm."
+        } else {
+            engellenmeSeviyesi = 0
+            sonUyari = nil
+        }
+    }
 }
