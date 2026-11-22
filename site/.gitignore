@@ -1,0 +1,4 @@
+logs/
+cloudflared
+*.tmp
+node_modules/
