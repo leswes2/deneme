@@ -415,18 +415,27 @@ final class SiteXCekirdek: ObservableObject {
         guard !uyandiriliyor else { return }
         guard tokenVar else { hataMetni = SiteXHata.tokenYok.metin; return }
         uyandiriliyor = true
+        hataMetni = nil
         defer { uyandiriliyor = false; uyandirmaMetni = nil }
         do {
             uyandirmaMetni = "Codespace aranıyor…"
             let k = try await codespaceBul()
             adresAyarla(k.name)
+            let durum = k.state ?? "?"
             let calisiyor = ["Available", "Starting", "Provisioning", "Queued", "Rebuilding"]
-            if !calisiyor.contains(k.state ?? "") {
-                uyandirmaMetni = "Başlatılıyor…"
-                _ = try await ghIstek("/user/codespaces/\(k.name)/start", yontem: "POST")
+            if !calisiyor.contains(durum) {
+                uyandirmaMetni = "Durum: \(durum), başlatılıyor…"
+                do {
+                    _ = try await ghIstek("/user/codespaces/\(k.name)/start", yontem: "POST")
+                } catch let e as SiteXHata {
+                    // "already running" hatası sorun değil, beklemeye devam et
+                    var yoksay = false
+                    if case .github(let m) = e, m.lowercased().contains("already running") { yoksay = true }
+                    if !yoksay { throw e }
+                }
             }
             for n in 1...15 {
-                uyandirmaMetni = "Sunucu bekleniyor (\(n)/15)…"
+                uyandirmaMetni = "Durum: \(durum) · sunucu bekleniyor (\(n)/15)…"
                 if let d = try? await istek("/durum", zaman: 10),
                    (try? JSONDecoder().decode(SiteXDurum.self, from: d)) != nil {
                     await yenile(zorla: true)
@@ -435,7 +444,7 @@ final class SiteXCekirdek: ObservableObject {
                 }
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
             }
-            hataMetni = "Codespace başlatıldı ama sunucu cevap vermiyor. Port 3001 Public olmayabilir veya sunucu henüz açılmadı."
+            hataMetni = "Codespace durumu: \(durum). Sunucu cevap vermiyor. Port 3001 Public olmayabilir veya sunucu henüz açılmadı."
             Haptics.error()
         } catch {
             hataYaz(error)
