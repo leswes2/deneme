@@ -1,6 +1,13 @@
 // Sources/AcikDosyaCekirdek.swift
 // Açık Dosya Tarayıcı — çekirdek: kategoriler, kelime listesi, sonuç/istatistik modelleri
 // ve ADEngine (URLSession tabanlı eş zamanlı tarama motoru). Arayüz için AcikDosyaView.swift.
+//
+// v2 düzeltmeleri:
+//  - Sahte (soft-404) tespiti: 8 farklı biçimde rastgele yol denenir (/x, /x/, /x.php, /x.yml ...),
+//    karşılaştırma durum + içerik tipi + <title> + gövde + boyut ile yapılır.
+//  - İçerik doğrulama (ADValidator): .git/HEAD "ref:" ile başlamalı, .yml/.env/.sql HTML dönmemeli vb.
+//    HTML dönen "dosya" yolları elenir, imzası tutanlar "verified" işaretlenir.
+//  - Boyut: 4096 B artık okuma sınırı olduğu için gerçek boyut sanılmaz (lengthKnown).
 
 import SwiftUI
 import Foundation
@@ -51,6 +58,7 @@ struct ADConfig: Sendable {
     var headersText = ""
     var acceptInvalidCerts = true
     var detectSoft404 = true
+    var validateContent = true
     var autoRetry429 = true
 
     /// "Ad: değer" satırlarını sözlüğe çevirir.
@@ -193,11 +201,19 @@ struct ADResult: Identifiable, Hashable {
     let category: ADCategory
     let statusCode: Int
     let contentType: String
+    /// Gerçek boyut yalnızca lengthKnown == true ise güvenilirdir.
+    /// false ise dosya en az bu kadardır (okuma sınırı 4096 bayt).
     let contentLength: Int
     let preview: String
     let fullURL: String
     var location: String = ""
+    /// Sahte cevap: baseline ile eşleşti ya da içerik doğrulaması reddetti.
     var isSoft404: Bool = false
+    var title: String = ""
+    var bodyHash: Int = 0
+    var lengthKnown: Bool = true
+    /// İçerik, yola özgü bir imzayı gerçekten taşıyor (ör. .git/HEAD "ref:" ile başlıyor).
+    var verified: Bool = false
 
     var isHit: Bool {
         if isSoft404 { return false }
@@ -208,6 +224,11 @@ struct ADResult: Identifiable, Hashable {
 
     var statusLabel: String {
         statusCode == 0 ? "HATA" : String(statusCode)
+    }
+
+    /// Arayüzde boyutu göstermek için: bilinmiyorsa "4096+ B".
+    var sizeLabel: String {
+        lengthKnown ? "\(contentLength) B" : "\(contentLength)+ B"
     }
 
     var statusColor: Color {
@@ -234,17 +255,160 @@ struct ADStats {
 /// Olmayan bir yola verilen "sahte" cevabın imzası (soft-404 tespiti).
 struct ADBaseline: Sendable {
     let status: Int
+    let ctype: String
+    let title: String
     let length: Int
+    let lengthKnown: Bool
+    let bodyHash: Int
     let location: String
+
+    static func mainType(_ s: String) -> String {
+        guard let first = s.split(separator: ";").first else { return "" }
+        return first.trimmingCharacters(in: .whitespaces).lowercased()
+    }
 
     func matches(_ r: ADResult) -> Bool {
         guard r.statusCode == status else { return false }
+
+        // Yönlendirme: hedef adresin yol kısmı dışında aynı olması yeterli.
         if (300..<400).contains(status) {
             let name = r.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard !name.isEmpty else { return false }
             return r.location.replacingOccurrences(of: name, with: "§") == location
         }
-        return abs(r.contentLength - length) <= max(32, length / 20)
+
+        // İçerik tipi farklıysa (HTML sahte sayfa vs gerçek text/plain dosya) eşleşmez.
+        guard ADBaseline.mainType(r.contentType) == ctype else { return false }
+
+        // İkisinde de <title> varsa karar title'dır (aynı SPA kabuğu = aynı title).
+        if !title.isEmpty && !r.title.isEmpty { return title == r.title }
+
+        // Gövde birebir aynıysa sahtedir.
+        if bodyHash != 0 && bodyHash == r.bodyHash { return true }
+
+        // Boyut ancak ikisi de gerçek boyutsa karşılaştırılır.
+        if lengthKnown && r.lengthKnown {
+            return abs(r.contentLength - length) <= max(32, length / 20)
+        }
+        return false
+    }
+}
+
+// MARK: - İçerik doğrulama
+
+enum ADVerdict { case reject, unknown, confirmed }
+
+/// 2xx cevabın, istenen yola uygun gerçek bir içerik olup olmadığını kontrol eder.
+enum ADValidator {
+
+    private static let nonHTMLExt: Set<String> = [
+        "yml", "yaml", "json", "env", "sql", "zip", "tar", "gz", "tgz", "bak", "old",
+        "log", "txt", "xml", "properties", "lock", "conf", "config", "ini", "ico", "md", "db"
+    ]
+    private static let nonHTMLNames: Set<String> = [
+        "dockerfile", "license", "thumbs.db", ".htaccess", ".htpasswd",
+        ".gitignore", ".gitattributes", ".npmrc", ".ds_store"
+    ]
+
+    static func verdict(path: String, status: Int, contentType: String, data: Data) -> ADVerdict {
+        guard (200..<300).contains(status) else { return .unknown }
+
+        let lowerPath = path.lowercased()
+        let name = lowerPath.split(separator: "/").last.map(String.init) ?? ""
+        let ctype = contentType.lowercased()
+        let text = String(decoding: data, as: UTF8.self).lowercased()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let head = String(text.prefix(1024))
+        let looksHTML = ctype.contains("text/html") || ctype.contains("xhtml")
+            || trimmed.hasPrefix("<!doctype html") || trimmed.hasPrefix("<html")
+            || head.contains("<head") || head.contains("<body")
+
+        // 1) Yola özgü kesin imzalar
+        switch lowerPath {
+        case "/.git/head":
+            let hex = trimmed.count == 40 && trimmed.allSatisfy { $0.isHexDigit }
+            return (trimmed.hasPrefix("ref:") || hex) ? .confirmed : .reject
+        case "/.git/config":
+            return text.contains("[core]") ? .confirmed : .reject
+        case "/.git/index":
+            return data.starts(with: [0x44, 0x49, 0x52, 0x43]) ? .confirmed : .reject
+        case "/.svn/wc.db":
+            return data.starts(with: Array("SQLite format 3".utf8)) ? .confirmed : .reject
+        case "/.hg/hgrc":
+            return (text.contains("[paths]") || text.contains("[ui]")) ? .confirmed : .reject
+        case "/.ds_store":
+            return String(decoding: data.prefix(16), as: UTF8.self).contains("Bud1") ? .confirmed : .reject
+        case "/robots.txt":
+            if looksHTML { return .reject }
+            let ok = text.contains("user-agent") || text.contains("disallow") || text.contains("sitemap")
+            return ok ? .confirmed : .unknown
+        case "/sitemap.xml", "/sitemap_index.xml":
+            if text.contains("<urlset") || text.contains("<sitemapindex") { return .confirmed }
+            return looksHTML ? .reject : .unknown
+        case "/.well-known/security.txt":
+            if text.contains("contact:") { return .confirmed }
+            return looksHTML ? .reject : .unknown
+        case "/crossdomain.xml":
+            if text.contains("<cross-domain-policy") { return .confirmed }
+            return looksHTML ? .reject : .unknown
+        case "/swagger.json", "/swagger.yaml":
+            return (text.contains("swagger") || text.contains("openapi")) ? .confirmed : .reject
+        case "/phpinfo.php", "/info.php":
+            return (text.contains("phpinfo()") || text.contains("php version")) ? .confirmed : .reject
+        case "/server-status":
+            return text.contains("apache server status") ? .confirmed : .reject
+        case "/server-info":
+            return text.contains("apache server information") ? .confirmed : .reject
+        case "/actuator/health":
+            return text.contains("\"status\"") ? .confirmed : .reject
+        case "/actuator/env":
+            return (text.contains("propertysources") || text.contains("activeprofiles")) ? .confirmed : .reject
+        case "/debug/vars":
+            return (text.contains("cmdline") || text.contains("memstats")) ? .confirmed : .reject
+        case "/wp-config.php", "/wp-config.php.bak":
+            if text.contains("db_name") || text.contains("db_password") { return .confirmed }
+        default:
+            break
+        }
+
+        // 2) .env ailesi: KEY=VALUE satırı aranır
+        if lowerPath.hasPrefix("/.env") {
+            if looksHTML { return .reject }
+            for line in text.split(separator: "\n") {
+                let l = line.trimmingCharacters(in: .whitespaces)
+                if let eq = l.firstIndex(of: "="), eq != l.startIndex,
+                   l[l.startIndex..<eq].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
+                    return .confirmed
+                }
+            }
+            return .unknown
+        }
+
+        // 3) Genel kural: dosya gibi görünen yol HTML döndürüyorsa sahtedir
+        let isDir = lowerPath.hasSuffix("/")
+        let ext = name.contains(".") ? String(name.split(separator: ".").last ?? "") : ""
+        let expectsNonHTML = !isDir && (
+            nonHTMLExt.contains(ext) || nonHTMLNames.contains(name)
+            || lowerPath.hasPrefix("/.git/") || lowerPath.hasPrefix("/.svn/")
+            || lowerPath.hasPrefix("/.hg/") || lowerPath.hasPrefix("/cvs/")
+        )
+        if expectsNonHTML && looksHTML { return .reject }
+
+        // 4) Uzantıya özgü imzalar
+        switch ext {
+        case "zip":
+            if data.starts(with: [0x50, 0x4B]) { return .confirmed }
+        case "gz", "tgz":
+            if data.starts(with: [0x1F, 0x8B]) { return .confirmed }
+        case "sql":
+            if text.contains("create table") || text.contains("insert into")
+                || text.contains("mysql dump") || text.contains("phpmyadmin") { return .confirmed }
+        case "json":
+            if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") { return .confirmed }
+        default:
+            break
+        }
+        return .unknown
     }
 }
 
@@ -254,7 +418,8 @@ enum ADExport {
     static func text(target: String, time: String, results: [ADResult]) -> String {
         var lines = ["Açık Dosya Tarayıcı Sonuçları", "Hedef: \(target)", "Zaman: \(time)", ""]
         for r in results {
-            lines.append("[\(r.statusLabel)] \(r.fullURL)  (\(r.contentType), \(r.contentLength)B)")
+            let mark = r.verified ? " ✓" : ""
+            lines.append("[\(r.statusLabel)] \(r.fullURL)  (\(r.contentType), \(r.sizeLabel))\(mark)")
         }
         return lines.joined(separator: "\n")
     }
@@ -263,10 +428,11 @@ enum ADExport {
         func esc(_ s: String) -> String {
             "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
-        var lines = ["status,path,url,category,content_type,length,location"]
+        var lines = ["status,path,url,category,content_type,length,length_known,verified,location"]
         for r in results {
             lines.append([String(r.statusCode), esc(r.path), esc(r.fullURL), esc(r.category.rawValue),
-                          esc(r.contentType), String(r.contentLength), esc(r.location)].joined(separator: ","))
+                          esc(r.contentType), String(r.contentLength), String(r.lengthKnown),
+                          String(r.verified), esc(r.location)].joined(separator: ","))
         }
         return lines.joined(separator: "\n")
     }
@@ -275,7 +441,8 @@ enum ADExport {
         let items: [[String: Any]] = results.map {
             ["status": $0.statusCode, "path": $0.path, "url": $0.fullURL,
              "category": $0.category.rawValue, "content_type": $0.contentType,
-             "length": $0.contentLength, "location": $0.location]
+             "length": $0.contentLength, "length_known": $0.lengthKnown,
+             "verified": $0.verified, "location": $0.location]
         }
         let root: [String: Any] = ["target": target, "time": time, "results": items]
         guard let data = try? JSONSerialization.data(withJSONObject: root,
@@ -449,28 +616,50 @@ final class ADEngine: ObservableObject {
         return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
     }
 
-    /// Rastgele (olmayan) iki yol dener; hâlâ 404 dışı cevap geliyorsa imzasını saklar.
+    /// Olmayan yolları FARKLI biçimlerde dener (düz, / ile biten, .php/.txt/.yml/.zip uzantılı,
+    /// iç içe, noktalı). 404/410 dışındaki her cevabın imzasını saklar.
     nonisolated static func makeBaselines(base: String, session: URLSession,
                                           config: ADConfig) async -> (list: [ADBaseline], failure: String?) {
+        let token = "ad" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
+        let shapes = [
+            "/\(token)", "/\(token)/", "/\(token).php", "/\(token).txt",
+            "/\(token).yml", "/\(token).zip", "/\(token)/\(token)x", "/.\(token)"
+        ]
+
+        let probes = await withTaskGroup(of: ADResult?.self) { group -> [ADResult] in
+            for s in shapes {
+                group.addTask {
+                    await ADEngine.check(base: base, path: ADPath(path: s, category: .misc),
+                                         session: session, config: config, baselines: [])
+                }
+            }
+            var out: [ADResult] = []
+            for await r in group { if let r { out.append(r) } }
+            return out
+        }
+
         var list: [ADBaseline] = []
         var failures = 0
         var lastError = ""
-        for variant in [false, true] {
-            let token = "ad" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
-            let p = ADPath(path: "/" + token + (variant ? "/" : ""), category: .misc)
-            guard let r = await check(base: base, path: p, session: session,
-                                      config: config, baselines: []) else { continue }
+        for r in probes {
             if r.statusCode == 0 {
                 failures += 1
                 lastError = r.contentType
                 continue
             }
             if r.statusCode != 404 && r.statusCode != 410 {
-                list.append(ADBaseline(status: r.statusCode, length: r.contentLength,
+                list.append(ADBaseline(status: r.statusCode,
+                                       ctype: ADBaseline.mainType(r.contentType),
+                                       title: r.title,
+                                       length: r.contentLength,
+                                       lengthKnown: r.lengthKnown,
+                                       bodyHash: r.bodyHash,
                                        location: r.location.replacingOccurrences(of: token, with: "§")))
             }
         }
-        if failures >= 2 { return ([], "Hedefe ulaşılamadı • " + lastError) }
+        if !probes.isEmpty && failures == probes.count {
+            return ([], "Hedefe ulaşılamadı • " + lastError)
+        }
         return (list, nil)
     }
 
@@ -478,8 +667,8 @@ final class ADEngine: ObservableObject {
     nonisolated static func check(base: String, path: ADPath, session: URLSession,
                                   config: ADConfig, baselines: [ADBaseline]) async -> ADResult? {
         let rawURL = base + path.path
-        let encoded = path.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path.path
-        guard let url = URL(string: rawURL) ?? URL(string: base + encoded) else {
+        let pctEncoded = path.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path.path
+        guard let url = URL(string: rawURL) ?? URL(string: base + pctEncoded) else {
             return ADResult(path: path.path, category: path.category, statusCode: 0,
                             contentType: "Hata: geçersiz URL", contentLength: 0,
                             preview: "", fullURL: rawURL)
@@ -525,14 +714,25 @@ final class ADEngine: ObservableObject {
                 }
 
                 let ctype = http.value(forHTTPHeaderField: "Content-Type") ?? "-"
+
+                // Boyut: 4096 bayt OKUMA SINIRIDIR, gerçek boyut değil.
+                // Gerçek boyut sadece Content-Range / Content-Length'ten ya da
+                // gövde sınırdan kısa bittiyse bilinir.
                 var total = data.count
-                if http.statusCode == 206,
-                   let cr = http.value(forHTTPHeaderField: "Content-Range"),
-                   let last = cr.split(separator: "/").last,
-                   let n = Int(last.trimmingCharacters(in: .whitespaces)) {
-                    total = n
-                } else if let cl = http.value(forHTTPHeaderField: "Content-Length"), let n = Int(cl) {
-                    total = n
+                var known = data.count < 4096
+                let enc = (http.value(forHTTPHeaderField: "Content-Encoding") ?? "").lowercased()
+                let compressed = !enc.isEmpty && enc != "identity"   // sıkıştırılmışsa başlık boyutu yanıltır
+                if !compressed {
+                    if http.statusCode == 206,
+                       let cr = http.value(forHTTPHeaderField: "Content-Range"),
+                       let last = cr.split(separator: "/").last,
+                       let n = Int(last.trimmingCharacters(in: .whitespaces)) {
+                        total = n
+                        known = true
+                    } else if let cl = http.value(forHTTPHeaderField: "Content-Length"), let n = Int(cl) {
+                        total = n
+                        known = true
+                    }
                 }
 
                 var res = ADResult(path: path.path, category: path.category,
@@ -541,7 +741,24 @@ final class ADEngine: ObservableObject {
                                    preview: makePreview(data: data, contentType: ctype),
                                    fullURL: url.absoluteString)
                 res.location = http.value(forHTTPHeaderField: "Location") ?? ""
+                res.lengthKnown = known
+                res.bodyHash = data.isEmpty ? 0 : data.hashValue
+                if !data.isEmpty && !data.contains(0) {
+                    res.title = extractTitle(String(decoding: data, as: UTF8.self))
+                }
+
+                // 1) Rastgele yol cevabıyla aynıysa sahte
                 res.isSoft404 = baselines.contains { $0.matches(res) }
+
+                // 2) İçerik, yolun türüne uyuyor mu?
+                if !res.isSoft404 && config.validateContent {
+                    switch ADValidator.verdict(path: path.path, status: http.statusCode,
+                                               contentType: ctype, data: data) {
+                    case .reject:    res.isSoft404 = true
+                    case .confirmed: res.verified = true
+                    case .unknown:   break
+                    }
+                }
                 return res
             } catch {
                 if Task.isCancelled || (error as? URLError)?.code == .cancelled { return nil }
@@ -550,6 +767,15 @@ final class ADEngine: ObservableObject {
                                 preview: "", fullURL: url.absoluteString)
             }
         }
+    }
+
+    nonisolated static func extractTitle(_ text: String) -> String {
+        let lower = text.lowercased()
+        guard let open = lower.range(of: "<title"),
+              let gt = lower.range(of: ">", range: open.upperBound..<lower.endIndex),
+              let close = lower.range(of: "</title>", range: gt.upperBound..<lower.endIndex) else { return "" }
+        let t = lower[gt.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(t.prefix(120))
     }
 
     nonisolated static func makePreview(data: Data, contentType: String) -> String {
