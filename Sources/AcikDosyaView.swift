@@ -115,8 +115,10 @@ struct AcikDosyaView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 14) {
-                        ShareButton(items: [exportText()])
-                            .disabled(exportResults.isEmpty)
+                        ShareButton(item: exportText()) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .disabled(exportResults.isEmpty)
                         Button { showSettings = true } label: {
                             Image(systemName: "slider.horizontal.3")
                         }
