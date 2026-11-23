@@ -3,6 +3,8 @@ import Foundation
 import Network
 import Citadel
 import Combine
+import CryptoKit   // YENİ — hassas verileri şifrelemek için
+import Security    // YENİ — şifreleme anahtarını Keychain'de saklamak için
 
 enum BruteProtokol: String, CaseIterable, Identifiable {
     case ssh = "SSH"
@@ -73,6 +75,117 @@ enum BruteDogrulama {
         metin.split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+    }
+
+    // YENİ — GÜVENLİK SERTLEŞTİRMESİ:
+    // Yapıştırılan metinde görünmeyen kontrol karakterleri (ör. gizli
+    // Unicode boşluklar, terminal kaçış dizileri) host adını bozup
+    // beklenmeyen davranışa yol açabilir. Ayrıca aşırı uzun hedef
+    // listeleri cihazı aşırı yorup uygulamayı kilitleyebilir (bir tür
+    // kendi kendine hizmet-dışı bırakma / DoS). Bu fonksiyon ikisine
+    // karşı da korur. İsteğe bağlıdır — çağıran taraf (UI) kullanmak
+    // istediğinde devreye girer, var olan akışı değiştirmez.
+    static let maksHedefSayisi = 200
+
+    static func guvenliTemizle(_ hedefler: [String]) -> (temiz: [String], kirpildiMi: Bool) {
+        let temizlenmis = hedefler.map { hedef -> String in
+            var sonuc = ""
+            for skalar in hedef.unicodeScalars where !CharacterSet.controlCharacters.contains(skalar) {
+                sonuc.unicodeScalars.append(skalar)
+            }
+            return sonuc.trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
+
+        if temizlenmis.count > maksHedefSayisi {
+            return (Array(temizlenmis.prefix(maksHedefSayisi)), true)
+        }
+        return (temizlenmis, false)
+    }
+}
+
+// MARK: ════════════════════════════════════════════════════════════════
+// MARK: - GÜVENLİK SERTLEŞTİRMESİ: Şifreli Yerel Depolama
+// MARK: ════════════════════════════════════════════════════════════════
+//
+// SORUN: Tarama geçmişi (bulunan kullanıcı adı/şifre çiftleri dahil)
+// önceden UserDefaults içine DÜZ METİN olarak yazılıyordu. UserDefaults
+// verisi, cihaz yedeklendiğinde (iTunes/Finder/iCloud) veya cihaza
+// jailbreak ile erişildiğinde kolayca okunabilir. Bu, bulunan gerçek
+// hesap bilgilerinin (kullanıcı:şifre) sızmasına yol açabilir.
+//
+// ÇÖZÜM: Cihaza özel, rastgele üretilmiş bir AES-256 anahtarını Apple'ın
+// Keychain'inde ("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly" ile,
+// yani yedeğe dahil edilmez ve sadece bu cihazda kilidi açıldıktan sonra
+// kullanılabilir) saklıyoruz. Tüm hassas kayıtlar bu anahtarla AES-GCM
+// kullanılarak şifrelenip öyle diske yazılıyor.
+enum BruteGuvenliDepo {
+    private static let anahtarEtiketi = "com.darktools.brute.sifrelemeAnahtari"
+
+    /// Keychain'den mevcut anahtarı okur; yoksa yeni, rastgele bir
+    /// AES-256 anahtarı üretip Keychain'e kaydeder ve onu döner.
+    private static func anahtarAlVeyaOlustur() -> SymmetricKey {
+        if let mevcutVeri = keychainOku() {
+            return SymmetricKey(data: mevcutVeri)
+        }
+        let yeniAnahtar = SymmetricKey(size: .bits256)
+        let veri = yeniAnahtar.withUnsafeBytes { Data($0) }
+        keychainYaz(veri)
+        return yeniAnahtar
+    }
+
+    private static func keychainOku() -> Data? {
+        let sorgu: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: anahtarEtiketi,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var sonuc: AnyObject?
+        let durum = SecItemCopyMatching(sorgu as CFDictionary, &sonuc)
+        guard durum == errSecSuccess, let veri = sonuc as? Data else { return nil }
+        return veri
+    }
+
+    private static func keychainYaz(_ veri: Data) {
+        let sorgu: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: anahtarEtiketi,
+            kSecValueData as String: veri,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        // Önce varsa eskisini sil, çakışma hatası almamak için.
+        SecItemDelete(sorgu as CFDictionary)
+        SecItemAdd(sorgu as CFDictionary, nil)
+    }
+
+    /// Keychain'deki şifreleme anahtarını TAMAMEN siler. Bu çağrıldıktan
+    /// sonra o ana kadar şifrelenmiş veriler bir daha asla çözülemez —
+    /// geri dönüşü yoktur. "Tüm verilerimi sil" gibi bir gizlilik
+    /// işlevi için kullanılmalıdır.
+    static func anahtariSil() {
+        let sorgu: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: anahtarEtiketi
+        ]
+        SecItemDelete(sorgu as CFDictionary)
+    }
+
+    /// Veriyi AES-256-GCM ile şifreler. Başarısız olursa nil döner
+    /// (çağıran taraf buna göre düz-metin yedek yola düşebilir).
+    static func sifrele(_ veri: Data) -> Data? {
+        let anahtar = anahtarAlVeyaOlustur()
+        guard let kapsul = try? AES.GCM.seal(veri, using: anahtar) else { return nil }
+        return kapsul.combined
+    }
+
+    /// Daha önce sifrele(_:) ile şifrelenmiş veriyi çözer. Anahtar
+    /// Keychain'de yoksa (ör. kullanıcı anahtarı sildiyse) nil döner.
+    static func cozumle(_ veri: Data) -> Data? {
+        guard let mevcutAnahtarVerisi = keychainOku() else { return nil }
+        let anahtar = SymmetricKey(data: mevcutAnahtarVerisi)
+        guard let kutu = try? AES.GCM.SealedBox(combined: veri),
+              let cozulmus = try? AES.GCM.open(kutu, using: anahtar) else { return nil }
+        return cozulmus
     }
 }
 
@@ -185,7 +298,12 @@ struct BruteGecmisKaydi: Codable, Identifiable {
 }
 
 enum BruteGecmis {
-    private static let anahtar = "brute.gecmis"
+    // YENİ: Artık şifreli sürüm başka bir anahtar adı altında saklanıyor.
+    // Eski düz-metin kayıtlar "eskiDuzMetinAnahtar" altında kalmaya devam
+    // eder ama bir dahaki kaydet() çağrısında otomatik olarak şifreli
+    // hale göç ettirilip eski düz-metin kopyası silinir.
+    private static let anahtar = "brute.gecmis.sifreli"
+    private static let eskiDuzMetinAnahtar = "brute.gecmis"
     private static let maksKayit = 30
 
     static func kaydet(_ kayit: BruteGecmisKaydi) {
@@ -193,17 +311,48 @@ enum BruteGecmis {
         liste.insert(kayit, at: 0)
         if liste.count > maksKayit { liste = Array(liste.prefix(maksKayit)) }
         guard let veri = try? JSONEncoder().encode(liste) else { return }
-        UserDefaults.standard.set(veri, forKey: anahtar)
+
+        if let sifreliVeri = BruteGuvenliDepo.sifrele(veri) {
+            UserDefaults.standard.set(sifreliVeri, forKey: anahtar)
+            // Şifreli sürüm başarıyla yazıldı — artık eski düz-metin
+            // kopyaya ihtiyaç yok, hassas veriyi diskte bırakmayalım.
+            UserDefaults.standard.removeObject(forKey: eskiDuzMetinAnahtar)
+        } else {
+            // Şifreleme son derece nadir bir durumda başarısız olursa
+            // (ör. Keychain erişilemez), veriyi tamamen kaybetmemek için
+            // düz metne geri düşülür. Bu bir güvenlik ödünüdür ama
+            // kullanıcının taramasını kaybetmesinden daha iyidir.
+            UserDefaults.standard.set(veri, forKey: eskiDuzMetinAnahtar)
+        }
     }
 
     static func hepsi() -> [BruteGecmisKaydi] {
-        guard let veri = UserDefaults.standard.data(forKey: anahtar),
-              let liste = try? JSONDecoder().decode([BruteGecmisKaydi].self, from: veri) else { return [] }
-        return liste
+        if let sifreliVeri = UserDefaults.standard.data(forKey: anahtar),
+           let cozulmusVeri = BruteGuvenliDepo.cozumle(sifreliVeri),
+           let liste = try? JSONDecoder().decode([BruteGecmisKaydi].self, from: cozulmusVeri) {
+            return liste
+        }
+        // Göç yolu: uygulamanın önceki (şifrelemesiz) sürümünden kalan
+        // veri varsa onu oku — bir sonraki kaydet() çağrısı bunu otomatik
+        // olarak şifreli hale getirip düz-metin kopyayı silecek.
+        if let eskiVeri = UserDefaults.standard.data(forKey: eskiDuzMetinAnahtar),
+           let liste = try? JSONDecoder().decode([BruteGecmisKaydi].self, from: eskiVeri) {
+            return liste
+        }
+        return []
     }
 
     static func temizle() {
         UserDefaults.standard.removeObject(forKey: anahtar)
+        UserDefaults.standard.removeObject(forKey: eskiDuzMetinAnahtar)
+    }
+
+    /// YENİ: Geçmiş kayıtlarının yanı sıra Keychain'deki şifreleme
+    /// anahtarını da tamamen siler — geri dönüşü olmayan, tam bir
+    /// gizlilik/sıfırlama işlemidir.
+    static func tamamenSil() {
+        temizle()
+        BruteGuvenliDepo.anahtariSil()
     }
 }
 
@@ -221,6 +370,45 @@ enum BruteZamanAsimi {
             grup.cancelAll()
             return sonuc
         }
+    }
+}
+
+// MARK: ════════════════════════════════════════════════════════════════
+// MARK: - GÜVENLİK SERTLEŞTİRMESİ: SSRF / Dahili Ağ Uyarısı
+// MARK: ════════════════════════════════════════════════════════════════
+//
+// Bu tür bir araçta kullanıcı yanlışlıkla (ya da kötü niyetli bir
+// kopyala-yapıştır yüzünden) localhost, özel/dahili bir IP aralığını
+// veya bulut sağlayıcıların "metadata" uç noktasını (SSRF saldırılarında
+// sıkça istismar edilen 169.254.169.254 gibi) hedef olarak girebilir.
+// Bu fonksiyon böyle bir durumu ENGELLEMEZ (kullanıcı kendi yerel
+// ağındaki bir cihazı meşru şekilde test ediyor olabilir) ama açıkça
+// UYARIR, böylece kullanıcı "bu gerçekten istediğim hedef mi?" diye bir
+// kez daha düşünür.
+enum BruteAgGuvenligi {
+    static func hassasHedefUyarisi(_ hostVeyaIP: String) -> String? {
+        var h = hostVeyaIP
+        if let aralikHttp = h.range(of: "://") {
+            h = String(h[aralikHttp.upperBound...])
+        }
+        let sadeceHost = h.split(separator: "/").first.map(String.init) ?? h
+        let sadeceHostPortsuz = sadeceHost.split(separator: ":").first.map(String.init) ?? sadeceHost
+
+        if sadeceHostPortsuz == "169.254.169.254" {
+            return "Bu adres bulut sağlayıcı (AWS/GCP/Azure) metadata servisidir — gerçekten hedeflemek istediğinden emin ol."
+        }
+        if sadeceHostPortsuz == "localhost" || sadeceHostPortsuz == "127.0.0.1" || sadeceHostPortsuz == "::1" {
+            return "Bu adres bu cihazın kendisi (localhost) — kasıtlı değilse hedefi kontrol et."
+        }
+        let parcalar = sadeceHostPortsuz.split(separator: ".").compactMap { Int($0) }
+        if parcalar.count == 4 {
+            let a = parcalar[0], b = parcalar[1]
+            if a == 10 { return "Bu özel/dahili bir ağ adresi (10.0.0.0/8) — kendi ağın değilse dikkatli ol." }
+            if a == 172, (16...31).contains(b) { return "Bu özel/dahili bir ağ adresi (172.16.0.0/12) — kendi ağın değilse dikkatli ol." }
+            if a == 192, b == 168 { return "Bu özel/dahili bir ağ adresi (192.168.0.0/16) — kendi ağın değilse dikkatli ol." }
+            if a == 169, b == 254 { return "Bu bağlantı-yerel (link-local) bir adres — genelde kasıtlı hedeflenmez." }
+        }
+        return nil
     }
 }
 
@@ -258,6 +446,10 @@ enum BruteAyarDogrulayici {
             gorulenHedefler.insert(h)
             if let uyari = BruteDogrulama.hedefUyarisi(h, protokol: protokol) {
                 sonuclar.append(.uyari("\(h): \(uyari)"))
+            }
+            // YENİ — GÜVENLİK SERTLEŞTİRMESİ: dahili ağ / metadata uyarısı
+            if let agUyarisi = BruteAgGuvenligi.hassasHedefUyarisi(h) {
+                sonuclar.append(.uyari("\(h): \(agUyarisi)"))
             }
         }
 
@@ -437,6 +629,10 @@ final class BruteMotor: ObservableObject {
 
         BruteOturum.kaydet(BruteOturum(hedefIP: hedefIP, port: "\(port)", protokolHam: protokol.rawValue, hiz: hiz, proxyKullan: proxyKullan))
 
+        // YENİ — GÜVENLİK SERTLEŞTİRMESİ: bu taramanın denetim günlüğüne
+        // (şifre içermeden) kaydını başlat; tarama bitince aşağıda kapatılır.
+        let denetimID = BruteDenetimGunlugu.baslangicKaydet(hedef: hedefIP, protokol: protokol)
+
         var ayar = hizAyari(hiz)
         if protokol == .ssh {
             ayar.esZamanli = min(ayar.esZamanli, 2)
@@ -504,6 +700,8 @@ final class BruteMotor: ObservableObject {
 
         calisiyor = false
         durum = durdurmaIstegi ? "Durduruldu (\(denenen)/\(toplam))" : "Tamamlandı (\(denenen)/\(toplam))"
+        // YENİ — GÜVENLİK SERTLEŞTİRMESİ: denetim günlüğü kaydını kapat.
+        BruteDenetimGunlugu.bitisKaydet(id: denetimID, sonuc: durum)
     }
 
     private func engellenmeKontrolEt(_ sonuc: BruteSonucTuru, _ detay: String) {
@@ -983,6 +1181,90 @@ struct BruteHedefSonucu: Identifiable {
 }
 
 // MARK: ════════════════════════════════════════════════════════════════
+// MARK: - GÜVENLİK SERTLEŞTİRMESİ: Denetim Günlüğü (Audit Log)
+// MARK: ════════════════════════════════════════════════════════════════
+//
+// BruteGecmis sadece son 30 kaydı (bulunanlar dahil) tutar ve kullanım
+// amacı "sonuçları hatırlamak"tır. Bu günlük farklı bir amaca hizmet
+// eder: HANGİ hedefin NE ZAMAN tarandığını — şifre/kullanıcı adı
+// İÇERMEDEN — çok daha uzun süre (200 kayıt) saklar. Böylece ileride
+// "bu hedefi ne zaman, yetkili olarak test ettim" diye geriye dönük
+// gösterebileceğin bir kayıt oluşur. Hassas veri içermediği için düz
+// metin saklanması güvenlik açısından sorun değildir.
+struct BruteDenetimKaydi: Codable, Identifiable {
+    var id = UUID()
+    let hedef: String
+    let protokolHam: String
+    let baslangicZamani: String
+    var bitisZamani: String?
+    var sonuc: String
+}
+
+enum BruteDenetimGunlugu {
+    private static let anahtar = "brute.denetimGunlugu"
+    private static let maksKayit = 200
+
+    @discardableResult
+    static func baslangicKaydet(hedef: String, protokol: BruteProtokol) -> UUID {
+        let kayit = BruteDenetimKaydi(
+            hedef: hedef,
+            protokolHam: protokol.rawValue,
+            baslangicZamani: Stamp.now(),
+            bitisZamani: nil,
+            sonuc: "Devam ediyor"
+        )
+        var liste = hepsi()
+        liste.insert(kayit, at: 0)
+        if liste.count > maksKayit { liste = Array(liste.prefix(maksKayit)) }
+        kaydetListe(liste)
+        return kayit.id
+    }
+
+    static func bitisKaydet(id: UUID, sonuc: String) {
+        var liste = hepsi()
+        guard let indeks = liste.firstIndex(where: { $0.id == id }) else { return }
+        liste[indeks].bitisZamani = Stamp.now()
+        liste[indeks].sonuc = sonuc
+        kaydetListe(liste)
+    }
+
+    static func hepsi() -> [BruteDenetimKaydi] {
+        guard let veri = UserDefaults.standard.data(forKey: anahtar),
+              let liste = try? JSONDecoder().decode([BruteDenetimKaydi].self, from: veri) else { return [] }
+        return liste
+    }
+
+    private static func kaydetListe(_ liste: [BruteDenetimKaydi]) {
+        guard let veri = try? JSONEncoder().encode(liste) else { return }
+        UserDefaults.standard.set(veri, forKey: anahtar)
+    }
+
+    static func temizle() {
+        UserDefaults.standard.removeObject(forKey: anahtar)
+    }
+
+    static func metneDonustur() -> String {
+        var satirlar = ["# Denetim Günlüğü (Audit Log)", "# Oluşturulma: \(Stamp.now())", ""]
+        for k in hepsi() {
+            satirlar.append("- [\(k.baslangicZamani) → \(k.bitisZamani ?? "—")] \(k.hedef) (\(k.protokolHam)) — \(k.sonuc)")
+        }
+        return satirlar.joined(separator: "\n")
+    }
+}
+
+// YENİ — GÜVENLİK SERTLEŞTİRMESİ:
+// "Tüm Verilerimi Sil" gibi bir gizlilik/güvenlik işlevi için — tarama
+// geçmişini, denetim günlüğünü, son oturum bilgisini VE Keychain'deki
+// şifreleme anahtarını geri dönüşü olmayacak şekilde tamamen siler.
+enum BruteTamSifirlama {
+    static func calistir() {
+        BruteGecmis.tamamenSil()
+        BruteDenetimGunlugu.temizle()
+        UserDefaults.standard.removeObject(forKey: "brute.sonOturum")
+    }
+}
+
+// MARK: ════════════════════════════════════════════════════════════════
 // MARK: - EKLENTİ BÖLÜMÜ
 // MARK: ════════════════════════════════════════════════════════════════
 
@@ -1115,9 +1397,17 @@ extension BruteMotor {
             return (.hata, "Sunucu muhtemelen hız sınırlaması/engelleme uyguluyor (yanlış şifre değil): \(error)")
         }
 
-        let yanlisSifreIpuclari = ["authentication failed", "all configured authentication methods failed", "auth", "denied", "credential", "permission", "unauthorized", "password"]
+        // DÜZELTME: Eskiden "auth", "denied", "credential", "permission",
+        // "unauthorized", "password" gibi çok genel kelimeler aranıyordu.
+        // Bu kelimeler SSH kütüphanesinin bağlantı/protokol hatalarında da
+        // (örneğin desteklenmeyen kimlik doğrulama yöntemi) geçebildiğinden,
+        // gerçekte şifre yanlış OLMADIĞI halde "Yanlış kullanıcı/şifre"
+        // diye yanlış etiketleniyordu. Artık sadece kütüphanenin GERÇEKTEN
+        // "kimlik doğrulama başarısız" dediği durumlarda bu etiket veriliyor,
+        // ayrıca ham hata mesajı da gösteriliyor ki gerçek sebep gizlenmesin.
+        let yanlisSifreIpuclari = ["authentication failed", "all configured authentication methods failed", "permission denied"]
         if yanlisSifreIpuclari.contains(where: { msg.contains($0) }) {
-            return (.hatali, "Yanlış kullanıcı/şifre")
+            return (.hatali, "Yanlış kullanıcı/şifre (ham hata: \(error))")
         }
         return (.hata, hataMesaji(error))
     }
@@ -1313,6 +1603,69 @@ extension BruteMotor {
                 .replacingOccurrences(of: ",", with: ";")
                 .replacingOccurrences(of: "\n", with: " ")
             satirlar.append("\(l.kullanici),\(l.sifre),\(proxyMetin),\(turMetin),\(guvenliDetay)")
+        }
+        return satirlar.joined(separator: "\n")
+    }
+
+    // MARK: ════════════════════════════════════════════════════════════
+    // MARK: - GÜVENLİK SERTLEŞTİRMESİ: Maskelenmiş Rapor Çıktıları
+    // MARK: ════════════════════════════════════════════════════════════
+    //
+    // loguCSVDonustur() / bulunanlariMetneDonustur() ÇIKTILARI şifreleri
+    // açık metin olarak içerir. Bu dosya bir meslektaşla, bir müşteriyle
+    // veya bir rapor sisteminde paylaşılacaksa, şifrelerin kısmen
+    // gizlenmiş hali çok daha güvenlidir. Bu fonksiyonlar MEVCUT
+    // loguCSVDonustur()/bulunanlariMetneDonustur() fonksiyonlarını
+    // DEĞİŞTİRMEZ — onların yanına eklenen, isteğe bağlı maskelenmiş
+    // alternatiflerdir.
+    private func sifreMaskele(_ sifre: String) -> String {
+        guard sifre.count > 2 else {
+            return String(repeating: "•", count: max(sifre.count, 1))
+        }
+        let ilk = sifre.first!
+        let son = sifre.last!
+        return "\(ilk)\(String(repeating: "•", count: sifre.count - 2))\(son)"
+    }
+
+    func loguCSVDonusturMaskeli() -> String {
+        var satirlar = ["kullanici,sifre,proxy,sonuc,detay"]
+        for l in loglar {
+            let proxyMetin = l.proxy ?? ""
+            let turMetin: String
+            switch l.tur {
+            case .basarili: turMetin = "basarili"
+            case .hatali: turMetin = "hatali"
+            case .hata: turMetin = "hata"
+            case .zamanAsimi: turMetin = "zaman_asimi"
+            }
+            let guvenliDetay = l.detay
+                .replacingOccurrences(of: ",", with: ";")
+                .replacingOccurrences(of: "\n", with: " ")
+            satirlar.append("\(l.kullanici),\(sifreMaskele(l.sifre)),\(proxyMetin),\(turMetin),\(guvenliDetay)")
+        }
+        return satirlar.joined(separator: "\n")
+    }
+
+    func bulunanlariMaskeliMetneDonustur(hedef: String, protokol: BruteProtokol) -> String {
+        var satirlar = [
+            "# Brute-force sonuç raporu (MASKELENMİŞ — şifreler kısmen gizlendi)",
+            "# Hedef: \(hedef) — Protokol: \(protokol.rawValue)",
+            "# Oluşturulma: \(Stamp.now())",
+            "# Toplam deneme: \(denenen)/\(toplam)",
+            ""
+        ]
+        if bulunanlar.isEmpty {
+            satirlar.append("Bulunan hesap yok.")
+        } else {
+            satirlar.append("Bulunan hesaplar:")
+            for b in bulunanlar {
+                let parcalar = b.split(separator: ":", maxSplits: 1)
+                if parcalar.count == 2 {
+                    satirlar.append("  - \(parcalar[0]):\(sifreMaskele(String(parcalar[1])))")
+                } else {
+                    satirlar.append("  - \(b)")
+                }
+            }
         }
         return satirlar.joined(separator: "\n")
     }
