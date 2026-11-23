@@ -38,13 +38,29 @@ struct BruteView: View {
     @State private var gecmisGoster = false
     @State private var sonOturumYukleDugmesiGoster = false
 
+    // YENİ — GÜVENLİK SERTLEŞTİRMESİ: denetim günlüğü paneli ve tam
+    // veri silme onay penceresi için durum değişkenleri.
+    @State private var denetimGunluguGoster = false
+    @State private var tamSifirlaOnayiGoster = false
+    @State private var tamSifirlandiMesajiGoster = false
+
     // YENİ: banner (sürüm) tespiti
     @State private var bannerSonucu: BruteBanner? = nil
     @State private var bannerYukleniyor = false
 
     private var accent: Color { Color(hex: accentHex) }
 
-    private var hedefler: [String] { BruteDogrulama.hedefListesiAyristir(hedefMetin) }
+    // GÜVENLİK SERTLEŞTİRMESİ: Ayrıştırılan hedef listesi artık
+    // BruteDogrulama.guvenliTemizle(...) ile geçiriliyor — bu, yapıştırılan
+    // metindeki görünmez kontrol karakterlerini temizler ve hedef sayısını
+    // 200 ile sınırlar (cihazı yoracak kadar büyük bir listeyle uygulamanın
+    // kilitlenmesini önler). Eskiden bu adım hiç yapılmıyordu.
+    private var hedefler: [String] {
+        BruteDogrulama.guvenliTemizle(BruteDogrulama.hedefListesiAyristir(hedefMetin)).temiz
+    }
+    private var hedeflerKirpildiMi: Bool {
+        BruteDogrulama.guvenliTemizle(BruteDogrulama.hedefListesiAyristir(hedefMetin)).kirpildiMi
+    }
     private var kullanicilar: [String] {
         kullaniciMetin.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
@@ -326,6 +342,7 @@ struct BruteView: View {
                 }
 
                 gecmisPaneli
+                guvenlikPaneli
 
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("Filtre", selection: $logFiltre) {
@@ -494,6 +511,61 @@ struct BruteView: View {
         .font(.caption)
     }
 
+    // MARK: ════════════════════════════════════════════════════════════
+    // MARK: - GÜVENLİK SERTLEŞTİRMESİ: Gizlilik / Denetim Paneli
+    // MARK: ════════════════════════════════════════════════════════════
+    //
+    // 1) Denetim günlüğü: hangi hedefin ne zaman tarandığını (şifre
+    //    İÇERMEDEN) gösterir — "bu hedefi şu tarihte, izinli olarak test
+    //    ettim" diye geriye dönük kanıt olarak kullanılabilir.
+    // 2) "Tüm verilerimi sil": geçmiş + denetim günlüğü + şifreleme
+    //    anahtarının tamamını geri dönüşü olmayacak şekilde siler.
+    @ViewBuilder
+    private var guvenlikPaneli: some View {
+        DisclosureGroup("Denetim günlüğü (\(BruteDenetimGunlugu.hepsi().count))", isExpanded: $denetimGunluguGoster) {
+            let kayitlar = BruteDenetimGunlugu.hepsi()
+            if kayitlar.isEmpty {
+                Text("Henüz kayıt yok").font(.caption2).foregroundColor(.gray)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(kayitlar.prefix(15)) { k in
+                        Text("[\(k.baslangicZamani) → \(k.bitisZamani ?? "—")] \(k.hedef) (\(k.protokolHam)) — \(k.sonuc)")
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundColor(.gray)
+                    }
+                    Button("Denetim günlüğünü temizle", role: .destructive) {
+                        BruteDenetimGunlugu.temizle()
+                    }
+                    .font(.caption2)
+                }
+            }
+        }
+        .font(.caption)
+
+        Button(role: .destructive) {
+            tamSifirlaOnayiGoster = true
+        } label: {
+            Label("Tüm verilerimi sil (geçmiş, günlük, şifreleme anahtarı)", systemImage: "trash.fill")
+                .font(.caption2)
+        }
+        .padding(.top, 4)
+        .confirmationDialog(
+            "Bu işlem geri alınamaz. Tarama geçmişi, denetim günlüğü ve şifreli depolama anahtarı tamamen silinecek.",
+            isPresented: $tamSifirlaOnayiGoster,
+            titleVisibility: .visible
+        ) {
+            Button("Evet, tamamen sil", role: .destructive) {
+                BruteTamSifirlama.calistir()
+                sonOturumYukleDugmesiGoster = false
+                tamSifirlandiMesajiGoster = true
+            }
+            Button("Vazgeç", role: .cancel) {}
+        }
+        .alert("Tüm veriler silindi", isPresented: $tamSifirlandiMesajiGoster) {
+            Button("Tamam", role: .cancel) {}
+        }
+    }
+
     @ViewBuilder
     private var izleyiciBanneri: some View {
         if let uyari = izleyici.sonUyari {
@@ -529,6 +601,11 @@ struct BruteView: View {
                 }
             }
         }
+        // GÜVENLİK SERTLEŞTİRMESİ: hedef listesi kırpıldıysa kullanıcıyı bilgilendir.
+        if hedeflerKirpildiMi {
+            Text("⚠️ Hedef listesi çok uzundu, ilk \(BruteDogrulama.maksHedefSayisi) hedefle sınırlandı.")
+                .font(.caption2).foregroundColor(.orange)
+        }
     }
 
     // YENİ: hata oranı çok yüksek olan (muhtemelen kilitli/yanlış) kullanıcılar
@@ -549,47 +626,85 @@ struct BruteView: View {
     }
 
     private var disaAktarmaButonlari: some View {
-        HStack(spacing: 10) {
-            Button {
-                let icerik = motor.bulunanlariMetneDonustur(hedef: hedefMetin, protokol: protokol)
-                if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "bulunan_hesaplar.txt") {
-                    disaAktarilanURL = url
-                    disaAktarPaylas = true
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    Button {
+                        let icerik = motor.bulunanlariMetneDonustur(hedef: hedefMetin, protokol: protokol)
+                        if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "bulunan_hesaplar.txt") {
+                            disaAktarilanURL = url
+                            disaAktarPaylas = true
+                        }
+                    } label: {
+                        Label("Sonuçları paylaş (.txt)", systemImage: "square.and.arrow.up").font(.caption)
+                    }
+
+                    Button {
+                        let icerik = motor.loguCSVDonustur()
+                        if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log.csv") {
+                            disaAktarilanURL = url
+                            disaAktarPaylas = true
+                        }
+                    } label: {
+                        Label("Tam logu paylaş (.csv)", systemImage: "tablecells").font(.caption)
+                    }
+
+                    Button {
+                        let icerik = motor.loguJSONDonustur()
+                        if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log.json") {
+                            disaAktarilanURL = url
+                            disaAktarPaylas = true
+                        }
+                    } label: {
+                        Label("JSON", systemImage: "curlybraces").font(.caption)
+                    }
+
+                    // YENİ: Markdown rapor
+                    Button {
+                        let port = Int(portMetin) ?? protokol.varsayilanPort
+                        let icerik = motor.markdownRaporuOlustur(hedef: hedefMetin, protokol: protokol, port: port)
+                        if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_rapor.md") {
+                            disaAktarilanURL = url
+                            disaAktarPaylas = true
+                        }
+                    } label: {
+                        Label("Rapor (.md)", systemImage: "doc.richtext").font(.caption)
+                    }
                 }
-            } label: {
-                Label("Sonuçları paylaş (.txt)", systemImage: "square.and.arrow.up").font(.caption)
             }
 
-            Button {
-                let icerik = motor.loguCSVDonustur()
-                if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log.csv") {
-                    disaAktarilanURL = url
-                    disaAktarPaylas = true
-                }
-            } label: {
-                Label("Tam logu paylaş (.csv)", systemImage: "tablecells").font(.caption)
-            }
+            // GÜVENLİK SERTLEŞTİRMESİ: Yukarıdaki dışa aktarmalar şifreleri
+            // açık metin içerir. Bu satır, şifrelerin kısmen gizlendiği
+            // ("d••e" gibi) güvenli/paylaşılabilir alternatifleri sunar —
+            // bir meslektaşla/müşteriyle paylaşmadan önce bunları tercih et.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Güvenli paylaşım (şifreler kısmen gizli)")
+                    .font(.caption2).foregroundColor(.gray)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        Button {
+                            let icerik = motor.bulunanlariMaskeliMetneDonustur(hedef: hedefMetin, protokol: protokol)
+                            if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "bulunan_hesaplar_maskeli.txt") {
+                                disaAktarilanURL = url
+                                disaAktarPaylas = true
+                            }
+                        } label: {
+                            Label("Sonuçlar (maskeli)", systemImage: "eye.slash").font(.caption)
+                        }
+                        .tint(.gray)
 
-            Button {
-                let icerik = motor.loguJSONDonustur()
-                if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log.json") {
-                    disaAktarilanURL = url
-                    disaAktarPaylas = true
+                        Button {
+                            let icerik = motor.loguCSVDonusturMaskeli()
+                            if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log_maskeli.csv") {
+                                disaAktarilanURL = url
+                                disaAktarPaylas = true
+                            }
+                        } label: {
+                            Label("Tam log (maskeli .csv)", systemImage: "eye.slash").font(.caption)
+                        }
+                        .tint(.gray)
+                    }
                 }
-            } label: {
-                Label("JSON", systemImage: "curlybraces").font(.caption)
-            }
-
-            // YENİ: Markdown rapor
-            Button {
-                let port = Int(portMetin) ?? protokol.varsayilanPort
-                let icerik = motor.markdownRaporuOlustur(hedef: hedefMetin, protokol: protokol, port: port)
-                if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_rapor.md") {
-                    disaAktarilanURL = url
-                    disaAktarPaylas = true
-                }
-            } label: {
-                Label("Rapor (.md)", systemImage: "doc.richtext").font(.caption)
             }
         }
         .sheet(isPresented: $disaAktarPaylas) {
