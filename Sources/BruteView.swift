@@ -31,11 +31,16 @@ struct BruteView: View {
     @State private var formCSRFIpucu = "csrf"
 
     @State private var akilliSiralamaAcik = true
+    @State private var akilliMutasyonAcik = false   // YENİ
     @State private var coArkaPlanDurum: String? = nil
     @State private var durdurTumHedefler = false
     @State private var logFiltre: BruteSonucTuru? = nil
     @State private var gecmisGoster = false
     @State private var sonOturumYukleDugmesiGoster = false
+
+    // YENİ: banner (sürüm) tespiti
+    @State private var bannerSonucu: BruteBanner? = nil
+    @State private var bannerYukleniyor = false
 
     private var accent: Color { Color(hex: accentHex) }
 
@@ -53,6 +58,23 @@ struct BruteView: View {
     private var hedefUyarisi: String? {
         guard let ilk = hedefler.first else { return nil }
         return BruteDogrulama.hedefUyarisi(ilk, protokol: protokol)
+    }
+
+    // YENİ: Başlamadan önce tüm ayarları kontrol eder — boş liste, geçersiz
+    // port, mükerrer hedef, bozuk proxy formatı gibi hataları önceden yakalar.
+    private var onKontrolSonuclari: [BruteOnKontrolSonucu] {
+        BruteAyarDogrulayici.kontrolEt(
+            hedefler: hedefler, protokol: protokol, portMetni: portMetin,
+            kullanicilar: kullanicilar, sifreler: sifreler,
+            proxyListesi: proxyListesi, proxyKullan: proxyKullan
+        )
+    }
+
+    private var onKontrolHatalari: [String] {
+        onKontrolSonuclari.compactMap { if case .hata(let m) = $0 { return m }; return nil }
+    }
+    private var onKontrolUyarilari: [String] {
+        onKontrolSonuclari.compactMap { if case .uyari(let m) = $0 { return m }; return nil }
     }
 
     private var mevcutFormAyarlari: BruteFormAyarlar {
@@ -73,6 +95,7 @@ struct BruteView: View {
         && !kullanicilar.isEmpty
         && !sifreler.isEmpty
         && !motor.calisiyor
+        && onKontrolHatalari.isEmpty   // YENİ: engelleyici hata varsa başlatma
     }
 
     private var hedefAlaniBasligi: String {
@@ -93,7 +116,10 @@ struct BruteView: View {
                     ForEach(BruteProtokol.allCases) { p in Text(p.rawValue).tag(p) }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: protokol) { yeni in portMetin = "\(yeni.varsayilanPort)" }
+                .onChange(of: protokol) { yeni in
+                    portMetin = "\(yeni.varsayilanPort)"
+                    bannerSonucu = nil
+                }
                 .disabled(motor.calisiyor)
 
                 hizliBaslatPaneli.disabled(motor.calisiyor)
@@ -116,6 +142,34 @@ struct BruteView: View {
                     if hedefler.count > 1 {
                         Text("\(hedefler.count) hedef sırayla taranacak").font(.caption2).foregroundColor(.gray)
                     }
+                    Spacer()
+                    // YENİ: pasif banner (sürüm) tespiti
+                    Button {
+                        guard let ilk = hedefler.first, let port = Int(portMetin) else { return }
+                        bannerYukleniyor = true
+                        bannerSonucu = nil
+                        Task {
+                            bannerSonucu = await BruteBannerAlici.al(hedefIP: ilk, port: port, protokol: protokol)
+                            bannerYukleniyor = false
+                        }
+                    } label: {
+                        if bannerYukleniyor {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Label("Banner al", systemImage: "info.circle").font(.caption2)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(motor.calisiyor || hedefler.isEmpty || !BruteDogrulama.gecerliPort(portMetin))
+                }
+                if let banner = bannerSonucu {
+                    Text("Banner: \(banner.banner)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(.blue)
+                        .padding(6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.blue.opacity(0.08))
+                        .cornerRadius(6)
                 }
                 if let uyari = hedefUyarisi {
                     Text(uyari).font(.caption2).foregroundColor(.orange)
@@ -173,8 +227,19 @@ struct BruteView: View {
 
                 Toggle("Akıllı sıralama (zayıf kombinasyonları önce dene)", isOn: $akilliSiralamaAcik)
                     .disabled(motor.calisiyor)
-                Toggle("SOCKS5 proxy kullan (sadece FTP)", isOn: $proxyKullan)
+                // YENİ: akıllı mutasyon anahtarı
+                Toggle("Akıllı şifre mutasyonu (büyük/küçük harf, yıl eki, leet-speak varyasyonları üret)", isOn: $akilliMutasyonAcik)
                     .disabled(motor.calisiyor)
+                if akilliMutasyonAcik && !sifreler.isEmpty {
+                    Text("~\(min(sifreler.count * 15, 3000)) kombinasyona kadar üretilecek")
+                        .font(.caption2).foregroundColor(.gray)
+                }
+
+                Toggle("SOCKS5 proxy kullan (sadece FTP)", isOn: $proxyKullan)
+                    .disabled(motor.calisiyor || protokol == .ssh)
+                if protokol == .ssh && proxyKullan {
+                    Text("SSH'ta proxy desteklenmiyor, bu ayar yok sayılacak").font(.caption2).foregroundColor(.orange)
+                }
                 if proxyKullan {
                     alanBasligi("Proxy listesi (ip:port, bir satıra bir tane)")
                     TextEditor(text: $proxyMetin)
@@ -194,10 +259,21 @@ struct BruteView: View {
                 }
                 .disabled(motor.calisiyor)
 
+                // YENİ: başlamadan önce hata/uyarı özeti
+                onKontrolPaneli
+
                 izleyiciBanneri
 
                 HStack {
                     if motor.calisiyor {
+                        // YENİ: Duraklat / Devam Et
+                        if motor.duraklatildi {
+                            Button("Devam Et") { motor.devamEt() }
+                                .buttonStyle(.borderedProminent).tint(.green)
+                        } else {
+                            Button("Duraklat") { motor.duraklat() }
+                                .buttonStyle(.bordered)
+                        }
                         Button("Durdur") {
                             durdurTumHedefler = true
                             motor.durdur()
@@ -234,6 +310,8 @@ struct BruteView: View {
                                 .font(.caption2).foregroundColor(.gray)
                         }
                     }
+                    // YENİ: şüpheli kilitli/hatalı kullanıcı uyarısı
+                    supheliKullanicilarPaneli
                 }
 
                 if !motor.bulunanlar.isEmpty {
@@ -277,6 +355,9 @@ struct BruteView: View {
     private func baslatTikla(kullanicilar: [String], sifreler: [String]) {
         let hedefListesi = hedefler
         guard !hedefListesi.isEmpty else { return }
+        // YENİ: başlamadan önce son bir kez engelleyici hata kontrolü
+        guard !BruteAyarDogrulayici.engelleyiciHataVarMi(onKontrolSonuclari) else { return }
+
         let formAyarlari = protokol == .httpForm ? mevcutFormAyarlari : nil
         durdurTumHedefler = false
         Task {
@@ -290,7 +371,8 @@ struct BruteView: View {
                     kullanicilar: kullanicilar, sifreler: sifreler,
                     proxyListesi: proxyListesi, proxyKullan: proxyKullan,
                     hiz: hiz, ilkBasarilidaDur: ilkBasarilidaDur,
-                    formAyarlar: formAyarlari, akilliSiralama: akilliSiralamaAcik
+                    formAyarlar: formAyarlari, akilliSiralama: akilliSiralamaAcik,
+                    akilliMutasyon: akilliMutasyonAcik   // YENİ
                 )
                 izleyici.izlemeyiDurdur()
                 BruteGecmis.kaydet(BruteGecmisKaydi(
@@ -430,6 +512,42 @@ struct BruteView: View {
         }
     }
 
+    // YENİ: başlamadan önce ön kontrol sonuçlarının özeti
+    @ViewBuilder
+    private var onKontrolPaneli: some View {
+        if !onKontrolHatalari.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(onKontrolHatalari, id: \.self) { h in
+                    Text("⛔ \(h)").font(.caption2).foregroundColor(.red)
+                }
+            }
+        }
+        if !onKontrolUyarilari.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(onKontrolUyarilari, id: \.self) { u in
+                    Text("⚠️ \(u)").font(.caption2).foregroundColor(.orange)
+                }
+            }
+        }
+    }
+
+    // YENİ: hata oranı çok yüksek olan (muhtemelen kilitli/yanlış) kullanıcılar
+    @ViewBuilder
+    private var supheliKullanicilarPaneli: some View {
+        let supheliler = motor.supheliKilitliKullanicilar()
+        if !supheliler.isEmpty {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "lock.trianglebadge.exclamationmark").foregroundColor(.orange)
+                Text("Muhtemelen kilitli/hatalı: \(supheliler.joined(separator: ", "))")
+                    .font(.caption2).foregroundColor(.orange)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.1))
+            .cornerRadius(6)
+        }
+    }
+
     private var disaAktarmaButonlari: some View {
         HStack(spacing: 10) {
             Button {
@@ -460,6 +578,18 @@ struct BruteView: View {
                 }
             } label: {
                 Label("JSON", systemImage: "curlybraces").font(.caption)
+            }
+
+            // YENİ: Markdown rapor
+            Button {
+                let port = Int(portMetin) ?? protokol.varsayilanPort
+                let icerik = motor.markdownRaporuOlustur(hedef: hedefMetin, protokol: protokol, port: port)
+                if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_rapor.md") {
+                    disaAktarilanURL = url
+                    disaAktarPaylas = true
+                }
+            } label: {
+                Label("Rapor (.md)", systemImage: "doc.richtext").font(.caption)
             }
         }
         .sheet(isPresented: $disaAktarPaylas) {
