@@ -1093,7 +1093,7 @@ extension BruteMotor {
                     try? await client.close()
                     return (.basarili, "SSH girişi başarılı")
                 } catch {
-                    return self.sshHatasiniSinifla(error)
+                    return await self.sshHatasiniSinifla(error)
                 }
             }
             grup.addTask {
