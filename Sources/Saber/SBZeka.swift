@@ -190,7 +190,10 @@ final class SBZeka: ObservableObject {
         var cevap: String
         var onCevapVar = false
         var arastirmaYapildi = false
-        if let on = SBOgret.onCevap(mesaj) {
+        if let z = zamanCevabi(k) {
+            cevap = z
+            onCevapVar = true
+        } else if let on = SBOgret.onCevap(mesaj) {
             if !SBAnahtar.var_ && on.hasPrefix("Bu konuda şunu öğrendim:") {
                 cevap = await anahtarsizCevap(mesaj)
                 arastirmaYapildi = true
@@ -215,8 +218,8 @@ final class SBZeka: ObservableObject {
             arastirmaYapildi = true
         }
 
-        // Tanımlı cevap veya model cevabı olsa da bilgi sorularına araştırma özeti eklenir.
-        if !arastirmaYapildi && bilgiSorusuMu(mesaj) {
+        // Hazır cevap (sohbet, saat, tarih, not vb.) varsa araştırma eklenmez.
+        if !arastirmaYapildi && !onCevapVar && bilgiSorusuMu(mesaj) {
             if let ek = await arastirmaBlogu(mesaj) {
                 cevap += "\n\n— Araştırma özeti —\n\n" + ek
             }
@@ -229,6 +232,47 @@ final class SBZeka: ObservableObject {
             Task { await self.cikar(mesaj: mesaj, duzeltme: duzeltme, onceki: onceki) }
         }
         return cevap
+    }
+
+    // MARK: Saat, gün, tarih
+    /// Saat, gün, tarih soruları doğrudan cihaz saatinden cevaplanır.
+    private func zamanCevabi(_ k: String) -> String? {
+        let t = k.filter { !"?!.,".contains($0) }.sbKirp
+        let kelime = t.split(separator: " ").count
+        if kelime == 0 || kelime > 5 { return nil }
+        if t.contains("nedir") || t.contains("hakkında") || t.contains("anlat") { return nil }
+
+        let simdi = Date()
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "tr_TR")
+        f.dateFormat = "HH:mm"
+        let saat = f.string(from: simdi)
+        f.dateFormat = "EEEE"
+        let gun = f.string(from: simdi)
+        f.dateFormat = "d MMMM yyyy"
+        let tarih = f.string(from: simdi)
+        f.dateFormat = "MMMM"
+        let ay = f.string(from: simdi)
+        f.dateFormat = "yyyy"
+        let yil = f.string(from: simdi)
+
+        if t.contains("saat kaç") || t.contains("saat kac") || t == "saat" {
+            return "Saat \(saat)."
+        }
+        if t == "bugün ne" || t.contains("hangi gün") || t.contains("günlerden ne")
+            || t.contains("bugün ne gün") || t.contains("bugün günlerden") {
+            return "Bugün \(gun), \(tarih)."
+        }
+        if t.contains("ayın kaçı") || t.contains("bugünün tarihi") || t == "tarih" || t.contains("tarih ne") {
+            return "Bugün \(tarih), \(gun)."
+        }
+        if t.contains("hangi ay") {
+            return "Şu an \(ay) ayı."
+        }
+        if t.contains("hangi yıl") || t.contains("hangi sene") {
+            return "Şu an \(yil)."
+        }
+        return nil
     }
 
     // MARK: Yardımcılar
@@ -285,7 +329,8 @@ final class SBZeka: ObservableObject {
         let k = SBMetin.kucuk(mesaj)
         let komutlar = ["not ", "notlarım", "son not", "tüm notları", "görev", "biten görev",
                         "öğret", "unut", "hatırlat", "anımsat", "ne öğrendin", "bugün ne",
-                        "yeni ne", "yardım", "saat kaç", "zar at", "yazı tura", "hatırla"]
+                        "yeni ne", "yardım", "saat kaç", "zar at", "yazı tura", "hatırla",
+                        "nasılsın", "nasılsınız", "nasıl gidiyor", "naber", "ne haber"]
         for c in komutlar where k.hasPrefix(c) { return false }
         if k.contains("yüzde") || k.contains("üssü") || k.contains("kaç mil") { return false }
 
