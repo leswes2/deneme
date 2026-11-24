@@ -52,6 +52,7 @@ enum SBOgret {
         if let c = birimCevir(m) { return c }
         if let c = kisiSorusu(w) { return c }
         if let c = kisiYakala(h, w) { return c }
+        if let c = SBSohbet.cevap(m, w) { return c }
         if let c = kalip(w) { return c }
         if !SBAnahtar.var_, let c = bilgiCumlesi(m) { return c }
         return nil
@@ -795,7 +796,7 @@ enum SBOgret {
         return nil
     }
 
-    // MARK: Kalıp sohbet
+    // MARK: Kalıp sohbet (SBSohbet eşleşmezse yedek)
     private static func kalip(_ w: [String]) -> String? {
         let s = Set(w)
         let n = w.count
