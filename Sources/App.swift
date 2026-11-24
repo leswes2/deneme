@@ -27,6 +27,7 @@ struct MainTabs: View {
         ("Banner", "paintbrush"),
         ("Proxy", "globe"),
         ("Tarayıcı", "doc.text.magnifyingglass"),
+        ("Saber", "sparkles"),
         ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -88,7 +89,8 @@ struct MainTabs: View {
             page(11) { BannerStudyoView() }
             page(12) { ProxXEkran() }
             page(13) { AcikDosyaView(active: tab == 13) }
-            page(14) { SettingsView() }
+            page(14) { SBView() }
+            page(15) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
