@@ -24,6 +24,7 @@ struct SBView: View {
     @State private var basladi = false
     @State private var anahtarVar = false
     @State private var hedef: SBHedef? = nil
+    @State private var klavye = false
 
     private var ad: String {
         adAyar.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? SBAyar.varsayilanAd : SBAyar.ad
@@ -74,6 +75,7 @@ struct SBView: View {
                 }
                 Divider()
                 girisSatiri(accent)
+                    .padding(.bottom, klavye ? 0 : 64)
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
@@ -100,6 +102,12 @@ struct SBView: View {
         }
         .onAppear {
             anahtarVar = SBAnahtar.var_
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            klavye = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            klavye = false
         }
     }
 
