@@ -232,11 +232,11 @@ final class SBZeka: ObservableObject {
         if !ders.isEmpty {
             s += "\n\nDersler (bu hataları tekrarlama):\n" + ders.map { "- \($0)" }.joined(separator: "\n")
         }
-        let olgu = SBBilgi.olguBul(soru, 3)
+        let olgu = SBBilgi.olguBul(soru, n: 3)
         if !olgu.isEmpty {
             s += "\n\nÖğrendiğin olgular:\n" + olgu.map { "- \($0.s("metin")) (\($0.s("url")))" }.joined(separator: "\n")
         }
-        let sayfa = SBBilgi.sayfaBul(soru, 2)
+        let sayfa = SBBilgi.sayfaBul(soru, n: 2)
         if !sayfa.isEmpty {
             s += "\n\nİlgili sayfalar:\n" + sayfa.map { "- \($0.s("baslik")): \(String($0.s("metin").prefix(400))) (\($0.s("url")))" }.joined(separator: "\n")
         }
@@ -253,10 +253,10 @@ final class SBZeka: ObservableObject {
                             [q, 3])
             for h in haf { parca.append("• \(h.s("metin"))") }
         }
-        for o in SBBilgi.olguBul(soru, 3) {
+        for o in SBBilgi.olguBul(soru, n: 3) {
             parca.append("• \(o.s("metin")) (\(o.s("url")))")
         }
-        for s in SBBilgi.sayfaBul(soru, 2) {
+        for s in SBBilgi.sayfaBul(soru, n: 2) {
             parca.append("• \(s.s("baslik")) (\(s.s("url")))")
         }
 
