@@ -5,6 +5,8 @@ struct SBBalon: Identifiable {
     let id = UUID()
     let benim: Bool
     let metin: String
+    var konu: String = ""
+    var kaynaklar: [SBOzet.Kaynak] = []
 }
 
 enum SBHedef: String, Hashable, Identifiable {
@@ -25,9 +27,17 @@ struct SBView: View {
     @State private var anahtarVar = false
     @State private var hedef: SBHedef? = nil
     @State private var klavye = false
+    @State private var oncekiAranan = ""
+    @State private var kaynakBalon: SBBalon? = nil
 
     private var ad: String {
         adAyar.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? SBAyar.varsayilanAd : SBAyar.ad
+    }
+
+    private var arananMetin: String {
+        let a = "\(zeka.aranan)".trimmingCharacters(in: .whitespacesAndNewlines)
+        if a.isEmpty || a == oncekiAranan { return "" }
+        return a
     }
 
     var body: some View {
@@ -57,7 +67,7 @@ struct SBView: View {
                                 balon(b, accent).id(b.id)
                             }
                             if zeka.dusunuyor {
-                                Text("düşünüyor…")
+                                Text(arananMetin.isEmpty ? "düşünüyor…" : "\(arananMetin) aranıyor…")
                                     .font(.footnote)
                                     .foregroundColor(.gray)
                                     .id("dusunuyor")
@@ -89,6 +99,9 @@ struct SBView: View {
                 case .ogret: SBOgretEkrani()
                 }
             }
+        }
+        .sheet(item: $kaynakBalon) { b in
+            kaynakListesi(b, Color(hex: accentHex))
         }
         .task {
             if basladi { return }
@@ -194,15 +207,63 @@ struct SBView: View {
     // MARK: Balon
 
     private func balon(_ b: SBBalon, _ accent: Color) -> some View {
-        HStack {
-            if b.benim { Spacer(minLength: 40) }
-            Text(b.metin)
-                .font(.system(size: 15))
-                .padding(10)
-                .background(b.benim ? accent.opacity(0.25) : Color.gray.opacity(0.18))
-                .cornerRadius(14)
-                .textSelection(.enabled)
-            if !b.benim { Spacer(minLength: 40) }
+        VStack(alignment: b.benim ? .trailing : .leading, spacing: 4) {
+            HStack {
+                if b.benim { Spacer(minLength: 40) }
+                Text(b.metin)
+                    .font(.system(size: 15))
+                    .padding(10)
+                    .background(b.benim ? accent.opacity(0.25) : Color.gray.opacity(0.18))
+                    .cornerRadius(14)
+                    .textSelection(.enabled)
+                if !b.benim { Spacer(minLength: 40) }
+            }
+            if !b.benim && !b.kaynaklar.isEmpty {
+                Button {
+                    Haptics.light()
+                    kaynakBalon = b
+                } label: {
+                    Text("\(b.konu.isEmpty ? "Konu" : b.konu) araştırıldı · \(b.kaynaklar.count) site")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(accent.opacity(0.12))
+                        .cornerRadius(8)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: b.benim ? .trailing : .leading)
+    }
+
+    // MARK: Kaynak listesi
+
+    private func kaynakListesi(_ b: SBBalon, _ accent: Color) -> some View {
+        NavigationStack {
+            List {
+                ForEach(Array(b.kaynaklar.enumerated()), id: \.offset) { _, k in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(k.host)")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(accent)
+                        Text("\(k.url)")
+                            .font(.system(size: 12))
+                            .foregroundColor(.gray)
+                            .textSelection(.enabled)
+                        Text("güven: \(k.guven)")
+                            .font(.system(size: 12))
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .navigationTitle(b.konu.isEmpty ? "Kaynaklar" : b.konu)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Kapat") { kaynakBalon = nil }
+                }
+            }
         }
     }
 
@@ -236,9 +297,16 @@ struct SBView: View {
         Haptics.light()
         girdi = ""
         balonlar.append(SBBalon(benim: true, metin: t))
+        oncekiAranan = "\(zeka.aranan)".trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             let c = await zeka.sohbet(t)
-            balonlar.append(SBBalon(benim: false, metin: c))
+            let yeniAranan = "\(zeka.aranan)".trimmingCharacters(in: .whitespacesAndNewlines)
+            var balon = SBBalon(benim: false, metin: c)
+            if !yeniAranan.isEmpty && yeniAranan != oncekiAranan && !zeka.sonKaynaklar.isEmpty {
+                balon.konu = yeniAranan
+                balon.kaynaklar = zeka.sonKaynaklar
+            }
+            balonlar.append(balon)
             anahtarVar = SBAnahtar.var_
         }
     }
