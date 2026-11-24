@@ -358,6 +358,7 @@ final class SBTarayici: ObservableObject {
     var yeniKonuUret: (@Sendable () async -> [String])?
 
     private var gorev: Task<Void, Never>?
+    private var sonBildirim = Date.distantPast
 
     func baslat() {
         if gorev != nil { return }
@@ -395,6 +396,10 @@ final class SBTarayici: ObservableObject {
             bugunSayisi = Int(v.metaOku("tara_sayi") ?? "0") ?? 0
         } else {
             bugunSayisi = 0
+        }
+        if Date().timeIntervalSince(sonBildirim) > 600 {
+            sonBildirim = Date()
+            SBBildirim.planla()
         }
     }
 }
