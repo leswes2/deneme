@@ -8,6 +8,15 @@ private func sbZaman(_ t: Double) -> String {
     return f.string(from: Date(timeIntervalSince1970: t))
 }
 
+private extension View {
+    /// Alt ikon çubuğunun altında kalmasın diye boşluk bırakır.
+    func sbAltBosluk() -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: 70)
+        }
+    }
+}
+
 // MARK: Durum / Rapor
 
 struct SBDurumEkrani: View {
@@ -62,6 +71,7 @@ struct SBDurumEkrani: View {
                 }
             }
         }
+        .sbAltBosluk()
         .navigationTitle("Durum / Rapor")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -114,6 +124,7 @@ struct SBHafizaEkrani: View {
                 yukle()
             }
         }
+        .sbAltBosluk()
         .navigationTitle("Hafıza")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { yukle() }
@@ -139,6 +150,7 @@ struct SBDerslerEkrani: View {
                 Text(liste[i]).font(.system(size: 14))
             }
         }
+        .sbAltBosluk()
         .navigationTitle("Dersler")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -186,6 +198,7 @@ struct SBOgrendiklerimEkrani: View {
                 yukle()
             }
         }
+        .sbAltBosluk()
         .navigationTitle("Öğrendiklerim")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { yukle() }
@@ -220,6 +233,11 @@ struct SBAyarEkrani: View {
 
     var body: some View {
         Form {
+            if !mesaj.isEmpty {
+                Section {
+                    Text(mesaj).font(.footnote).foregroundColor(.orange)
+                }
+            }
             Section("API anahtarı") {
                 SecureField("Anahtarı yapıştır", text: $anahtar)
                     .textInputAutocapitalization(.never)
@@ -260,6 +278,11 @@ struct SBAyarEkrani: View {
                     endpoint = "https://api.openai.com/v1/chat/completions"
                     saglayici = "openai"
                 }
+                Button("Groq ayarlarını doldur") {
+                    endpoint = "https://api.groq.com/openai/v1/chat/completions"
+                    model = "llama-3.3-70b-versatile"
+                    saglayici = "openai"
+                }
             }
             Section("Kişilik") {
                 TextField("Ad", text: $ad)
@@ -279,13 +302,16 @@ struct SBAyarEkrani: View {
             }
             Section {
                 Button("Ayarları kaydet") { kaydet() }
-                if !mesaj.isEmpty {
-                    Text(mesaj).font(.footnote).foregroundColor(.gray)
-                }
             }
         }
+        .sbAltBosluk()
         .navigationTitle("Ayarlar")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Kaydet") { kaydet() }
+            }
+        }
         .onAppear { yukle() }
     }
 
@@ -355,6 +381,6 @@ struct SBAyarEkrani: View {
         } else {
             d.removeObject(forKey: SBAyar.K.beklemeSn)
         }
-        mesaj = "Ayarlar kaydedildi. Tarama ayarları çalışırken de geçerli olur."
+        mesaj = "Ayarlar kaydedildi."
     }
 }
