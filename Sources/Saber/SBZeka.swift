@@ -141,6 +141,11 @@ final class SBZeka: ObservableObject {
     @Published var dusunuyor = false
     @Published var sonHata: String? = nil
 
+    /// Araştırılan konu ("Alan Walker"). Araştırma yoksa nil.
+    @Published var aranan: String? = nil
+    /// Son araştırmada bakılan siteler.
+    @Published var sonKaynaklar: [SBOzet.Kaynak] = []
+
     /// Özel bir LLM atanırsa o kullanılır. Yoksa anahtar varsa bulut LLM.
     var ozelLLM: SBLLM? = nil
 
@@ -167,6 +172,8 @@ final class SBZeka: ObservableObject {
         let mesaj = mesaj0.sbKirp
         if mesaj.isEmpty { return "veri yok (boş mesaj)" }
         dusunuyor = true
+        aranan = nil
+        sonKaynaklar = []
         defer { dusunuyor = false }
 
         let onceki = v.sor("SELECT icerik FROM konusma WHERE rol='asistan' ORDER BY id DESC LIMIT 1").first?.s("icerik")
@@ -182,9 +189,11 @@ final class SBZeka: ObservableObject {
 
         var cevap: String
         var onCevapVar = false
+        var arastirmaYapildi = false
         if let on = SBOgret.onCevap(mesaj) {
             if !SBAnahtar.var_ && on.hasPrefix("Bu konuda şunu öğrendim:") {
-                cevap = anahtarsizCevap(mesaj)
+                cevap = await anahtarsizCevap(mesaj)
+                arastirmaYapildi = true
             } else {
                 cevap = on
             }
@@ -198,10 +207,19 @@ final class SBZeka: ObservableObject {
             } catch {
                 let sebep = (error as? SBZekaHata)?.sebep ?? error.localizedDescription
                 sonHata = sebep
-                cevap = "veri yok (model hatası: \(sebep))\n\n" + anahtarsizCevap(mesaj)
+                cevap = "veri yok (model hatası: \(sebep))\n\n" + (await anahtarsizCevap(mesaj))
+                arastirmaYapildi = true
             }
         } else {
-            cevap = anahtarsizCevap(mesaj)
+            cevap = await anahtarsizCevap(mesaj)
+            arastirmaYapildi = true
+        }
+
+        // Tanımlı cevap veya model cevabı olsa da bilgi sorularına araştırma özeti eklenir.
+        if !arastirmaYapildi && bilgiSorusuMu(mesaj) {
+            if let ek = await arastirmaBlogu(mesaj) {
+                cevap += "\n\n— Araştırma özeti —\n\n" + ek
+            }
         }
 
         if sahipAdi != nil { cevap = hitapGarantile(cevap) }
@@ -261,9 +279,55 @@ final class SBZeka: ObservableObject {
         return s
     }
 
+    // MARK: Araştırma
+    /// Mesaj bir bilgi sorusu mu? Komutlara (not, görev, hesap, hatırlatma vb.) araştırma eklenmez.
+    private func bilgiSorusuMu(_ mesaj: String) -> Bool {
+        let k = SBMetin.kucuk(mesaj)
+        let komutlar = ["not ", "notlarım", "son not", "tüm notları", "görev", "biten görev",
+                        "öğret", "unut", "hatırlat", "anımsat", "ne öğrendin", "bugün ne",
+                        "yeni ne", "yardım", "saat kaç", "zar at", "yazı tura", "hatırla"]
+        for c in komutlar where k.hasPrefix(c) { return false }
+        if k.contains("yüzde") || k.contains("üssü") || k.contains("kaç mil") { return false }
+
+        let isaretler = ["nedir", "kimdir", "kim ", "hakkında", "anlat", "bilgi", "özet",
+                         "araştır", "nasıl", "neden", "niçin", "nerede", "ne zaman",
+                         "kaç yaşında", "ne demek", "nedr"]
+        var sorulu = mesaj.hasSuffix("?")
+        for i in isaretler where k.contains(i) { sorulu = true }
+        if !sorulu { return false }
+
+        if k.contains(where: { $0.isNumber }) && !k.contains("nedir") && !k.contains("hakkında") {
+            return false
+        }
+        return true
+    }
+
+    /// Araştırır, bakılan siteleri kaydeder.
+    private func arastir(_ soru: String) async -> SBOzet.Sonuc {
+        let konu = SBOzet.cevapKonusu(soru)
+        aranan = konu
+        sonKaynaklar = []
+        // Ekranın "aranıyor" yazısını gösterebilmesi için kısa bekleme.
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let s = SBOzet.arastir(soru)
+        aranan = s.kaynaklar.isEmpty ? nil : s.aranan
+        sonKaynaklar = s.kaynaklar
+        v.metaYaz("sb_son_konu", s.aranan)
+        v.metaYaz("sb_son_kaynak", s.kaynaklar.map { "\($0.host)|\($0.url)|\($0.guven)|\($0.kullanildi ? "1" : "0")" }.joined(separator: "\n"))
+        return s
+    }
+
+    /// Cevaba eklenecek araştırma özeti. Site bulunamazsa nil.
+    private func arastirmaBlogu(_ soru: String) async -> String? {
+        let s = await arastir(soru)
+        if s.kaynaklar.isEmpty { return nil }
+        return s.metin
+    }
+
     // MARK: Anahtarsız mod
-    private func anahtarsizCevap(_ soru: String) -> String {
-        SBOzet.cevap(soru)
+    private func anahtarsizCevap(_ soru: String) async -> String {
+        let s = await arastir(soru)
+        return s.metin
     }
 
     // MARK: Çıkarım (LLM)
