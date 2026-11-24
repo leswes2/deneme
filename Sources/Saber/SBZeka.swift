@@ -183,7 +183,11 @@ final class SBZeka: ObservableObject {
         var cevap: String
         var onCevapVar = false
         if let on = SBOgret.onCevap(mesaj) {
-            cevap = on
+            if !SBAnahtar.var_ && on.hasPrefix("Bu konuda şunu öğrendim:") {
+                cevap = anahtarsizCevap(mesaj)
+            } else {
+                cevap = on
+            }
             onCevapVar = true
         } else if let llm = aktifLLM {
             do {
@@ -259,23 +263,7 @@ final class SBZeka: ObservableObject {
 
     // MARK: Anahtarsız mod
     private func anahtarsizCevap(_ soru: String) -> String {
-        var parca: [String] = []
-
-        let q = SBMetin.ftsSorgu(soru)
-        if !q.isEmpty {
-            let haf = v.sor("SELECT hafiza.metin AS metin FROM haf_ara JOIN hafiza ON hafiza.id = haf_ara.rowid WHERE haf_ara MATCH ? ORDER BY bm25(haf_ara) LIMIT ?",
-                            [q, 3])
-            for h in haf { parca.append("• \(h.s("metin"))") }
-        }
-        for o in SBBilgi.olguBul(soru, n: 3) {
-            parca.append("• \(o.s("metin")) (\(o.s("url")))")
-        }
-        for s in SBBilgi.sayfaBul(soru, n: 2) {
-            parca.append("• \(s.s("baslik")) (\(s.s("url")))")
-        }
-
-        let govde = parca.isEmpty ? "veri yok (kayıtlarda eşleşme yok)" : "Kayıtlarda şunları buldum:\n" + parca.joined(separator: "\n")
-        return govde + "\n\n" + SBZeka.anahtarsizNot
+        SBOzet.cevap(soru)
     }
 
     // MARK: Çıkarım (LLM)
