@@ -63,20 +63,46 @@ enum SBOzet {
         "gizlilik politikası", "ücretsiz kargo", "satın al",
         "devamını oku", "daha fazla bilgi", "paylaş", "yorum yap", "yorumlar", "©",
         "reklam", "sponsor", "bülten", "üye ol", "giriş yap", "tüm hakkı", "yazar:",
-        "etiketler:", "kaynak göster", "doğrulama gerek", "referanslar"
+        "etiketler:", "kaynak göster", "doğrulama gerek", "referanslar",
+        "canlı izle", "son dakika", "haberler", "ilgili haberler", "fotoğraf galeri",
+        "anasayfa", "ana sayfa", "iletişim", "künye", "rss"
     ]
 
     private static let soruDurak: Set<String> = [
         "ne", "nedir", "kim", "kimdir", "nasıl", "neden", "niçin", "hangi", "anlat", "anlatır",
         "mısın", "misin", "hakkında", "bana", "bilgi", "ver", "özetle", "özet", "yaz", "söyle",
         "nerede", "nedr", "mi", "mı", "mu", "mü", "şu", "bu", "bir", "ile", "için", "ve",
-        "biliyor", "biliyorsun", "var", "varmı", "detay", "detaylı", "açıkla", "hakkındaki"
+        "biliyor", "biliyorsun", "var", "varmı", "detay", "detaylı", "açıkla", "hakkındaki",
+        "zaman", "kaç", "niye", "araştır", "öğren"
     ]
 
     private static let baglamKelime: Set<String> = [
         "bu", "bunlar", "o", "onlar", "şu", "ayrıca", "ancak", "fakat", "ama", "ve", "ya",
         "ise", "böylece", "dolayısıyla", "bunun", "onun", "burada", "orada", "ayrıca,",
-        "ayrıca", "yine", "ardından", "ancak,", "bunların", "onların"
+        "ayrıca", "yine", "ardından", "ancak,", "bunların", "onların", "ayrıca", "üstelik",
+        "ancak", "oysa", "çünkü", "yani", "nitekim", "bununla", "buna"
+    ]
+
+    /// Cümlenin sonunda duramayan bağlaç/edat kelimeleri (yarım cümle işareti).
+    private static let bagSon: Set<String> = [
+        "ve", "ile", "bir", "bu", "için", "gibi", "olan", "de", "da", "ki", "ama", "veya",
+        "ya", "en", "çok", "daha", "olarak", "göre", "kadar", "ise", "her", "şu", "o"
+    ]
+
+    /// Tek başına anlamsız genel kelimeler: aramada dikkatli puanlanır.
+    private static let genelKelime: Set<String> = [
+        "bugün", "yarın", "dün", "şimdi", "hava", "gün", "yıl", "ay", "saat", "tarih",
+        "haber", "son", "yeni", "güncel"
+    ]
+
+    private static let tanimKalip: [String] = [
+        " bir ", " denir", " adı verilir", " olarak bilinir", " olarak tanımlan",
+        " ismi verilen", "dır.", "dir.", "dur.", "dür.", "tır.", "tir.", "tur.", "tür.",
+        " anlamına gelir", " olarak adlandırılır"
+    ]
+
+    private static let nedenKalip: [String] = [
+        "çünkü", "nedeniyle", "sebebiyle", "yüzünden", "sonucunda", "neden olur", "sebep"
     ]
 
     // MARK: Genel yardımcılar
@@ -220,7 +246,17 @@ enum SBOzet {
         for x in w {
             if let f = x.first, f.isUppercase { buyuk += 1 }
         }
-        return Double(buyuk) / Double(w.count) > 0.5
+        return Double(buyuk) / Double(w.count) > 0.45
+    }
+
+    /// Üç veya daha fazla BÜYÜK HARFLİ kısaltma varsa başlık/menü gibidir.
+    private static func buyukHarfYogun(_ s: String) -> Bool {
+        var n = 0
+        for w in s.split(separator: " ") {
+            let x = String(w).trimmingCharacters(in: .punctuationCharacters)
+            if x.count >= 2 && x == x.uppercased() && x.contains(where: { $0.isLetter }) { n += 1 }
+        }
+        return n >= 3
     }
 
     /// Bağlama bağımlı veya yarım cümle mi?
@@ -232,14 +268,44 @@ enum SBOzet {
         return false
     }
 
+    /// Kırık başlangıç: "P askalya…", noktalama ile başlama, tek harfli ilk kelime.
+    private static func kirikBasla(_ s: String) -> Bool {
+        let w = s.split(separator: " ").map { String($0) }
+        guard let ilk = w.first, let f = ilk.first else { return true }
+        if !(f.isLetter || f.isNumber || f == "\"" || f == "“" || f == "'") { return true }
+        if ilk.count == 1 && f.isLetter && w.count > 1, let n = w[1].first, n.isLowercase { return true }
+        if w.count > 1, ilk.count == 2, ilk.allSatisfy({ $0.isLetter }),
+           let n = w[1].first, n.isLowercase, ilk.first?.isUppercase == true,
+           ilk.last?.isLowercase == true, !trDurak.contains(SBMetin.kucuk(ilk)) {
+            // "Pa skalya" gibi bölünmüş kelime ihtimali
+            if SBMetin.kucuk(w[1]).count <= 6 && !trDurak.contains(SBMetin.kucuk(w[1])) { return true }
+        }
+        return false
+    }
+
+    /// Kırık son: bağlaçla biten yarım cümle.
+    private static func kirikSon(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: CharacterSet(charactersIn: ".!?…\"”) "))
+        guard let son = ham(t).last else { return true }
+        return bagSon.contains(SBMetin.kucuk(son))
+    }
+
+    private static func noktaVar(_ s: String) -> Bool {
+        guard let n = s.last else { return false }
+        return [".", "!", "?", "\"", "”", ")"].contains(n)
+    }
+
     /// Cümle olarak kullanılabilir mi?
     private static func uygun(_ t: String) -> Bool {
         if t.count < 40 { return false }
         if t.split(separator: " ").count < 6 { return false }
         if cop(t) { return false }
         if listeGibi(t) { return false }
+        if buyukHarfYogun(t) { return false }
         if !trKabul(t) { return false }
         if baglamli(t) { return false }
+        if kirikBasla(t) { return false }
+        if kirikSon(t) { return false }
         return true
     }
 
@@ -288,9 +354,28 @@ enum SBOzet {
         return r
     }
 
+    /// Anahtarların kaçı cümlede tam kelime (veya en çok 3 harf ekli) olarak geçiyor?
+    private static func tamOran(_ t: String, _ keys: [String]) -> Double {
+        if keys.isEmpty { return 0 }
+        let kel = ham(t).map { SBMetin.kucuk($0) }
+        var n = 0
+        for k in keys {
+            if kel.contains(where: { $0.hasPrefix(k) && $0.count <= k.count + 3 }) { n += 1 }
+        }
+        return Double(n) / Double(keys.count)
+    }
+
+    /// Soru türü: 0 genel, 1 neden, 2 zaman/sayı.
+    private static func soruTuru(_ low: String) -> Int {
+        if low.contains("neden") || low.contains("niçin") || low.contains("niye") { return 1 }
+        if low.contains("ne zaman") || low.contains("kaç") || low.contains("hangi yıl") || low.contains("tarih") { return 2 }
+        return 0
+    }
+
     // MARK: Aday toplama
-    private static func topla(_ soru: String, _ keys: [String]) -> (adaylar: [Aday], yabanci: Int, baslik: [String]) {
+    private static func topla(_ soru: String, _ keys: [String], tur: Int) -> (adaylar: [Aday], yabanci: Int, baslik: [String]) {
         let keySt = Set(keys.map { kok($0) })
+        let sadeceGenel = keys.count == 1 && genelKelime.contains(keys[0])
         var adaylar: [Aday] = []
         var yabanci = 0
         var gorulen = Set<String>()
@@ -301,12 +386,15 @@ enum SBOzet {
             var t = temizle(ham0)
             t = parantezDuzelt(t)
             if t.count < 40 { return }
-            if t.count > 420 { return }
+            if t.count > 300 { return }
             if t.split(separator: " ").count < 6 { return }
             if cop(t) { return }
             if listeGibi(t) { return }
+            if buyukHarfYogun(t) { return }
             if !trKabul(t) { yabanci += 1; return }
             if baglamli(t) { return }
+            if kirikBasla(t) { return }
+            if kirikSon(t) { return }
             let imza = String(SBMetin.kucuk(t).prefix(60))
             if !gorulen.insert(imza).inserted { return }
 
@@ -316,17 +404,39 @@ enum SBOzet {
                 if keySt.count >= 2 && ort < 0.6 { return }
                 if ort <= 0 { return }
             }
+            let tam = tamOran(t, keys)
+            if keys.count == 1 && tam <= 0 { return }
+
             var p = ort * 3
+            p += tam * 1.2
             if t.count >= 60 && t.count <= 240 { p += 0.6 }
-            if t.count > 320 { p -= 0.5 }
+            if t.count > 260 { p -= 0.4 }
+            if !noktaVar(t) { p -= 0.7 }
+
             let ilkKokler = Set(ham(String(t.prefix(60))).map { kok(SBMetin.kucuk($0)) })
             let ilkEs = !keySt.isDisjoint(with: ilkKokler)
             if ilkEs { p += 0.6 }
 
-            // Tanım cümlesi: konu başta, "bir ... " kalıbı
+            // Genel kelime ("bugün" gibi) ile başlayan cümleler çoğu zaman başlık/menüdür.
+            if sadeceGenel {
+                let ilkK = ham(t).first.map { SBMetin.kucuk($0) } ?? ""
+                if ilkK.hasPrefix(keys[0]) { p -= 1.5 }
+                if t.split(separator: " ").count < 9 { p -= 1.0 }
+            }
+
+            // Tanım cümlesi: konu başta ve tanım kalıbı var
             let low = SBMetin.kucuk(String(t.prefix(140)))
-            let tanim = ilkEs && low.contains(" bir ")
+            let kalipVar = tanimKalip.contains(where: { low.contains($0) })
+            let tanim = ilkEs && kalipVar && tur == 0
             if tanim { p += 1.5 }
+
+            // Soru türüne göre puan
+            if tur == 1 {
+                let l2 = SBMetin.kucuk(t)
+                if nedenKalip.contains(where: { l2.contains($0) }) { p += 1.2 }
+            } else if tur == 2 {
+                if t.contains(where: { $0.isNumber }) { p += 1.0 }
+            }
 
             if baslikEs { p += 0.5 }
             p += sinir(onem) * 0.8
@@ -383,17 +493,21 @@ enum SBOzet {
 
     // MARK: Seçim ve doğrulama
     private static func sec(_ adaylar: [Aday], adet: Int) -> [Secim] {
-        let kaliteli = adaylar.filter { $0.puan >= 1.0 }
+        let kaliteli = adaylar.filter { $0.puan >= 1.4 }
         let sirali = Array(kaliteli.sorted { $0.puan > $1.puan }.prefix(80))
         var secilen: [Aday] = []
+        var hostSayac: [String: Int] = [:]
         for a in sirali {
             if secilen.count >= adet { break }
+            if !a.host.isEmpty && (hostSayac[a.host] ?? 0) >= 2 { continue }
             var benzer = false
             for s in secilen where SBMetin.benzerlik(a.metin, s.metin) > 0.55 {
                 benzer = true
                 break
             }
-            if !benzer { secilen.append(a) }
+            if benzer { continue }
+            secilen.append(a)
+            if !a.host.isEmpty { hostSayac[a.host, default: 0] += 1 }
         }
         var out: [Secim] = []
         for s in secilen {
@@ -471,7 +585,7 @@ enum SBOzet {
         if !sayfalar.isEmpty {
             parca.append("Son okuduğum sayfalar: " + sayfalar.joined(separator: " | "))
         }
-        parca.append("Not: Yapay zeka hata yapabilir. Bunlar taranan sayfalardan çıkarıldı, doğrulanmamış olabilir.")
+        parca.append("Not: Taranan sayfalardan çıkarıldı, doğrulanmamış olabilir.")
         return parca.joined(separator: "\n\n")
     }
 
@@ -479,6 +593,16 @@ enum SBOzet {
     /// Anahtarsız modda cevap üretir. Her zaman bir metin döner.
     static func cevap(_ soru: String) -> String {
         arastir(soru).metin
+    }
+
+    /// Güven düzeyi: 0 düşük, 1 orta, 2 yüksek.
+    private static func guvenDuzeyi(_ secim: [Secim], _ siteler: [Kaynak]) -> Int {
+        let enCok = secim.map { $0.sayi }.max() ?? 1
+        var d = 0
+        if enCok >= 3 { d = 2 } else if enCok == 2 { d = 1 }
+        let resmi = siteler.contains(where: { $0.kullanildi && $0.guven.hasPrefix("yüksek") })
+        if resmi && d < 2 { d += 1 }
+        return d
     }
 
     /// Kayıtlı bilgilerde araştırır; metin ve bakılan siteleri döner.
@@ -494,10 +618,11 @@ enum SBOzet {
             return Sonuc(metin: ogrendiklerim(), aranan: "Öğrenilenler", kaynaklar: [])
         }
 
+        let tur = soruTuru(low)
         let genis = low.contains("özet") || low.contains("anlat") || low.contains("detay") || low.contains("hakkında")
-        let adet = genis ? 8 : 5
+        let adet = genis ? 5 : 3
 
-        let sonuc = topla(soru, keys)
+        let sonuc = topla(soru, keys, tur: tur)
         let secim = sec(sonuc.adaylar, adet: adet)
 
         // Hafıza
@@ -507,13 +632,15 @@ enum SBOzet {
             if t.hasPrefix("Sahip ") { continue }
             if !temizMi(t) { continue }
             hafSatir.append(t)
-            if hafSatir.count >= 2 { break }
+            if hafSatir.count >= 1 { break }
         }
 
         if secim.isEmpty && hafSatir.isEmpty {
             var sebep = "kayıtlarda uygun bilgi yok"
             if sonuc.yabanci > 0 {
                 sebep = "eşleşen kayıtlar Türkçe değil; \(sonuc.yabanci) yabancı dilli kayıt elendi"
+            } else if !sonuc.adaylar.isEmpty {
+                sebep = "\(sonuc.adaylar.count) cümle bulundu ama konuyla yeterince eşleşmedi"
             }
             var m = "veri yok (\(sebep))\n\n" + SBZeka.anahtarsizNot
             if !duz.notlar.isEmpty {
@@ -548,46 +675,38 @@ enum SBOzet {
         if !duz.notlar.isEmpty {
             parca.append("Yazımı şöyle anladım: " + duz.notlar.joined(separator: ", "))
         }
+
         if !secim.isEmpty {
-            var satirlar: [String] = []
-            var tanimYazildi = false
+            var baslikYazildi = false
+            var maddeler: [String] = []
             for (i, s) in secim.enumerated() {
-                var t = noktala(kisalt(s.metin, 280))
-                if s.sayi >= 2 { t += " (\(s.sayi) kaynakta aynı bilgi var)" }
+                var t = noktala(kisalt(s.metin, i == 0 ? 260 : 200))
+                if s.sayi >= 2 { t += " (\(s.sayi) kaynakta teyit)" }
                 if i == 0 && s.tanim {
-                    parca.append("\(konu) hakkında araştırdım.\n\nKısaca:\n" + t)
-                    tanimYazildi = true
+                    parca.append("\(konu)\n" + t)
+                    baslikYazildi = true
                 } else {
-                    satirlar.append("• " + t)
+                    maddeler.append("• " + t)
                 }
             }
-            if tanimYazildi {
-                if !satirlar.isEmpty {
-                    parca.append("Bulduğum diğer bilgiler:\n" + satirlar.joined(separator: "\n"))
+            if baslikYazildi {
+                if !maddeler.isEmpty {
+                    parca.append("Ayrıca:\n" + maddeler.joined(separator: "\n"))
                 }
             } else {
-                parca.append("\(konu) hakkında araştırdım. Bulduklarım:\n\n" + satirlar.joined(separator: "\n"))
+                parca.append("\(konu) hakkında bulduklarım:\n" + maddeler.joined(separator: "\n"))
             }
         }
         if !hafSatir.isEmpty {
-            parca.append("Hafızamda:\n" + hafSatir.map { "• " + noktala($0) }.joined(separator: "\n"))
-        }
-        if secim.count >= 2 && !sonuc.baslik.isEmpty {
-            parca.append("İlgili sayfalar: " + sonuc.baslik.prefix(3).joined(separator: " | "))
+            parca.append("Hafızamda:\n" + hafSatir.map { "• " + noktala(kisalt($0, 200)) }.joined(separator: "\n"))
         }
 
         if !secim.isEmpty {
-            let kul = siteler.filter { $0.kullanildi }.prefix(4)
-            if !kul.isEmpty {
-                parca.append("Kaynak güveni:\n" + kul.map { "• \($0.host): \($0.guven)" }.joined(separator: "\n"))
-            }
-            let enCok = secim.map { $0.sayi }.max() ?? 1
-            var guven = "düşük (tek kaynak, doğrulanmadı)"
-            if enCok >= 3 { guven = "yüksek (\(enCok) kaynakta teyit)" }
-            else if enCok == 2 { guven = "orta (2 kaynakta teyit)" }
-            parca.append("Güven: \(guven)\nKapsam: \(sonuc.adaylar.count) uygun cümle, \(siteler.count) site; sadece kayıtlı sayfalara dayanır, eksik olabilir.")
+            let seviye = ["düşük", "orta", "yüksek"][guvenDuzeyi(secim, siteler)]
+            var son = "Güven: \(seviye) · \(kullanilan.count) site"
+            if seviye == "düşük" { son += " · tek kaynak, doğrulanmadı" }
+            parca.append(son)
         }
-        parca.append("Not: Yapay zeka hata yapabilir. Önemli bilgileri başka bir yerden de kontrol et.")
 
         return Sonuc(metin: parca.joined(separator: "\n\n"), aranan: konu, kaynaklar: siteler)
     }
