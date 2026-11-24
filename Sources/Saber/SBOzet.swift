@@ -42,6 +42,13 @@ enum SBOzet {
         "yılında", "değil", "olduğu", "edilir", "olarak", "bunun", "şu", "o", "ne", "hem"
     ]
 
+    /// Türkçeyi diğer dillerden ayıran güçlü kelimeler ("ya", "ki", "de" gibi kısa/karışık olanlar yok).
+    private static let trGucluKelime: Set<String> = [
+        "ve", "bir", "bu", "için", "ile", "olarak", "daha", "gibi", "olan", "ise", "ancak",
+        "sonra", "tarafından", "kadar", "veya", "göre", "değil", "olduğu", "olduğunu", "çok",
+        "bunun", "arasında", "içinde", "yılında", "adı", "adlı", "edilir", "olmuştur", "tir", "tır"
+    ]
+
     private static let yabDurak: Set<String> = [
         "the", "and", "of", "to", "is", "for", "with", "that", "this", "are", "was", "from",
         "by", "on", "as", "at", "an", "you", "your", "please", "thank", "then", "try", "again",
@@ -228,6 +235,13 @@ enum SBOzet {
         return true
     }
 
+    /// Güçlü Türkçe kanıtı: Türkçe harf veya güçlü Türkçe kelime. Hausa vb. dilleri eler.
+    private static func trGuclu(_ s: String) -> Bool {
+        if s.contains(where: { "çğıöşüÇĞİÖŞÜ".contains($0) }) { return true }
+        for w in ham(s) where trGucluKelime.contains(SBMetin.kucuk(w)) { return true }
+        return false
+    }
+
     private static func cop(_ s: String) -> Bool {
         let low = s.lowercased()
         for x in copIfade where low.contains(x) { return true }
@@ -303,6 +317,7 @@ enum SBOzet {
         if listeGibi(t) { return false }
         if buyukHarfYogun(t) { return false }
         if !trKabul(t) { return false }
+        if !trGuclu(t) { return false }
         if baglamli(t) { return false }
         if kirikBasla(t) { return false }
         if kirikSon(t) { return false }
@@ -365,6 +380,15 @@ enum SBOzet {
         return Double(n) / Double(keys.count)
     }
 
+    /// Anahtarlardan biri cümlenin ilk N kelimesinde (tam kelime) geçiyor mu?
+    private static func basta(_ t: String, _ keys: [String], _ n: Int) -> Bool {
+        let kel = ham(t).prefix(n).map { SBMetin.kucuk($0) }
+        for k in keys {
+            if kel.contains(where: { $0.hasPrefix(k) && $0.count <= k.count + 3 }) { return true }
+        }
+        return false
+    }
+
     /// Soru türü: 0 genel, 1 neden, 2 zaman/sayı.
     private static func soruTuru(_ low: String) -> Int {
         if low.contains("neden") || low.contains("niçin") || low.contains("niye") { return 1 }
@@ -373,7 +397,7 @@ enum SBOzet {
     }
 
     // MARK: Aday toplama
-    private static func topla(_ soru: String, _ keys: [String], tur: Int) -> (adaylar: [Aday], yabanci: Int, baslik: [String]) {
+    private static func topla(_ soru: String, _ keys: [String], tur: Int, genis: Bool) -> (adaylar: [Aday], yabanci: Int, baslik: [String]) {
         let keySt = Set(keys.map { kok($0) })
         let sadeceGenel = keys.count == 1 && genelKelime.contains(keys[0])
         var adaylar: [Aday] = []
@@ -392,6 +416,7 @@ enum SBOzet {
             if listeGibi(t) { return }
             if buyukHarfYogun(t) { return }
             if !trKabul(t) { yabanci += 1; return }
+            if !trGuclu(t) { yabanci += 1; return }
             if baglamli(t) { return }
             if kirikBasla(t) { return }
             if kirikSon(t) { return }
@@ -406,6 +431,11 @@ enum SBOzet {
             }
             let tam = tamOran(t, keys)
             if keys.count == 1 && tam <= 0 { return }
+            // Doğrulama: anahtarlar cümlede tam kelime olarak geçmeli (ek alan kelimeler sayılmaz).
+            if keys.count == 2 && tam < 1 { return }
+            if keys.count >= 3 && tam < 0.6 { return }
+            // Tek anahtarlı sorularda konu cümlenin başında olmalı.
+            if keys.count == 1 && tur == 0 && !basta(t, keys, genis ? 6 : 3) { return }
 
             var p = ort * 3
             p += tam * 1.2
@@ -492,7 +522,8 @@ enum SBOzet {
     }
 
     // MARK: Seçim ve doğrulama
-    private static func sec(_ adaylar: [Aday], adet: Int) -> [Secim] {
+    private static func sec(_ adaylar: [Aday], keys: [String], adet: Int) -> [Secim] {
+        let keySt = Set(keys.map { kok($0) })
         let kaliteli = adaylar.filter { $0.puan >= 1.4 }
         let sirali = Array(kaliteli.sorted { $0.puan > $1.puan }.prefix(80))
         var secilen: [Aday] = []
@@ -513,8 +544,21 @@ enum SBOzet {
         for s in secilen {
             var hostlar = Set<String>()
             if !s.host.isEmpty { hostlar.insert(s.host) }
-            for a in sirali where SBMetin.benzerlik(a.metin, s.metin) > 0.5 {
-                if !a.host.isEmpty { hostlar.insert(a.host) }
+            let ozel = kokler(s.metin).subtracting(keySt)
+            for a in adaylar {
+                if a.host.isEmpty || hostlar.contains(a.host) { continue }
+                // Teyit 1: neredeyse aynı cümle
+                if SBMetin.benzerlik(a.metin, s.metin) > 0.5 {
+                    hostlar.insert(a.host)
+                    continue
+                }
+                // Teyit 2: farklı sitede aynı konuda aynı ayrıntılar (en az 3 ortak kök)
+                if ozel.count >= 3 {
+                    let ortak = ozel.intersection(kokler(a.metin).subtracting(keySt)).count
+                    if ortak >= 3 && Double(ortak) / Double(ozel.count) >= 0.4 {
+                        hostlar.insert(a.host)
+                    }
+                }
             }
             out.append(Secim(metin: s.metin, kaynak: Array(hostlar).sorted(), sayi: hostlar.count, tanim: s.tanim))
         }
@@ -622,8 +666,8 @@ enum SBOzet {
         let genis = low.contains("özet") || low.contains("anlat") || low.contains("detay") || low.contains("hakkında")
         let adet = genis ? 5 : 3
 
-        let sonuc = topla(soru, keys, tur: tur)
-        let secim = sec(sonuc.adaylar, adet: adet)
+        let sonuc = topla(soru, keys, tur: tur, genis: genis)
+        let secim = sec(sonuc.adaylar, keys: keys, adet: adet)
 
         // Hafıza
         var hafSatir: [String] = []
@@ -676,6 +720,11 @@ enum SBOzet {
             parca.append("Yazımı şöyle anladım: " + duz.notlar.joined(separator: ", "))
         }
 
+        let seviyeNo = secim.isEmpty ? 0 : guvenDuzeyi(secim, siteler)
+        if !secim.isEmpty && seviyeNo == 0 {
+            parca.append("Doğrulanamadı: aşağıdaki bilgi tek kaynakta geçiyor, kesin bilgi sayma.")
+        }
+
         if !secim.isEmpty {
             var baslikYazildi = false
             var maddeler: [String] = []
@@ -702,7 +751,7 @@ enum SBOzet {
         }
 
         if !secim.isEmpty {
-            let seviye = ["düşük", "orta", "yüksek"][guvenDuzeyi(secim, siteler)]
+            let seviye = ["düşük", "orta", "yüksek"][seviyeNo]
             var son = "Güven: \(seviye) · \(kullanilan.count) site"
             if seviye == "düşük" { son += " · tek kaynak, doğrulanmadı" }
             parca.append(son)
