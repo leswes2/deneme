@@ -483,7 +483,8 @@ enum SBOzet {
 
     /// Kayıtlı bilgilerde araştırır; metin ve bakılan siteleri döner.
     static func arastir(_ soru: String) -> Sonuc {
-        let keys = anahtarlar(soru)
+        let duz = SBYazim.duzelt(anahtarlar(soru))
+        let keys = duz.anahtarlar
         let low = soru.lowercased()
         let konu = keys.isEmpty
             ? "Bu konu"
@@ -514,7 +515,10 @@ enum SBOzet {
             if sonuc.yabanci > 0 {
                 sebep = "eşleşen kayıtlar Türkçe değil; \(sonuc.yabanci) yabancı dilli kayıt elendi"
             }
-            let m = "veri yok (\(sebep))\n\n" + SBZeka.anahtarsizNot
+            var m = "veri yok (\(sebep))\n\n" + SBZeka.anahtarsizNot
+            if !duz.notlar.isEmpty {
+                m = "Yazımı şöyle anladım: " + duz.notlar.joined(separator: ", ") + "\n\n" + m
+            }
             return Sonuc(metin: m, aranan: konu, kaynaklar: [])
         }
 
@@ -541,6 +545,9 @@ enum SBOzet {
         }
 
         var parca: [String] = []
+        if !duz.notlar.isEmpty {
+            parca.append("Yazımı şöyle anladım: " + duz.notlar.joined(separator: ", "))
+        }
         if !secim.isEmpty {
             var satirlar: [String] = []
             var tanimYazildi = false
