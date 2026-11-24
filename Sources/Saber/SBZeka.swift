@@ -78,7 +78,9 @@ struct SBBulutLLM: SBLLM {
 
     func cevapla(sistem: String, mesajlar: [SBMesaj], azamiToken: Int) async throws -> String {
         guard let anahtar = SBAnahtar.oku() else { throw SBZekaHata(sebep: "API anahtarı yok") }
-        guard let url = URL(string: SBAyar.endpoint) else { throw SBZekaHata(sebep: "endpoint geçersiz") }
+        let adres = SBAyar.endpoint.sbKirp
+        let modelAdi = SBAyar.model.sbKirp
+        guard let url = URL(string: adres) else { throw SBZekaHata(sebep: "endpoint geçersiz") }
         let m = birlestir(mesajlar)
         if m.isEmpty { throw SBZekaHata(sebep: "mesaj yok") }
         let openai = SBAyar.saglayici.lowercased() == "openai"
@@ -92,19 +94,27 @@ struct SBBulutLLM: SBLLM {
             istek.setValue("Bearer \(anahtar)", forHTTPHeaderField: "Authorization")
             var l: [[String: String]] = [["role": "system", "content": sistem]]
             for x in m { l.append(["role": x.rol, "content": x.icerik]) }
-            govde = ["model": SBAyar.model, "messages": l]
+            govde = ["model": modelAdi, "messages": l]
         } else {
             istek.setValue(anahtar, forHTTPHeaderField: "x-api-key")
             istek.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             let l = m.map { ["role": $0.rol, "content": $0.icerik] }
-            govde = ["model": SBAyar.model, "max_tokens": azamiToken, "system": sistem, "messages": l]
+            govde = ["model": modelAdi, "max_tokens": azamiToken, "system": sistem, "messages": l]
         }
         istek.httpBody = try JSONSerialization.data(withJSONObject: govde)
 
         let (veri, yanit) = try await URLSession.shared.data(for: istek)
         let kod = (yanit as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(kod) else {
-            throw SBZekaHata(sebep: "HTTP \(kod)")
+            var detay = ""
+            if let jj = try? JSONSerialization.jsonObject(with: veri) as? [String: Any],
+               let e = jj["error"] as? [String: Any],
+               let mm = e["message"] as? String {
+                detay = mm
+            } else {
+                detay = String((String(data: veri, encoding: .utf8) ?? "").prefix(120))
+            }
+            throw SBZekaHata(sebep: "HTTP \(kod) \(String(detay.prefix(160)))")
         }
         guard let j = try JSONSerialization.jsonObject(with: veri) as? [String: Any] else {
             throw SBZekaHata(sebep: "cevap okunamadı")
