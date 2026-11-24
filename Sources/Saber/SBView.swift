@@ -7,6 +7,7 @@ struct SBBalon: Identifiable {
     let metin: String
     var konu: String = ""
     var kaynaklar: [SBOzet.Kaynak] = []
+    var oy: Int = 0   // 0 yok, 1 beğendi, -1 beğenmedi
 }
 
 enum SBHedef: String, Hashable, Identifiable {
@@ -219,19 +220,43 @@ struct SBView: View {
                 if !b.benim { Spacer(minLength: 40) }
             }
             if !b.benim && !b.kaynaklar.isEmpty {
-                Button {
-                    Haptics.light()
-                    kaynakBalon = b
-                } label: {
-                    Text("\(b.konu.isEmpty ? "Konu" : b.konu) araştırıldı · \(b.kaynaklar.count) site")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(accent.opacity(0.12))
-                        .cornerRadius(8)
+                HStack(spacing: 8) {
+                    Button {
+                        Haptics.light()
+                        kaynakBalon = b
+                    } label: {
+                        Text("\(b.konu.isEmpty ? "Konu" : b.konu) araştırıldı · \(b.kaynaklar.count) site")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(accent.opacity(0.12))
+                            .cornerRadius(8)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        oyVer(b, 1)
+                    } label: {
+                        Image(systemName: b.oy == 1 ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .font(.system(size: 15))
+                            .foregroundColor(b.oy == 1 ? .green : .gray)
+                            .padding(6)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(b.oy != 0)
+
+                    Button {
+                        oyVer(b, -1)
+                    } label: {
+                        Image(systemName: b.oy == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                            .font(.system(size: 15))
+                            .foregroundColor(b.oy == -1 ? .red : .gray)
+                            .padding(6)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(b.oy != 0)
                 }
-                .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity, alignment: b.benim ? .trailing : .leading)
@@ -290,6 +315,22 @@ struct SBView: View {
     }
 
     // MARK: Eylemler
+
+    /// 👍/👎: cevapta kullanılan sitelerin puanını günceller. Her cevaba bir kez.
+    private func oyVer(_ b: SBBalon, _ yon: Int) {
+        guard let i = balonlar.firstIndex(where: { $0.id == b.id }) else { return }
+        if balonlar[i].oy != 0 { return }
+        Haptics.light()
+        let delta = yon > 0 ? 0.05 : -0.1
+        var hostlar: [String] = []
+        for k in balonlar[i].kaynaklar where k.kullanildi {
+            if !k.host.isEmpty && !hostlar.contains(k.host) { hostlar.append(k.host) }
+        }
+        for h in hostlar {
+            SBBilgi.hostPuaniGuncelle(h, delta)
+        }
+        balonlar[i].oy = yon
+    }
 
     private func gonder() {
         let t = girdi.trimmingCharacters(in: .whitespacesAndNewlines)
