@@ -27,7 +27,7 @@ enum SBMetin {
             }
         }
         if !simdiki.isEmpty { cikti.append(simdiki) }
-        return cikti.filter { $0.count >= minUzun && !$0.allSatisfy({ $0.isNumber }) }
+        return cikti.filter { k in k.count >= minUzun && !k.allSatisfy({ c in c.isNumber }) }
     }
 
     static func anahtarlar(_ s: String, n: Int = 8) -> [String] {
@@ -42,7 +42,8 @@ enum SBMetin {
     /// Türkçe ek çeşitliliği için uzun kelimelerde önek eşleşmesi.
     static func ftsSorgu(_ s: String, maks: Int = 12) -> String {
         var kel: [String] = []
-        for k in kelimeler(s, minUzun: 3) where !durak.contains(k) && !kel.contains(k) {
+        for k in kelimeler(s, minUzun: 3) {
+            if durak.contains(k) || kel.contains(k) { continue }
             kel.append(k)
         }
         var parcalar: [String] = []
