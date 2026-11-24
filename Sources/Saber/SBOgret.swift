@@ -26,6 +26,7 @@ enum SBOgret {
         if w.isEmpty { return nil }
 
         if let c = ogretilenCevap(m) { return c }
+        if let c = SBHatirlat.kur(m) { return c }
         if let c = komut(m, w) { return c }
         if let c = kisiSorusu(w) { return c }
         if let c = kisiYakala(h, w) { return c }
@@ -244,7 +245,7 @@ enum SBOgret {
                                   "Adım \(ad). Kendi kendine öğrenen kişisel bir asistanım."])
         }
         if n <= 5 && icerir(["yardım", "yardim", "komutlar", "yapabilirsin"]) {
-            return "Yapabildiklerim:\n• araştır <konu>\n• hatırla <bilgi>\n• ne öğrendin\n• Adım <ad>, <şey> severim\n• ⋯ menüsündeki Öğret ekranından öğrettiğin cevaplar\n\nKalıp dışı sohbet için dil modeli gerekir; bilmediğime 'veri yok' derim."
+            return "Yapabildiklerim:\n• araştır <konu>\n• hatırla <bilgi>\n• ne öğrendin\n• yarın 15:00'te anımsat <şey>\n• Adım <ad>, <şey> severim\n• ⋯ menüsündeki Öğret ekranından öğrettiğin cevaplar\n\nKalıp dışı sohbet için dil modeli gerekir; bilmediğime 'veri yok' derim."
         }
         if n <= 3 && icerir(["görüşürüz", "hoşçakal", "hoşça", "bye", "bay"]) {
             return sec("hosca", ["Görüşmek üzere.", "Hoşça kalın.", "İyi günler."])
