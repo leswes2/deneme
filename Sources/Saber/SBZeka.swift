@@ -181,7 +181,11 @@ final class SBZeka: ObservableObject {
         let duzeltme = SBHafiza.duzeltmeMi(mesaj)
 
         var cevap: String
-        if let llm = aktifLLM {
+        var onCevapVar = false
+        if let on = SBOgret.onCevap(mesaj) {
+            cevap = on
+            onCevapVar = true
+        } else if let llm = aktifLLM {
             do {
                 cevap = try await llm.cevapla(sistem: sistemMetni(soru: mesaj, sahipVar: sahipAdi != nil),
                                               mesajlar: gecmis(),
@@ -199,7 +203,7 @@ final class SBZeka: ObservableObject {
         if sahipAdi != nil { cevap = hitapGarantile(cevap) }
         kaydet("asistan", cevap)
 
-        if llmBagli {
+        if llmBagli && !onCevapVar {
             Task { await self.cikar(mesaj: mesaj, duzeltme: duzeltme, onceki: onceki) }
         }
         return cevap
