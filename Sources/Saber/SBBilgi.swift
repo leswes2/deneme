@@ -115,14 +115,14 @@ enum SBBilgi {
     }
 
     static func sayfaBul(_ soru: String, n: Int = 3) -> [SBSatir] {
-        let q = SBMetin.ftsSorgu(soru)
+        let q = SBMetin.ftsSorgu(SBAnlam.genislet(soru))
         if q.isEmpty { return [] }
         return v.sor("SELECT url, baslik, metin FROM ara WHERE ara MATCH ? ORDER BY bm25(ara,0,4,1) LIMIT ?", [q, n])
     }
 
     // MARK: Olgular
     static func olguBul(_ soru: String, n: Int = 5) -> [SBSatir] {
-        let q = SBMetin.ftsSorgu(soru)
+        let q = SBMetin.ftsSorgu(SBAnlam.genislet(soru))
         if q.isEmpty { return [] }
         return v.sor("SELECT olgu.metin AS metin, olgu.url AS url FROM olgu_ara JOIN olgu ON olgu.id = olgu_ara.rowid WHERE olgu_ara MATCH ? ORDER BY bm25(olgu_ara) LIMIT ?",
                      [q, n])
