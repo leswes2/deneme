@@ -347,7 +347,12 @@ final class SBZeka: ObservableObject {
         return true
     }
 
-    /// Araştırır, bakılan siteleri kaydeder. Kayıtta bilgi yoksa canlı internet taraması yapar.
+    /// Cevapta gerçekten kullanılan site sayısı.
+    private static func kullanilanSayi(_ s: SBOzet.Sonuc) -> Int {
+        s.kaynaklar.filter { $0.kullanildi }.count
+    }
+
+    /// Araştırır, bakılan siteleri kaydeder. Cevapta 2'den az site varsa canlı internet taraması yapar.
     private func arastir(_ soru: String) async -> SBOzet.Sonuc {
         let konu = SBOzet.cevapKonusu(soru)
         aranan = konu
@@ -356,17 +361,27 @@ final class SBZeka: ObservableObject {
         try? await Task.sleep(nanoseconds: 150_000_000)
         var s = SBOzet.arastir(soru)
 
-        // Kayıtta yoksa canlı tara (yalnızca bilgi sorusu veya kısa konu)
+        // Doğrulama için en az 2 farklı site gerekir. Yoksa farklı aramalarla canlı tara.
         let kisa = soru.split(separator: " ").count <= 4
-        if s.kaynaklar.isEmpty && (bilgiSorusuMu(soru) || kisa) {
-            let c = await SBCanli.tara(konu)
-            if c.sayfa > 0 {
-                s = SBOzet.arastir(soru)
-            } else if s.kaynaklar.isEmpty {
-                let sebep = c.sebep ?? "uygun sayfa bulunamadı"
-                let m = "veri yok (kayıtlarda yok; internette de uygun Türkçe sayfa bulunamadı: \(sebep))"
-                s = SBOzet.Sonuc(metin: m, aranan: s.aranan, kaynaklar: [])
+        var sebep: String? = nil
+        if (bilgiSorusuMu(soru) || kisa) && SBZeka.kullanilanSayi(s) < 2 {
+            let sorgular = [konu, konu + " nedir", konu + " hakkında"]
+            for q in sorgular {
+                aranan = konu
+                let c = await SBCanli.tara(q)
+                if c.sayfa > 0 {
+                    s = SBOzet.arastir(soru)
+                } else if sebep == nil {
+                    sebep = c.sebep
+                }
+                if SBZeka.kullanilanSayi(s) >= 2 { break }
             }
+        }
+
+        if s.kaynaklar.isEmpty {
+            let neden = sebep ?? "uygun sayfa bulunamadı"
+            let m = "veri yok (kayıtlarda yok; internette de uygun Türkçe sayfa bulunamadı: \(neden))"
+            s = SBOzet.Sonuc(metin: m, aranan: s.aranan, kaynaklar: [])
         }
 
         aranan = s.kaynaklar.isEmpty ? nil : s.aranan
