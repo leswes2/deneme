@@ -8,7 +8,7 @@ struct SBBalon: Identifiable {
 }
 
 enum SBHedef: String, Hashable, Identifiable {
-    case durum, hafiza, dersler, ogrendiklerim, ayarlar
+    case durum, hafiza, dersler, ogrendiklerim, ayarlar, ogret
     var id: String { rawValue }
 }
 
@@ -86,6 +86,7 @@ struct SBView: View {
                 case .dersler: SBDerslerEkrani()
                 case .ogrendiklerim: SBOgrendiklerimEkrani()
                 case .ayarlar: SBAyarEkrani()
+                case .ogret: SBOgretEkrani()
                 }
             }
         }
@@ -143,6 +144,7 @@ struct SBView: View {
                     Button("Hafıza") { hedef = .hafiza }
                     Button("Dersler") { hedef = .dersler }
                     Button("Öğrendiklerim") { hedef = .ogrendiklerim }
+                    Button("Öğret") { hedef = .ogret }
                     Button("Ayarlar") { hedef = .ayarlar }
                     Button("Sohbeti temizle", role: .destructive) { sohbetiTemizle() }
                 } label: {
