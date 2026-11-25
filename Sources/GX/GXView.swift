@@ -164,7 +164,7 @@ struct GXView: View {
         calisiyor = true
         defer { calisiyor = false }
 
-        let giris = GXGiris(eposta: temiz, gaiaID: nil)
+        let giris = GXGiris(eposta: temiz, gaiaID: "")
 
         // 1. aşama: birbirinden bağımsız modüller (paralel)
         let paralel: [any GXModul] = [GXEposta(), GXGoogle()]
