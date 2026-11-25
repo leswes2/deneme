@@ -1,6 +1,10 @@
 // Sources/GX/GXHarita.swift
 import Foundation
 
+struct GXHaritaHata: Error {
+    let metin: String
+}
+
 struct GXHarita: GXModul {
     let ad = "Harita"
 
@@ -44,7 +48,7 @@ struct GXHarita: GXModul {
             sayfa += 1
             switch await Self.cek(id: id, token: token, cerez: cerezBasligi) {
             case .failure(let h):
-                sonHata = h
+                sonHata = h.metin
             case .success(let kok):
                 let yorumlar = (Self.yol(kok, [2]) as? [Any]) ?? []
                 for y in yorumlar {
@@ -93,7 +97,7 @@ struct GXHarita: GXModul {
 
     // MARK: - Ağ
 
-    private static func cek(id: String, token: String, cerez: String) async -> Result<Any, String> {
+    private static func cek(id: String, token: String, cerez: String) async -> Result<Any, GXHaritaHata> {
         let pb = "!1m6!1s\(id)!6m4!4m1!1e1!4m1!1e1!2m2!1i20!2s\(token)"
             + "!7e81!8m9!2b1!3b1!5b1!7b1!12m4!1b1!2b1!4m1!1e1!11m0!13m1!1e1"
         var bilesen = URLComponents(string: "https://www.google.com/maps/rpc/listugcposts")!
@@ -103,7 +107,7 @@ struct GXHarita: GXModul {
             URLQueryItem(name: "gl", value: "tr"),
             URLQueryItem(name: "pb", value: pb)
         ]
-        guard let url = bilesen.url else { return .failure("URL kurulamadı") }
+        guard let url = bilesen.url else { return .failure(GXHaritaHata(metin: "URL kurulamadı")) }
 
         var istek = URLRequest(url: url)
         istek.timeoutInterval = 25
@@ -116,17 +120,17 @@ struct GXHarita: GXModul {
         do {
             let (veri, yanit) = try await URLSession.shared.data(for: istek)
             if let h = yanit as? HTTPURLResponse, h.statusCode != 200 {
-                return .failure("HTTP \(h.statusCode)")
+                return .failure(GXHaritaHata(metin: "HTTP \(h.statusCode)"))
             }
             var metin = String(decoding: veri, as: UTF8.self)
             if metin.hasPrefix(")]}'") { metin = String(metin.dropFirst(4)) }
             guard let d = metin.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
                   let json = try? JSONSerialization.jsonObject(with: d) else {
-                return .failure("yanıt çözülemedi")
+                return .failure(GXHaritaHata(metin: "yanıt çözülemedi"))
             }
             return .success(json)
         } catch {
-            return .failure("ağ: \(error.localizedDescription)")
+            return .failure(GXHaritaHata(metin: "ağ: \(error.localizedDescription)"))
         }
     }
 
