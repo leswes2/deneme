@@ -86,13 +86,19 @@ struct SettingsView: View {
     @AppStorage("idleSec") private var idleSec = 300
     @AppStorage("bioEnabled") private var bioEnabled = false
     @AppStorage("historyDays") private var historyDays = 0
+    @AppStorage("userName") private var userName = ""
+    @AppStorage("welcomeFx") private var welcomeFx = 1
+    @AppStorage("welcomeDur") private var welcomeDur = 2.5
+    @AppStorage("barStyle") private var barStyle = 0
     @State private var showWipe = false
 
     var body: some View {
         NavigationView {
             Form {
                 lockSection
+                welcomeSection
                 appearanceSection
+                barSection
                 generalSection
                 historySection
                 Section {
@@ -136,6 +142,29 @@ struct SettingsView: View {
             Toggle("Face ID / Touch ID", isOn: bioBinding).disabled(!Biometrics.available)
             NavigationLink("PIN değiştir") { ChangePinView() }
             Button("Şimdi kilitle") { lock.lockNow() }
+        }
+    }
+
+    private var welcomeSection: some View {
+        Section(header: Label("Karşılama", systemImage: "hand.wave.fill"),
+                footer: Text("PIN doğru girilince \"Hoşgeldiniz \(userName.isEmpty ? "adın" : userName)\" yazar, sonra ana ekrana geçilir.")) {
+            TextField("Kullanıcı adı", text: $userName)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            Picker("Efekt", selection: $welcomeFx) {
+                Text("Kapalı").tag(0)
+                Text("Yavaş solma").tag(1)
+                Text("Büyüyüp solma").tag(2)
+                Text("Harf harf belirip solma").tag(3)
+                Text("Bulanıklaşıp solma").tag(4)
+                Text("Parıltı").tag(5)
+            }
+            if welcomeFx != 0 {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Süre: \(String(format: "%.1f", welcomeDur)) sn")
+                    Slider(value: $welcomeDur, in: 1...6, step: 0.5)
+                }
+            }
         }
     }
 
@@ -208,6 +237,18 @@ struct SettingsView: View {
                     accent2On = false; glowOn = false; glowLevel = 8.0
                 }
                 Haptics.light()
+            }
+        }
+    }
+
+    private var barSection: some View {
+        Section(header: Label("Alt çubuk", systemImage: "dock.rectangle")) {
+            Picker("Stil", selection: $barStyle) {
+                Text("Klasik").tag(0)
+                Text("Yüzen yuvarlak").tag(1)
+                Text("Cam").tag(2)
+                Text("Parlayan sekme").tag(3)
+                Text("Kapsül vurgu").tag(4)
             }
         }
     }
