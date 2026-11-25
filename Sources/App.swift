@@ -10,6 +10,31 @@ struct DarkToolsApp: App {
     }
 }
 
+struct GXGmailSarmal: View {
+    @State private var sekme = 0
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $sekme) {
+                Text("Gmail").tag(0)
+                Text("GX").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            ZStack {
+                LeswesGmailView()
+                    .opacity(sekme == 0 ? 1 : 0)
+                    .allowsHitTesting(sekme == 0)
+                    .accessibilityHidden(sekme != 0)
+                GXView()
+                    .opacity(sekme == 1 ? 1 : 0)
+                    .allowsHitTesting(sekme == 1)
+                    .accessibilityHidden(sekme != 1)
+            }
+        }
+    }
+}
+
 struct MainTabs: View {
     @State private var tab = 0
     @State private var kbShown = false
@@ -83,7 +108,7 @@ struct MainTabs: View {
             page(5) { VXVaultView() }
             page(6) { ATAraclarView(active: tab == 6) }
             page(7) { OSINTHubView() }
-            page(8) { LeswesGmailView() }
+            page(8) { GXGmailSarmal() }
             page(9) { GeoHubSarmal() }
             page(10) { SifXView(active: tab == 10) }
             page(11) { BannerStudyoView() }
