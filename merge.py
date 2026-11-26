@@ -82,6 +82,9 @@ t = rep(t, ".font(.system(size: 11, design: .monospaced))", ".font(.system(size:
 t = rep(t, "ScrollViewReader { proxy in", "DSSitePreviewCard()\n            ScrollViewReader { proxy in", "DI site card")
 t = rep(t, "vt = fVT.get(VT()), rev = fRev.get(RevIP())",
         "vt = fVT.get(VT()), rev = fRev.get(RevIP())\n    DSSitePreview.start(ip: ipAddr, web: web)", "DI site start")
+# Adim 2: CVE / CPE / EOL bolumu (Reverse IP bolumunden once)
+t = rrep(t, r'(printSection\("AYNI IP [^"]{1,60}\(REVERSE IP\)"\))',
+         r'DSVuln.run(scan: scan, web: web, idb: idb)\n\n    \1', "DI vuln section")
 di = t
 
 # ---------- DarkPort ----------
