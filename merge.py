@@ -1,3 +1,4 @@
+# merge.py
 #!/usr/bin/env python3
 """Orijinal 3 Swift dosyasini (DarkIP / DarkPort / DarkExif) olduklari gibi okuyup birlestirir.
 Cikti: Sources/DarkIP.swift, Sources/DarkPort.swift, Sources/DarkExif.swift
@@ -74,10 +75,13 @@ t = rep(t, "@ObservedObject var con = Console.shared", '@ObservedObject var con 
 t = rep(t, ".tint(.red)", ".tint(Color(hex: accentHex))", "DI tint")
 t = rep(t, 'Text("DARK_IP v27.0").font(.headline).foregroundColor(.boldRed)', 'Text("DARK_IP v27.0").font(.headline).foregroundColor(Color(hex: accentHex))', "DI title")
 t = rep(t, "running = true; con.clear()",
-        'running = true; con.clear()\n        if !t.trimmingCharacters(in: .whitespaces).isEmpty { ScanHistory.shared.add(tool: "IP/Domain", target: t) }\n        emit("[*] Tarama zamani: \\(Stamp.now())", .yellow)', "DI history")
+        'running = true; con.clear(); DSSitePreviewStore.shared.reset()\n        if !t.trimmingCharacters(in: .whitespaces).isEmpty { ScanHistory.shared.add(tool: "IP/Domain", target: t) }\n        emit("[*] Tarama zamani: \\(Stamp.now())", .yellow)', "DI history")
 t = rep(t, "DispatchQueue.main.async { Console.shared.flush(); running = false }",
         "DispatchQueue.main.async { Console.shared.flush(); running = false; Haptics.success() }", "DI haptic")
 t = rep(t, ".font(.system(size: 11, design: .monospaced))", ".font(.system(size: 11, design: .monospaced))\n        .modifier(RowFade())", "DI rowfade", critical=False)
+t = rep(t, "ScrollViewReader { proxy in", "DSSitePreviewCard()\n            ScrollViewReader { proxy in", "DI site card")
+t = rep(t, "vt = fVT.get(VT()), rev = fRev.get(RevIP())",
+        "vt = fVT.get(VT()), rev = fRev.get(RevIP())\n    DSSitePreview.start(ip: ipAddr, web: web)", "DI site start")
 di = t
 
 # ---------- DarkPort ----------
