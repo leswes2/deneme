@@ -30,7 +30,13 @@ struct BLEView: View {
                             .foregroundColor(.secondary)
                     }
                     ForEach(tarayici.cihazlar) { c in
-                        BTSatir(c: c)
+                        if c.baglanabilir {
+                            NavigationLink(destination: BTDetayView(cihaz: c, tarayici: tarayici)) {
+                                BTSatir(c: c)
+                            }
+                        } else {
+                            BTSatir(c: c)
+                        }
                     }
                 }
             }
@@ -86,5 +92,56 @@ private struct BTSatir: View {
             .foregroundColor(.secondary)
         }
         .padding(.vertical, 4)
+    }
+}
+
+struct BTDetayView: View {
+    let cihaz: BTCihaz
+    @ObservedObject var tarayici: BTTarayici
+
+    var body: some View {
+        List {
+            Section {
+                Text(tarayici.baglantiDurumu.isEmpty ? "veri yok" : tarayici.baglantiDurumu)
+                    .foregroundColor(.secondary)
+            }
+            if tarayici.servisler.isEmpty {
+                Section {
+                    Text("veri yok")
+                        .foregroundColor(.secondary)
+                }
+            }
+            ForEach(tarayici.servisler) { s in
+                Section("Servis \(s.id.uuidString)") {
+                    if s.karakteristikler.isEmpty {
+                        Text("veri yok")
+                            .foregroundColor(.secondary)
+                    }
+                    ForEach(s.karakteristikler) { k in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(k.id.uuidString)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                            if !k.okunabilir {
+                                Text("okunamıyor")
+                                    .font(.footnote)
+                                    .foregroundColor(.orange)
+                            } else if let deger = k.deger {
+                                Text(deger)
+                                    .font(.footnote)
+                            } else {
+                                Text(k.durum.isEmpty ? "veri yok" : k.durum)
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+        .navigationTitle(cihaz.ad ?? "Cihaz")
+        .onAppear { tarayici.baglan(cihaz) }
+        .onDisappear { tarayici.baglantiyiKes() }
     }
 }
