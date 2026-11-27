@@ -18,8 +18,14 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
     static var current: DSSiteSnapper?
     private let web: WKWebView
     private let onDone: (UIImage?, String) -> Void
-    private var finished = false
+    private var started = false
+    private var cancelled = false
     private var loaded = false
+    private var slices: [(CGFloat, UIImage)] = []
+    private var totalH: CGFloat = 0
+    private let viewW: CGFloat = 390
+    private let viewH: CGFloat = 700
+    private let maxH: CGFloat = 3000
 
     init(onDone: @escaping (UIImage?, String) -> Void) {
         let cfg = WKWebViewConfiguration()
@@ -45,46 +51,79 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
     func load(_ url: URL) {
         if let w = DSSiteSnapper.keyWindow() { w.insertSubview(web, at: 0) }
         web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.snap(timedOut: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self = self, !self.started, !self.cancelled else { return }
+            if self.loaded { self.startCapture() }
+            else {
+                self.cancel()
+                self.onDone(nil, "Zaman aşımı (20 sn): sayfa yüklenemedi")
+            }
+        }
     }
 
     func cancel() {
-        finished = true
+        cancelled = true
         web.removeFromSuperview()
         if DSSiteSnapper.current === self { DSSiteSnapper.current = nil }
     }
 
-    private func expandToFullPage() {
-        if finished { return }
-        let h = web.scrollView.contentSize.height
-        let fullH = min(max(h, 700), 4000)
-        web.frame = CGRect(x: 0, y: 0, width: 390, height: fullH)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.snap(timedOut: false) }
+    private func startCapture() {
+        if started || cancelled { return }
+        started = true
+        let ch = web.scrollView.contentSize.height
+        totalH = min(max(ch, viewH), maxH)
+        slices = []
+        capture(at: 0)
     }
 
-    private func snap(timedOut: Bool) {
-        if finished { return }
-        if timedOut && !loaded {
-            cancel()
-            onDone(nil, "Zaman aşımı (20 sn): sayfa yüklenemedi")
+    private func capture(at y: CGFloat) {
+        if cancelled { return }
+        let off = min(y, max(totalH - viewH, 0))
+        web.scrollView.setContentOffset(CGPoint(x: 0, y: off), animated: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self = self, !self.cancelled else { return }
+            let cfg = WKSnapshotConfiguration()
+            cfg.rect = CGRect(x: 0, y: 0, width: self.viewW, height: self.viewH)
+            cfg.snapshotWidth = NSNumber(value: Double(self.viewW))
+            self.web.takeSnapshot(with: cfg) { [weak self] img, _ in
+                guard let self = self, !self.cancelled else { return }
+                if let img = img { self.slices.append((off, img)) }
+                let next = off + self.viewH
+                if off < self.totalH - self.viewH && next < self.totalH {
+                    self.capture(at: next)
+                } else {
+                    self.finish()
+                }
+            }
+        }
+    }
+
+    private func finish() {
+        let finalURL = web.url?.absoluteString ?? ""
+        web.removeFromSuperview()
+        if DSSiteSnapper.current === self { DSSiteSnapper.current = nil }
+        if slices.isEmpty {
+            onDone(nil, "Ekran görüntüsü alınamadı")
             return
         }
-        finished = true
-        let cfg = WKSnapshotConfiguration()
-        cfg.rect = web.bounds
-        cfg.snapshotWidth = 600
-        web.takeSnapshot(with: cfg) { [weak self] img, err in
-            guard let self = self else { return }
-            let finalURL = self.web.url?.absoluteString ?? ""
-            self.web.removeFromSuperview()
-            if DSSiteSnapper.current === self { DSSiteSnapper.current = nil }
-            if let img = img { self.onDone(img, finalURL) }
-            else { self.onDone(nil, "Ekran görüntüsü alınamadı: \(err?.localizedDescription ?? "bilinmiyor")") }
+        let lastOff = slices.map { $0.0 }.max() ?? 0
+        let h = min(totalH, lastOff + viewH)
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1.5
+        fmt.opaque = true
+        let r = UIGraphicsImageRenderer(size: CGSize(width: viewW, height: h), format: fmt)
+        let out = r.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: viewW, height: h))
+            for (o, im) in slices {
+                im.draw(in: CGRect(x: 0, y: o, width: viewW, height: viewH))
+            }
         }
+        onDone(out, finalURL)
     }
 
     private func fail(_ e: Error) {
-        if finished { return }
+        if started || cancelled { return }
         if (e as NSError).code == NSURLErrorCancelled { return }
         cancel()
         onDone(nil, "Sayfa yüklenemedi: \(e.localizedDescription)")
@@ -92,7 +131,7 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.expandToFullPage() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.startCapture() }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
