@@ -10,6 +10,31 @@ struct DarkToolsApp: App {
     }
 }
 
+struct GXGmailSarmal: View {
+    @State private var sekme = 0
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $sekme) {
+                Text("Gmail").tag(0)
+                Text("GX").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            ZStack {
+                LeswesGmailView()
+                    .opacity(sekme == 0 ? 1 : 0)
+                    .allowsHitTesting(sekme == 0)
+                    .accessibilityHidden(sekme != 0)
+                GXView()
+                    .opacity(sekme == 1 ? 1 : 0)
+                    .allowsHitTesting(sekme == 1)
+                    .accessibilityHidden(sekme != 1)
+            }
+        }
+    }
+}
+
 struct MainTabs: View {
     @State private var tab = 0
     @State private var kbShown = false
@@ -18,6 +43,7 @@ struct MainTabs: View {
     @AppStorage("accent2Hex") private var accent2Hex = Theme.defaultHex2
     @AppStorage("glowOn") private var glowOn = false
     @AppStorage("glowLevel") private var glowLevel = 8.0
+    @AppStorage("barStyle") private var barStyle = 0
     private let items: [(String, String)] = [
         ("IP", "network"), ("Port", "scope"), ("EXIF", "photo"),
         ("Sorgu", "magnifyingglass"), ("Notlar", "note.text"), ("Kasa", "lock.shield"),
@@ -27,6 +53,7 @@ struct MainTabs: View {
         ("Banner", "paintbrush"),
         ("Proxy", "globe"),
         ("Tarayıcı", "doc.text.magnifyingglass"),
+        ("Saber", "sparkles"),
         ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -38,38 +65,104 @@ struct MainTabs: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         withAnimation(Theme.spring) { tab = i }
     }
-    private var bar: some View {
+
+    @ViewBuilder private func barItem(_ i: Int) -> some View {
         let accent = Color(hex: accentHex)
         let grad = Theme.gradient(accentHex, accent2On ? accent2Hex : nil)
-        return HStack(spacing: 0) {
-            ForEach(0..<items.count, id: \.self) { i in
-                let selected = tab == i
-                Button { select(i) } label: {
-                    VStack(spacing: 3) {
-                        Capsule()
-                            .fill(selected ? grad : Theme.gradient("00000000", nil))
-                            .frame(width: 16, height: 3)
-                            .opacity(selected ? 1 : 0)
-                            .neonGlow(accent, on: glowOn && selected, level: glowLevel)
-                        Image(systemName: items[i].1)
-                            .font(.system(size: selected ? 21 : 19))
-                            .neonGlow(accent, on: glowOn && selected, level: glowLevel)
-                        Text(selected ? items[i].0 : " ")
-                            .font(.system(size: 10, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .frame(height: 12)
+        let selected = tab == i
+        let onCapsule = selected && barStyle == 4
+        Button { select(i) } label: {
+            VStack(spacing: 2) {
+                if barStyle == 0 {
+                    Capsule()
+                        .fill(selected ? grad : Theme.gradient("00000000", nil))
+                        .frame(width: 16, height: 3)
+                        .opacity(selected ? 1 : 0)
+                        .neonGlow(accent, on: glowOn && selected, level: glowLevel)
+                }
+                ZStack {
+                    if selected && barStyle == 1 {
+                        Circle().fill(accent.opacity(0.2)).frame(width: 32, height: 32)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+                    if selected && barStyle == 2 {
+                        RoundedRectangle(cornerRadius: 10).fill(accent.opacity(0.22)).frame(width: 34, height: 28)
+                    }
+                    if selected && barStyle == 3 {
+                        Circle().fill(accent.opacity(0.55)).frame(width: 30, height: 30).blur(radius: 10)
+                    }
+                    if onCapsule {
+                        Capsule().fill(grad).frame(width: 36, height: 28)
+                            .neonGlow(accent, on: glowOn, level: glowLevel)
+                    }
+                    Image(systemName: items[i].1)
+                        .font(.system(size: selected ? 19 : 17, weight: selected ? .semibold : .regular))
+                        .foregroundColor(onCapsule ? .white : (selected ? accent : .gray))
+                        .neonGlow(accent, on: (glowOn || barStyle == 3) && selected && !onCapsule,
+                                  level: barStyle == 3 ? max(glowLevel, 10) : glowLevel)
+                }
+                .frame(height: 30)
+                Text(selected ? items[i].0 : " ")
+                    .font(.system(size: 9, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(height: 11)
                     .foregroundColor(selected ? accent : .gray)
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var barRow: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<items.count, id: \.self) { i in barItem(i) }
         }
-        .padding(.horizontal, 2)
-        .background(.ultraThinMaterial)
-        .overlay(Divider(), alignment: .top)
+    }
+
+    @ViewBuilder private var bar: some View {
+        let accent = Color(hex: accentHex)
+        switch barStyle {
+        case 1:
+            barRow
+                .padding(.horizontal, 3)
+                .padding(.vertical, 3)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(accent.opacity(0.35), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.35), radius: 14, y: 6)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
+        case 2:
+            barRow
+                .padding(.horizontal, 2)
+                .background(.ultraThinMaterial)
+                .overlay(
+                    LinearGradient(gradient: Gradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.02)]),
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 1),
+                    alignment: .top)
+        case 3:
+            barRow
+                .padding(.horizontal, 2)
+                .background(Color.black.opacity(0.55))
+                .background(.ultraThinMaterial)
+                .overlay(accent.opacity(0.5).frame(height: 1), alignment: .top)
+        case 4:
+            barRow
+                .padding(.horizontal, 2)
+                .padding(.vertical, 2)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.25), radius: 10, y: 4)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
+        default:
+            barRow
+                .padding(.horizontal, 2)
+                .background(.ultraThinMaterial)
+                .overlay(Divider(), alignment: .top)
+        }
     }
 
     var body: some View {
@@ -82,17 +175,19 @@ struct MainTabs: View {
             page(5) { VXVaultView() }
             page(6) { ATAraclarView(active: tab == 6) }
             page(7) { OSINTHubView() }
-            page(8) { LeswesGmailView() }
+            page(8) { GXGmailSarmal() }
             page(9) { GeoHubSarmal() }
             page(10) { SifXView(active: tab == 10) }
             page(11) { BannerStudyoView() }
             page(12) { ProxXEkran() }
             page(13) { AcikDosyaView(active: tab == 13) }
-            page(14) { SettingsView() }
+            page(14) { SBView() }
+            page(15) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar }
         }
+        .animation(Theme.spring, value: barStyle)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in kbShown = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in kbShown = false }
     }
