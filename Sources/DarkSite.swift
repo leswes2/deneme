@@ -7,10 +7,11 @@ final class DSSitePreviewStore: ObservableObject {
     static let shared = DSSitePreviewStore()
     @Published var visible = false
     @Published var loading = false
+    @Published var big = false
     @Published var url = ""
     @Published var message = ""
     @Published var image: UIImage? = nil
-    func reset() { visible = false; loading = false; url = ""; message = ""; image = nil }
+    func reset() { visible = false; loading = false; big = false; url = ""; message = ""; image = nil }
 }
 
 final class DSSiteSnapper: NSObject, WKNavigationDelegate {
@@ -44,7 +45,7 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
     func load(_ url: URL) {
         if let w = DSSiteSnapper.keyWindow() { w.insertSubview(web, at: 0) }
         web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 18) { [weak self] in self?.snap(timedOut: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.snap(timedOut: true) }
     }
 
     func cancel() {
@@ -53,17 +54,25 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
         if DSSiteSnapper.current === self { DSSiteSnapper.current = nil }
     }
 
+    private func expandToFullPage() {
+        if finished { return }
+        let h = web.scrollView.contentSize.height
+        let fullH = min(max(h, 700), 4000)
+        web.frame = CGRect(x: 0, y: 0, width: 390, height: fullH)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.snap(timedOut: false) }
+    }
+
     private func snap(timedOut: Bool) {
         if finished { return }
         if timedOut && !loaded {
             cancel()
-            onDone(nil, "Zaman aşımı (18 sn): sayfa yüklenemedi")
+            onDone(nil, "Zaman aşımı (20 sn): sayfa yüklenemedi")
             return
         }
         finished = true
         let cfg = WKSnapshotConfiguration()
-        cfg.rect = CGRect(x: 0, y: 0, width: 390, height: 300)
-        cfg.snapshotWidth = 780
+        cfg.rect = web.bounds
+        cfg.snapshotWidth = 600
         web.takeSnapshot(with: cfg) { [weak self] img, err in
             guard let self = self else { return }
             let finalURL = self.web.url?.absoluteString ?? ""
@@ -83,7 +92,7 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.snap(timedOut: false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.expandToFullPage() }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
@@ -105,11 +114,11 @@ enum DSSitePreview {
             let st = DSSitePreviewStore.shared
             DSSiteSnapper.current?.cancel()
             guard let p = pick, let url = URL(string: p.link) else {
-                st.visible = true; st.loading = false; st.url = ""; st.image = nil
+                st.visible = true; st.loading = false; st.big = false; st.url = ""; st.image = nil
                 st.message = "Önizlenecek web sitesi yok (açık web portu bulunamadı)"
                 return
             }
-            st.visible = true; st.loading = true; st.url = p.link; st.image = nil; st.message = "Yükleniyor..."
+            st.visible = true; st.loading = true; st.big = false; st.url = p.link; st.image = nil; st.message = "Yükleniyor..."
             let snap = DSSiteSnapper { img, info in
                 st.loading = false
                 st.image = img
@@ -131,17 +140,33 @@ struct DSSitePreviewCard: View {
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundColor(Color(red: 1, green: 0.15, blue: 0.15))
                     Spacer()
+                    if s.image != nil {
+                        Button(s.big ? "Küçült" : "Büyüt") { s.big.toggle() }.font(.caption)
+                            .padding(.trailing, 10)
+                    }
                     Button("Kapat") { s.reset() }.font(.caption)
                 }
                 if !s.url.isEmpty {
                     Text(s.url).font(.system(size: 10, design: .monospaced)).foregroundColor(.gray).lineLimit(1)
                 }
                 if let img = s.image {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity)
+                    if s.big {
+                        ScrollView(.vertical) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity)
+                        }
+                        .frame(height: 520)
                         .cornerRadius(6)
+                    } else {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity, minHeight: 160, maxHeight: 160, alignment: .top)
+                            .clipped()
+                            .cornerRadius(6)
+                    }
                     if !s.message.isEmpty {
                         Text("Son adres: \(s.message)")
                             .font(.system(size: 10, design: .monospaced)).foregroundColor(.gray).lineLimit(2)
