@@ -85,6 +85,9 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var minRSSI: Double = -100
     @Published var siralama: BTSiralama = .sinyal
 
+    // Detayı açık cihaz listeden silinmez
+    var acikDetayID: UUID?
+
     private var manager: CBCentralManager!
     private var tablo: [UUID: BTCihaz] = [:]
     private var peripheralTablo: [UUID: CBPeripheral] = [:]
@@ -213,11 +216,16 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         return s
     }
 
+    func cihazBul(_ id: UUID) -> BTCihaz? {
+        tablo[id]
+    }
+
     func listeyiTemizle() {
         tablo.removeAll()
         peripheralTablo.removeAll()
         rssiGecmisiTablo.removeAll()
         cihazlar = []
+        if taramaAcik { taramaBaslangic = Date() }
         olayEkle("Liste temizlendi")
     }
 
@@ -264,6 +272,10 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             baglantiDurumu = "veri yok (cihaz bulunamadı, tekrar tara)"
             return
         }
+        if let eski = baglananPeripheral, eski.identifier != p.identifier {
+            manager.cancelPeripheralConnection(eski)
+        }
+        zamanAsimi?.cancel()
         hedefCihazID = cihaz.id
         denemeSayisi = 0
         sonDenemeZamani = Date.distantPast
@@ -271,6 +283,12 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         baglananPeripheral = p
         servisler = []
         baglantiRSSI = nil
+        if p.state == .connected {
+            baglantiDurumu = "Bağlandı, servisler aranıyor"
+            p.discoverServices(nil)
+            p.readRSSI()
+            return
+        }
         baglantiDurumu = "Bağlanıyor"
         olayEkle("Bağlanılıyor: \(cihaz.ad ?? "Adsız cihaz")")
         baglantiBaslat(p)
@@ -281,6 +299,10 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         denemeSayisi = 0
         zamanAsimi?.cancel()
         guard let p = baglananPeripheral else { return }
+        baglananPeripheral = nil
+        servisler = []
+        baglantiRSSI = nil
+        baglantiDurumu = "Bağlantı kesildi"
         manager.cancelPeripheralConnection(p)
     }
 
@@ -320,6 +342,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         DispatchQueue.main.asyncAfter(deadline: .now() + bekle) { [weak self] in
             guard let self = self,
                   self.hedefCihazID == p.identifier,
+                  p.state != .connected,
                   self.manager.state == .poweredOn else { return }
             p.delegate = self
             self.baglantiBaslat(p)
@@ -355,6 +378,10 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         return (si, ki)
     }
 
+    private func guncelMi(_ p: CBPeripheral) -> Bool {
+        baglananPeripheral?.identifier == p.identifier
+    }
+
     // MARK: - Central delegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -376,10 +403,23 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         let simdi = Date()
         let id = peripheral.identifier
         let eski = tablo[id]
-        let baglanabilir = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
+
+        // Paketler parça parça gelir, önceki alanlar korunur
+        var birlesik: [String: Any] = eski?.advertisementData ?? [:]
+        for (anahtar, deger) in advertisementData {
+            if anahtar == CBAdvertisementDataServiceDataKey,
+               let yeniVeri = deger as? [CBUUID: Data],
+               let eskiVeri = birlesik[anahtar] as? [CBUUID: Data] {
+                birlesik[anahtar] = eskiVeri.merging(yeniVeri) { _, y in y }
+            } else {
+                birlesik[anahtar] = deger
+            }
+        }
+
+        let baglanabilir = (birlesik[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
         let ad = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? eski?.ad
-        let kod = BTTarayici.ureticiKoduOku(advertisementData)
-        let tx = (advertisementData[CBAdvertisementDataTxPowerLevelKey] as? NSNumber)?.intValue
+        let kod = BTTarayici.ureticiKoduOku(birlesik)
+        let tx = (birlesik[CBAdvertisementDataTxPowerLevelKey] as? NSNumber)?.intValue
 
         var yumusak = Double(r)
         if let e = eski, simdi.timeIntervalSince(e.sonGorulme) < 30 {
@@ -393,7 +433,10 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             rssiGecmisiTablo[id] = g
         }
 
-        let uyari = BTTarayici.izleyiciKontrol(ureticiKodu: kod, reklam: advertisementData)
+        let paketUyarisi = BTTarayici.izleyiciKontrol(
+            ureticiKodu: BTTarayici.ureticiKoduOku(advertisementData),
+            reklam: advertisementData)
+        let uyari = paketUyarisi ?? eski?.izleyiciUyarisi
         let yeni = BTCihaz(id: id,
                            ad: ad,
                            rssi: r,
@@ -404,9 +447,9 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                            baglanabilir: baglanabilir,
                            ureticiKodu: kod,
                            txGucu: tx,
-                           advertisementData: advertisementData,
+                           advertisementData: birlesik,
                            izleyiciUyarisi: uyari,
-                           servisTurleri: BTTarayici.servisTurleriOku(advertisementData))
+                           servisTurleri: BTTarayici.servisTurleriOku(birlesik))
         tablo[id] = yeni
         peripheralTablo[id] = peripheral
 
@@ -416,6 +459,10 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard hedefCihazID == peripheral.identifier else {
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
         zamanAsimi?.cancel()
         denemeSayisi = 0
         baglananPeripheral = peripheral
@@ -426,10 +473,12 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard guncelMi(peripheral) else { return }
         yenidenDene(peripheral, sebep: "Bağlanamadı: \(error?.localizedDescription ?? "bilinmeyen hata")")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard guncelMi(peripheral) else { return }
         servisler = []
         baglantiRSSI = nil
         yenidenDene(peripheral, sebep: error != nil ? "Bağlantı koptu" : "Bağlantı kesildi")
@@ -438,10 +487,12 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     // MARK: - Peripheral delegate
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard guncelMi(peripheral) else { return }
         if error == nil { baglantiRSSI = RSSI.intValue }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard guncelMi(peripheral) else { return }
         guard error == nil, let services = peripheral.services else {
             baglantiDurumu = "Servis okunamadı"
             return
@@ -454,6 +505,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard guncelMi(peripheral) else { return }
         guard error == nil, let chars = service.characteristics else {
             baglantiDurumu = "Karakteristik okunamadı (\(service.uuid.uuidString))"
             return
@@ -484,7 +536,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard let idx = indeksler(characteristic) else { return }
+        guard guncelMi(peripheral), let idx = indeksler(characteristic) else { return }
         let si = idx.0
         let ki = idx.1
         if let error = error {
@@ -502,7 +554,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard let idx = indeksler(characteristic) else { return }
+        guard guncelMi(peripheral), let idx = indeksler(characteristic) else { return }
         if let error = error {
             servisler[idx.0].karakteristikler[idx.1].durum = BTTarayici.hataMetni(error)
             servisler[idx.0].karakteristikler[idx.1].dinleniyor = false
@@ -800,7 +852,8 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
         let bagliID = baglananPeripheral?.identifier
         let eskiler = tablo.filter { (id, c) in
-            !favoriler.contains(id) && id != bagliID && simdi.timeIntervalSince(c.sonGorulme) > 300
+            !favoriler.contains(id) && id != bagliID && id != acikDetayID
+                && simdi.timeIntervalSince(c.sonGorulme) > 300
         }.map { $0.key }
         for id in eskiler {
             tablo[id] = nil
