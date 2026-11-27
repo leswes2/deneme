@@ -23,6 +23,9 @@ struct BLEView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                    Text(tarayici.ureticiListeDurumu)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
                 Section("Cihazlar (\(tarayici.cihazlar.count))") {
                     if tarayici.cihazlar.isEmpty {
@@ -32,10 +35,10 @@ struct BLEView: View {
                     ForEach(tarayici.cihazlar) { c in
                         if c.baglanabilir {
                             NavigationLink(destination: BTDetayView(cihaz: c, tarayici: tarayici)) {
-                                BTSatir(c: c)
+                                BTSatir(c: c, uretici: tarayici.ureticiMetni(c))
                             }
                         } else {
-                            BTSatir(c: c)
+                            BTSatir(c: c, uretici: tarayici.ureticiMetni(c))
                         }
                     }
                 }
@@ -52,6 +55,7 @@ struct BLEView: View {
 
 private struct BTSatir: View {
     let c: BTCihaz
+    let uretici: String
 
     private var uzaklikMetni: String {
         guard let m = yaklasikUzaklik(rssi: c.rssi) else { return "veri yok" }
@@ -79,6 +83,10 @@ private struct BTSatir: View {
                         .cornerRadius(6)
                 }
             }
+            Label(uretici, systemImage: "building.2")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
             Text(c.id.uuidString)
                 .font(.caption2)
                 .foregroundColor(.secondary)
@@ -99,10 +107,19 @@ struct BTDetayView: View {
     let cihaz: BTCihaz
     @ObservedObject var tarayici: BTTarayici
 
+    private func renk(_ k: BTKarakteristik) -> Color {
+        if k.durum.hasPrefix("şifreli") { return .red }
+        if k.durum.hasPrefix("okunamadı") { return .orange }
+        return .secondary
+    }
+
     var body: some View {
         List {
             Section {
                 Text(tarayici.baglantiDurumu.isEmpty ? "veri yok" : tarayici.baglantiDurumu)
+                    .foregroundColor(.secondary)
+                Label(tarayici.ureticiMetni(cihaz), systemImage: "building.2")
+                    .font(.footnote)
                     .foregroundColor(.secondary)
             }
             if tarayici.servisler.isEmpty {
@@ -122,17 +139,13 @@ struct BTDetayView: View {
                             Text(k.id.uuidString)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
-                            if !k.okunabilir {
-                                Text("okunamıyor")
-                                    .font(.footnote)
-                                    .foregroundColor(.orange)
-                            } else if let deger = k.deger {
+                            if let deger = k.deger {
                                 Text(deger)
                                     .font(.footnote)
                             } else {
                                 Text(k.durum.isEmpty ? "veri yok" : k.durum)
                                     .font(.footnote)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(renk(k))
                             }
                         }
                         .padding(.vertical, 2)
