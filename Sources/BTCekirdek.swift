@@ -8,6 +8,7 @@ struct BTCihaz: Identifiable {
     var rssi: Int
     var sonGorulme: Date
     var baglanabilir: Bool
+    var ureticiKodu: UInt16?
     var advertisementData: [String: Any]
 }
 
@@ -32,14 +33,26 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var baglantiDurumu: String = ""
     @Published var servisler: [BTServis] = []
 
+    @Published var ureticiAdlari: [UInt16: String] = [:]
+    @Published var ureticiListeDurumu: String = "Üretici listesi yükleniyor"
+
     private var manager: CBCentralManager!
     private var tablo: [UUID: BTCihaz] = [:]
     private var peripheralTablo: [UUID: CBPeripheral] = [:]
 
+    private var hedefCihazID: UUID?
+    private var denemeSayisi = 0
+    private let maksDeneme = 3
+
+    private let ureticiListeURL = "https://bitbucket.org/bluetooth-SIG/public/raw/main/assigned_numbers/company_identifiers/company_identifiers.yaml"
+
     override init() {
         super.init()
         manager = CBCentralManager(delegate: self, queue: nil)
+        ureticiListesiniYukle()
     }
+
+    // MARK: - Tarama
 
     func taramayaBasla() {
         guard manager.state == .poweredOn else {
@@ -60,11 +73,16 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         durum = "Durduruldu"
     }
 
+    // MARK: - Bağlantı
+
     func baglan(_ cihaz: BTCihaz) {
         guard let p = peripheralTablo[cihaz.id] else {
             baglantiDurumu = "cihaz bulunamadı, tekrar tara"
             return
         }
+        if taramaAcik { taramayiDurdur() }
+        hedefCihazID = cihaz.id
+        denemeSayisi = 0
         p.delegate = self
         baglananPeripheral = p
         servisler = []
@@ -73,14 +91,47 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func baglantiyiKes() {
+        hedefCihazID = nil
+        denemeSayisi = 0
         guard let p = baglananPeripheral else { return }
         manager.cancelPeripheralConnection(p)
     }
+
+    private func yenidenDene(_ p: CBPeripheral, sebep: String) {
+        guard hedefCihazID == p.identifier else {
+            baglantiDurumu = sebep
+            baglananPeripheral = nil
+            return
+        }
+        guard denemeSayisi < maksDeneme else {
+            baglantiDurumu = "\(sebep) (\(maksDeneme) deneme başarısız)"
+            hedefCihazID = nil
+            baglananPeripheral = nil
+            return
+        }
+        denemeSayisi += 1
+        baglantiDurumu = "\(sebep), yeniden bağlanılıyor (\(denemeSayisi)/\(maksDeneme))"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self = self,
+                  self.hedefCihazID == p.identifier,
+                  self.manager.state == .poweredOn else { return }
+            p.delegate = self
+            self.manager.connect(p, options: nil)
+        }
+    }
+
+    // MARK: - Central delegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         durum = bluetoothDurumMetni(central.state)
         if central.state != .poweredOn {
             taramaAcik = false
+            if baglananPeripheral != nil {
+                baglantiDurumu = "Bağlantı kesildi: \(bluetoothDurumMetni(central.state))"
+                baglananPeripheral = nil
+                servisler = []
+                hedefCihazID = nil
+            }
         }
     }
 
@@ -88,26 +139,40 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         let id = peripheral.identifier
         let baglanabilir = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
         let ad = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        let yeni = BTCihaz(id: id, ad: ad, rssi: RSSI.intValue, sonGorulme: Date(), baglanabilir: baglanabilir, advertisementData: advertisementData)
+        let yeni = BTCihaz(id: id,
+                           ad: ad,
+                           rssi: RSSI.intValue,
+                           sonGorulme: Date(),
+                           baglanabilir: baglanabilir,
+                           ureticiKodu: BTTarayici.ureticiKoduOku(advertisementData),
+                           advertisementData: advertisementData)
         tablo[id] = yeni
         peripheralTablo[id] = peripheral
         cihazlar = Array(tablo.values).sorted { $0.rssi > $1.rssi }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        denemeSayisi = 0
+        baglananPeripheral = peripheral
         baglantiDurumu = "Bağlandı, servisler aranıyor"
         peripheral.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        baglantiDurumu = "Bağlanamadı: \(error?.localizedDescription ?? "bilinmeyen hata")"
+        yenidenDene(peripheral, sebep: "Bağlanamadı: \(error?.localizedDescription ?? "bilinmeyen hata")")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        baglantiDurumu = "Bağlantı kesildi"
-        baglananPeripheral = nil
         servisler = []
+        if error != nil {
+            yenidenDene(peripheral, sebep: "Bağlantı koptu")
+        } else {
+            baglantiDurumu = "Bağlantı kesildi"
+            baglananPeripheral = nil
+        }
     }
+
+    // MARK: - Peripheral delegate
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, let services = peripheral.services else {
@@ -115,21 +180,23 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             return
         }
         servisler = services.map { BTServis(id: $0.uuid, karakteristikler: []) }
-        if services.isEmpty {
-            baglantiDurumu = "Servis yok"
-        } else {
-            baglantiDurumu = "Bağlandı"
-        }
+        baglantiDurumu = services.isEmpty ? "Servis yok" : "Bağlandı"
         for s in services {
             peripheral.discoverCharacteristics(nil, for: s)
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard error == nil, let chars = service.characteristics else { return }
+        guard error == nil, let chars = service.characteristics else {
+            baglantiDurumu = "Karakteristik okunamadı (\(service.uuid.uuidString))"
+            return
+        }
         let yeni = chars.map { c -> BTKarakteristik in
             let okunabilir = c.properties.contains(.read)
-            return BTKarakteristik(id: c.uuid, deger: nil, durum: okunabilir ? "" : "okunamıyor", okunabilir: okunabilir)
+            return BTKarakteristik(id: c.uuid,
+                                   deger: nil,
+                                   durum: okunabilir ? "okunuyor" : "okunamaz (okuma özelliği yok)",
+                                   okunabilir: okunabilir)
         }
         if let idx = servisler.firstIndex(where: { $0.id == service.uuid }) {
             servisler[idx].karakteristikler = yeni
@@ -144,13 +211,13 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
               let sIdx = servisler.firstIndex(where: { $0.id == service.uuid }),
               let cIdx = servisler[sIdx].karakteristikler.firstIndex(where: { $0.id == characteristic.uuid }) else { return }
 
-        if error != nil {
-            servisler[sIdx].karakteristikler[cIdx].durum = "okunamadı/şifreli"
+        if let error = error {
+            servisler[sIdx].karakteristikler[cIdx].durum = BTTarayici.hataMetni(error)
             servisler[sIdx].karakteristikler[cIdx].deger = nil
             return
         }
         guard let data = characteristic.value, !data.isEmpty else {
-            servisler[sIdx].karakteristikler[cIdx].durum = "veri yok"
+            servisler[sIdx].karakteristikler[cIdx].durum = "veri yok (boş değer)"
             return
         }
         if let text = String(data: data, encoding: .utf8), text.rangeOfCharacter(from: .controlCharacters) == nil {
@@ -159,6 +226,99 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             servisler[sIdx].karakteristikler[cIdx].deger = data.map { String(format: "%02X", $0) }.joined(separator: " ")
         }
         servisler[sIdx].karakteristikler[cIdx].durum = "ok"
+    }
+
+    // MARK: - Üretici (Company ID)
+
+    func ureticiMetni(_ c: BTCihaz) -> String {
+        guard let kod = c.ureticiKodu else { return "veri yok (reklamda üretici verisi yok)" }
+        let hex = String(format: "0x%04X", kod)
+        if let ad = ureticiAdlari[kod] { return "\(ad) (\(hex))" }
+        if ureticiAdlari.isEmpty { return "\(hex) – veri yok (liste yüklenmedi)" }
+        return "\(hex) – listede yok"
+    }
+
+    static func ureticiKoduOku(_ reklam: [String: Any]) -> UInt16? {
+        guard let d = reklam[CBAdvertisementDataManufacturerDataKey] as? Data, d.count >= 2 else { return nil }
+        let b = [UInt8](d.prefix(2))
+        return UInt16(b[0]) | (UInt16(b[1]) << 8)
+    }
+
+    private func ureticiListesiniYukle() {
+        let klasor = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let dosya = klasor?.appendingPathComponent("company_identifiers.yaml")
+
+        if let dosya = dosya,
+           let d = try? Data(contentsOf: dosya),
+           let s = String(data: d, encoding: .utf8) {
+            let t = BTTarayici.yamlAyristir(s)
+            if !t.isEmpty {
+                ureticiAdlari = t
+                ureticiListeDurumu = "Üretici listesi: \(t.count) kayıt (önbellek)"
+            }
+        }
+
+        guard let url = URL(string: ureticiListeURL) else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+            let kod = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let metin = data.flatMap { String(data: $0, encoding: .utf8) }
+            let tablo = (kod == 200 && metin != nil) ? BTTarayici.yamlAyristir(metin!) : [:]
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if tablo.isEmpty {
+                    if self.ureticiAdlari.isEmpty {
+                        self.ureticiListeDurumu = kod == 0
+                            ? "veri yok (liste indirilemedi)"
+                            : "veri yok (liste çözümlenemedi, HTTP \(kod))"
+                    }
+                    return
+                }
+                self.ureticiAdlari = tablo
+                self.ureticiListeDurumu = "Üretici listesi: \(tablo.count) kayıt"
+                if let dosya = dosya, let data = data {
+                    try? data.write(to: dosya)
+                }
+            }
+        }.resume()
+    }
+
+    static func yamlAyristir(_ metin: String) -> [UInt16: String] {
+        var sonuc: [UInt16: String] = [:]
+        var bekleyen: UInt16?
+        for hamSatir in metin.components(separatedBy: .newlines) {
+            let satir = hamSatir.trimmingCharacters(in: .whitespaces)
+            if satir.hasPrefix("- value:") || satir.hasPrefix("value:") {
+                let ham = (satir.components(separatedBy: "value:").last ?? "").trimmingCharacters(in: .whitespaces)
+                let hex = ham.lowercased().hasPrefix("0x") ? String(ham.dropFirst(2)) : ham
+                bekleyen = UInt16(hex, radix: 16)
+            } else if satir.hasPrefix("name:"), let v = bekleyen {
+                var ad = String(satir.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                if ad.count >= 2, let ilk = ad.first, (ilk == "'" || ilk == "\""), ad.last == ilk {
+                    ad = String(ad.dropFirst().dropLast())
+                }
+                ad = ad.replacingOccurrences(of: "''", with: "'")
+                sonuc[v] = ad
+                bekleyen = nil
+            }
+        }
+        return sonuc
+    }
+
+    // MARK: - Yardımcılar
+
+    static func hataMetni(_ error: Error) -> String {
+        if let e = error as? CBATTError {
+            switch e.code {
+            case .insufficientAuthentication, .insufficientEncryption,
+                 .insufficientEncryptionKeySize, .insufficientAuthorization:
+                return "şifreli (eşleştirme gerekli)"
+            case .readNotPermitted:
+                return "okunamadı (izin yok)"
+            default:
+                return "okunamadı (ATT hata \(e.code.rawValue))"
+            }
+        }
+        return "okunamadı (\(error.localizedDescription))"
     }
 
     private func bluetoothDurumMetni(_ s: CBManagerState) -> String {
