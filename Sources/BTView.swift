@@ -26,7 +26,7 @@ struct BLEView: View {
     @State private var filtreAcik = false
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             List {
                 Section {
                     Picker("Bölüm", selection: $sekme) {
@@ -47,6 +47,13 @@ struct BLEView: View {
             .listStyle(.insetGrouped)
             .searchable(text: $tarayici.aramaMetni, prompt: "Ad, üretici, UUID ara")
             .navigationTitle("BLE")
+            .navigationDestination(for: UUID.self) { id in
+                if let c = tarayici.cihazBul(id) {
+                    BTDetayView(cihaz: c, tarayici: tarayici)
+                } else {
+                    Text("veri yok (cihaz listede yok)")
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
@@ -77,8 +84,7 @@ struct BLEView: View {
                 Button("Tamam", role: .cancel) {}
             }
         }
-        .navigationViewStyle(.stack)
-        .onChange(of: active) { yeni in
+        .onChange(of: active) { _, yeni in
             if !yeni && tarayici.taramaAcik { tarayici.taramayiDurdur() }
         }
     }
@@ -136,11 +142,7 @@ struct BLEView: View {
                     .foregroundColor(.secondary)
             }
             ForEach(liste) { c in
-                if c.baglanabilir {
-                    NavigationLink(destination: BTDetayView(cihaz: c, tarayici: tarayici)) {
-                        BTSatir(c: c, uretici: tarayici.ureticiMetni(c), tarayici: tarayici)
-                    }
-                } else {
+                NavigationLink(value: c.id) {
                     BTSatir(c: c, uretici: tarayici.ureticiMetni(c), tarayici: tarayici)
                 }
             }
@@ -224,6 +226,7 @@ private struct BTSatir: View {
     }
 
     var body: some View {
+        let etiketler = BTCozumleyici.etiketler(c.advertisementData)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(c.ad ?? "Adsız cihaz")
@@ -235,7 +238,7 @@ private struct BTSatir: View {
                     Image(systemName: tarayici.favoriler.contains(c.id) ? "star.fill" : "star")
                         .foregroundColor(.yellow)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 if c.baglanabilir {
                     Text("Bağlanabilir")
                         .font(.caption2)
@@ -253,6 +256,11 @@ private struct BTSatir: View {
                 Label(uyari, systemImage: "exclamationmark.triangle")
                     .font(.caption2)
                     .foregroundColor(.red)
+            }
+            if !etiketler.isEmpty {
+                Label(etiketler.joined(separator: ", "), systemImage: "tag")
+                    .font(.caption2)
+                    .foregroundColor(.blue)
             }
             if !c.servisTurleri.isEmpty {
                 Text("Tip: " + c.servisTurleri.joined(separator: ", "))
@@ -345,13 +353,18 @@ struct BTDetayView: View {
         .font(.footnote)
     }
 
+    private func baglantiMetni(_ c: BTCihaz) -> String {
+        if !c.baglanabilir { return "veri yok (cihaz bağlantı kabul etmiyor)" }
+        return tarayici.baglantiDurumu.isEmpty ? "veri yok (bağlantı başlamadı)" : tarayici.baglantiDurumu
+    }
+
     var body: some View {
         let c = guncel
         let gecmis = tarayici.rssiGecmisiAl(c.id).map { $0.1 }
         List {
             Section("Bağlantı") {
                 HStack {
-                    Text(tarayici.baglantiDurumu.isEmpty ? "veri yok (bağlantı başlamadı)" : tarayici.baglantiDurumu)
+                    Text(baglantiMetni(c))
                         .foregroundColor(.secondary)
                     Spacer()
                     Button {
@@ -360,9 +373,9 @@ struct BTDetayView: View {
                         Image(systemName: tarayici.favoriler.contains(c.id) ? "star.fill" : "star")
                             .foregroundColor(.yellow)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                 }
-                if let r = tarayici.baglantiRSSI {
+                if c.baglanabilir, let r = tarayici.baglantiRSSI {
                     bilgi("Anlık RSSI (bağlıyken)", "\(r) dBm")
                 }
             }
@@ -384,6 +397,7 @@ struct BTDetayView: View {
                         .foregroundColor(.red)
                 }
             }
+            BTCozumBolumu(reklam: c.advertisementData)
             Section("Ham reklam verisi") {
                 ForEach(Array(tarayici.reklamSatirlari(c).enumerated()), id: \.offset) { _, satir in
                     VStack(alignment: .leading, spacing: 2) {
@@ -404,72 +418,91 @@ struct BTDetayView: View {
                     bilgi("En düşük / en yüksek", "\(mn) / \(mx) dBm")
                 }
             }
-            if tarayici.servisler.isEmpty {
-                Section("Servisler") {
-                    Text("veri yok (servis henüz okunmadı veya cihaz servis vermedi)")
-                        .foregroundColor(.secondary)
-                }
-            }
-            ForEach(tarayici.servisler) { s in
-                Section(header: Text("\(s.ad) · \(s.id.uuidString)")) {
-                    if s.karakteristikler.isEmpty {
-                        Text("veri yok (karakteristik aranıyor veya yok)")
-                            .foregroundColor(.secondary)
-                    }
-                    ForEach(s.karakteristikler) { k in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(k.ad)
-                                .font(.footnote.weight(.semibold))
-                            Text(k.id.uuidString)
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                            Text("Özellikler: \(k.ozellikler)")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                            if let deger = k.deger {
-                                Text(deger)
-                                    .font(.footnote)
-                                if let g = k.guncelleme {
-                                    Text(g, style: .time)
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                            } else {
-                                Text(k.durum.isEmpty ? "veri yok" : k.durum)
-                                    .font(.footnote)
-                                    .foregroundColor(renk(k))
-                            }
-                            if k.bildirimli {
-                                Button(k.dinleniyor ? "Dinlemeyi durdur" : "Dinle") {
-                                    tarayici.dinlemeDegistir(servis: s.id, karakteristik: k.id)
-                                }
-                                .font(.caption)
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                        .contextMenu {
-                            if let d = k.deger {
-                                Button("Değeri kopyala") { UIPasteboard.general.string = d }
-                            }
-                            Button("UUID kopyala") { UIPasteboard.general.string = k.id.uuidString }
-                        }
-                    }
-                }
+            if c.baglanabilir {
+                servisBolumleri
             }
         }
         .navigationTitle(c.ad ?? "Cihaz")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Menu {
-                    Button("Değerleri yenile") { tarayici.degerleriYenile() }
-                    Button("Yeniden bağlan") { tarayici.baglan(c) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                if c.baglanabilir {
+                    Menu {
+                        Button("Değerleri yenile") { tarayici.degerleriYenile() }
+                        Button("Yeniden bağlan") { tarayici.baglan(c) }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
                 }
             }
         }
-        .onAppear { tarayici.baglan(cihaz) }
-        .onDisappear { tarayici.baglantiyiKes() }
+        .onAppear {
+            tarayici.acikDetayID = cihaz.id
+            if guncel.baglanabilir { tarayici.baglan(guncel) }
+        }
+        .onDisappear {
+            tarayici.acikDetayID = nil
+            tarayici.baglantiyiKes()
+        }
+    }
+
+    @ViewBuilder
+    private var servisBolumleri: some View {
+        if tarayici.servisler.isEmpty {
+            Section("Servisler") {
+                Text("veri yok (servis henüz okunmadı veya cihaz servis vermedi)")
+                    .foregroundColor(.secondary)
+            }
+        }
+        ForEach(tarayici.servisler) { s in
+            Section(header: Text("\(s.ad) · \(s.id.uuidString)")) {
+                if s.karakteristikler.isEmpty {
+                    Text("veri yok (karakteristik aranıyor veya yok)")
+                        .foregroundColor(.secondary)
+                }
+                ForEach(s.karakteristikler) { k in
+                    karakteristikSatiri(s.id, k)
+                }
+            }
+        }
+    }
+
+    private func karakteristikSatiri(_ servisID: BTServis.ID, _ k: BTKarakteristik) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(k.ad)
+                .font(.footnote.weight(.semibold))
+            Text(k.id.uuidString)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Text("Özellikler: \(k.ozellikler)")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            if let deger = k.deger {
+                Text(deger)
+                    .font(.footnote)
+                if let g = k.guncelleme {
+                    Text(g, style: .time)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            } else {
+                Text(k.durum.isEmpty ? "veri yok" : k.durum)
+                    .font(.footnote)
+                    .foregroundColor(renk(k))
+            }
+            if k.bildirimli {
+                Button(k.dinleniyor ? "Dinlemeyi durdur" : "Dinle") {
+                    tarayici.dinlemeDegistir(servis: servisID, karakteristik: k.id)
+                }
+                .font(.caption)
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(.vertical, 2)
+        .contextMenu {
+            if let d = k.deger {
+                Button("Değeri kopyala") { UIPasteboard.general.string = d }
+            }
+            Button("UUID kopyala") { UIPasteboard.general.string = k.id.uuidString }
+        }
     }
 }
