@@ -1,6 +1,7 @@
 // Sources/BTCekirdek.swift
 import Foundation
 import CoreBluetooth
+import UserNotifications
 
 struct BTCihaz: Identifiable {
     let id: UUID
@@ -10,6 +11,9 @@ struct BTCihaz: Identifiable {
     var baglanabilir: Bool
     var ureticiKodu: UInt16?
     var advertisementData: [String: Any]
+    var ilkGorulme: Date
+    var izleyiciUyarisi: String?
+    var servisTurleri: [String]
 }
 
 struct BTKarakteristik: Identifiable {
@@ -36,9 +40,14 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var ureticiAdlari: [UInt16: String] = [:]
     @Published var ureticiListeDurumu: String = "Üretici listesi yükleniyor"
 
+    @Published var favoriler: Set<UUID> = []
+    @Published var rssiGecmisi: [UUID: [(Date, Int)]] = [:]
+
     private var manager: CBCentralManager!
     private var tablo: [UUID: BTCihaz] = [:]
     private var peripheralTablo: [UUID: CBPeripheral] = [:]
+    private var kayipBildirildi: [UUID: Bool] = [:]
+    private var favoriKontrolTimer: Timer?
 
     private var hedefCihazID: UUID?
     private var denemeSayisi = 0
@@ -46,10 +55,28 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     private let ureticiListeURL = "https://bitbucket.org/bluetooth-SIG/public/raw/main/assigned_numbers/company_identifiers/company_identifiers.yaml"
 
+    private static let bilinenServisler: [String: String] = [
+        "1800": "Genel Erişim", "1801": "Genel Öznitelik", "1802": "Acil Uyarı",
+        "1803": "Bağlantı Kaybı", "1804": "Verici Gücü", "1805": "Güncel Zaman",
+        "180A": "Cihaz Bilgisi", "180D": "Kalp Atışı", "180F": "Pil Servisi",
+        "1812": "HID", "1814": "Koşu Hızı/Kadansı", "1816": "Bisiklet Hızı/Kadansı",
+        "181A": "Çevresel Sensör", "181D": "Tartı", "1822": "Nabız Oksimetre"
+    ]
+
     override init() {
         super.init()
         manager = CBCentralManager(delegate: self, queue: nil)
+        if let kayitli = UserDefaults.standard.array(forKey: "favoriCihazlar") as? [String] {
+            favoriler = Set(kayitli.compactMap { UUID(uuidString: $0) })
+        }
         ureticiListesiniYukle()
+        favoriKontrolTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            self?.favoriDurumKontrolEt()
+        }
+    }
+
+    deinit {
+        favoriKontrolTimer?.invalidate()
     }
 
     // MARK: - Tarama
@@ -80,7 +107,6 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             baglantiDurumu = "cihaz bulunamadı, tekrar tara"
             return
         }
-        if taramaAcik { taramayiDurdur() }
         hedefCihazID = cihaz.id
         denemeSayisi = 0
         p.delegate = self
@@ -139,13 +165,24 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         let id = peripheral.identifier
         let baglanabilir = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
         let ad = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        let kod = BTTarayici.ureticiKoduOku(advertisementData)
+        let ilkGorulme = tablo[id]?.ilkGorulme ?? Date()
+
+        var gecmis = rssiGecmisi[id] ?? []
+        gecmis.append((Date(), RSSI.intValue))
+        if gecmis.count > 20 { gecmis.removeFirst(gecmis.count - 20) }
+        rssiGecmisi[id] = gecmis
+
         let yeni = BTCihaz(id: id,
                            ad: ad,
                            rssi: RSSI.intValue,
                            sonGorulme: Date(),
                            baglanabilir: baglanabilir,
-                           ureticiKodu: BTTarayici.ureticiKoduOku(advertisementData),
-                           advertisementData: advertisementData)
+                           ureticiKodu: kod,
+                           advertisementData: advertisementData,
+                           ilkGorulme: ilkGorulme,
+                           izleyiciUyarisi: BTTarayici.izleyiciKontrol(ureticiKodu: kod, reklam: advertisementData),
+                           servisTurleri: BTTarayici.servisTurleriOku(advertisementData))
         tablo[id] = yeni
         peripheralTablo[id] = peripheral
         cihazlar = Array(tablo.values).sorted { $0.rssi > $1.rssi }
@@ -302,6 +339,88 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             }
         }
         return sonuc
+    }
+
+    // MARK: - İzleyici / Servis tipi
+
+    static func izleyiciKontrol(ureticiKodu: UInt16?, reklam: [String: Any]) -> String? {
+        if ureticiKodu == 0x004C,
+           let d = reklam[CBAdvertisementDataManufacturerDataKey] as? Data,
+           d.count > 2, d[2] == 0x12 {
+            return "Olası izleyici (Apple Find My türünde veri, kesin değil)"
+        }
+        if let uuids = reklam[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID],
+           uuids.contains(where: { $0.uuidString.uppercased() == "FEED" }) {
+            return "Olası izleyici (Tile benzeri servis UUID'si, kesin değil)"
+        }
+        return nil
+    }
+
+    static func servisTurleriOku(_ reklam: [String: Any]) -> [String] {
+        guard let uuids = reklam[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] else { return [] }
+        return uuids.compactMap { bilinenServisler[$0.uuidString.uppercased()] }
+    }
+
+    // MARK: - Favoriler / Bildirim
+
+    func favoriyeEkleCikar(_ id: UUID) {
+        if favoriler.contains(id) {
+            favoriler.remove(id)
+            kayipBildirildi[id] = nil
+        } else {
+            favoriler.insert(id)
+            kayipBildirildi[id] = false
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+        UserDefaults.standard.set(favoriler.map { $0.uuidString }, forKey: "favoriCihazlar")
+    }
+
+    private func favoriDurumKontrolEt() {
+        let simdi = Date()
+        for id in favoriler {
+            let kayit = tablo[id]
+            let gorulduMu = kayit != nil && simdi.timeIntervalSince(kayit!.sonGorulme) < 60
+            let kayipMiydi = kayipBildirildi[id] ?? false
+            if !gorulduMu && !kayipMiydi {
+                kayipBildirildi[id] = true
+                bildirimGonder(baslik: "Cihaz görünmüyor", govde: (kayit?.ad ?? "Favori cihaz") + " artık görünmüyor")
+            } else if gorulduMu && kayipMiydi {
+                kayipBildirildi[id] = false
+                bildirimGonder(baslik: "Cihaz tekrar görüldü", govde: (kayit?.ad ?? "Favori cihaz") + " tekrar görünüyor")
+            }
+        }
+    }
+
+    private func bildirimGonder(baslik: String, govde: String) {
+        let icerik = UNMutableNotificationContent()
+        icerik.title = baslik
+        icerik.body = govde
+        icerik.sound = .default
+        let istek = UNNotificationRequest(identifier: UUID().uuidString, content: icerik, trigger: nil)
+        UNUserNotificationCenter.current().add(istek, withCompletionHandler: nil)
+    }
+
+    func rssiGecmisiAl(_ id: UUID) -> [(Date, Int)] {
+        rssiGecmisi[id] ?? []
+    }
+
+    // MARK: - Dışa aktarma
+
+    func csvDisaAktar() -> URL? {
+        var csv = "ID,Ad,RSSI,Uretici,Tarih\n"
+        for c in cihazlar {
+            let ad = (c.ad ?? "Adsız").replacingOccurrences(of: ",", with: " ")
+            let uretici = ureticiMetni(c).replacingOccurrences(of: ",", with: " ")
+            let tarih = ISO8601DateFormatter().string(from: c.sonGorulme)
+            csv += "\(c.id.uuidString),\(ad),\(c.rssi),\(uretici),\(tarih)\n"
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ble_tarama.csv")
+        do {
+            try csv.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Yardımcılar
