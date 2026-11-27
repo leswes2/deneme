@@ -28,7 +28,9 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
         self.onDone = onDone
         super.init()
         web.navigationDelegate = self
-        web.alpha = 0.01
+        web.alpha = 1
+        web.isOpaque = true
+        web.backgroundColor = .white
         web.isUserInteractionEnabled = false
     }
 
@@ -40,7 +42,7 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
     }
 
     func load(_ url: URL) {
-        if let w = DSSiteSnapper.keyWindow() { w.addSubview(web) }
+        if let w = DSSiteSnapper.keyWindow() { w.insertSubview(web, at: 0) }
         web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
         DispatchQueue.main.asyncAfter(deadline: .now() + 18) { [weak self] in self?.snap(timedOut: true) }
     }
@@ -60,7 +62,7 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
         }
         finished = true
         let cfg = WKSnapshotConfiguration()
-        cfg.rect = web.bounds
+        cfg.rect = CGRect(x: 0, y: 0, width: 390, height: 300)
         cfg.snapshotWidth = 780
         web.takeSnapshot(with: cfg) { [weak self] img, err in
             guard let self = self else { return }
@@ -135,7 +137,11 @@ struct DSSitePreviewCard: View {
                     Text(s.url).font(.system(size: 10, design: .monospaced)).foregroundColor(.gray).lineLimit(1)
                 }
                 if let img = s.image {
-                    Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 260).cornerRadius(6)
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity)
+                        .cornerRadius(6)
                     if !s.message.isEmpty {
                         Text("Son adres: \(s.message)")
                             .font(.system(size: 10, design: .monospaced)).foregroundColor(.gray).lineLimit(2)
