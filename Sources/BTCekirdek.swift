@@ -127,7 +127,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         "1816": "Bisiklet Hızı/Kadansı", "1818": "Bisiklet Gücü", "1819": "Konum ve Navigasyon",
         "181A": "Çevresel Sensör", "181B": "Vücut Kompozisyonu", "181D": "Tartı",
         "1820": "İnternet Protokol Desteği", "1821": "İç Mekan Konumlama",
-        "1822": "Nabız Oksimetre", "1823": "HTTP Proxy",
+        "1822": "Nabız Oksimetre", "1823": "HTTP Proxy", "1826": "Fitness Makinesi",
         "FD6F": "Maruziyet Bildirimi", "FEAA": "Eddystone", "FEED": "Tile", "FD84": "Tile"
     ]
 
@@ -208,7 +208,11 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         for c in cihazlar {
             var ad = "veri yok (reklamda üretici verisi yok)"
             if let kod = c.ureticiKodu {
-                ad = ureticiAdi(kod) ?? String(format: "0x%04X (listede yok)", kod)
+                if kod == 0x0000 {
+                    ad = "veri yok (üretici kodu güvenilmez)"
+                } else {
+                    ad = ureticiAdi(kod) ?? String(format: "0x%04X (listede yok)", kod)
+                }
             }
             sayaclar[ad, default: 0] += 1
         }
@@ -671,6 +675,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func ureticiAdi(_ kod: UInt16?) -> String? {
         guard let k = kod else { return nil }
+        if k == 0x0000 { return nil } // 0x0000 iOS'ta çoğu zaman gerçek üretici verisini yansıtmaz
         if let ad = ureticiAdlari[k] { return ad }
         if let y = BTTarayici.yerlesikUreticiler[k] { return "\(y) (yerleşik)" }
         return nil
@@ -678,6 +683,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func ureticiMetni(_ c: BTCihaz) -> String {
         guard let kod = c.ureticiKodu else { return "veri yok (reklamda üretici verisi yok)" }
+        if kod == 0x0000 { return "veri yok (üretici kodu güvenilmez)" }
         let hex = String(format: "0x%04X", kod)
         if let ad = ureticiAdi(kod) { return "\(ad) (\(hex))" }
         if ureticiAdlari.isEmpty { return "\(hex) – veri yok (liste yüklenmedi)" }
@@ -777,7 +783,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     static func servisTurleriOku(_ reklam: [String: Any]) -> [String] {
         guard let uuids = reklam[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] else { return [] }
-        return uuids.compactMap { bilinenServisler[$0.uuidString.uppercased()] }
+        return uuids.map { bilinenServisler[$0.uuidString.uppercased()] ?? $0.uuidString }
     }
 
     // MARK: - Favoriler / Bildirim / Günlük
