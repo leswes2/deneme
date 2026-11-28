@@ -228,11 +228,23 @@ private struct BTSatir: View {
     var body: some View {
         let etiketler = BTCozumleyici.etiketler(c.advertisementData)
         let ozelEtiket = tarayici.etiketler[c.id]
+        let tanidik = tarayici.tanidiklar.contains(c.id)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(tarayici.gorunenAd(c))
-                        .font(.system(size: 15, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Text(tarayici.gorunenAd(c))
+                            .font(.system(size: 15, weight: .semibold))
+                        if !tanidik {
+                            Text("Yeni")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.blue)
+                                .cornerRadius(5)
+                        }
+                    }
                     if ozelEtiket != nil, let orijinal = c.ad {
                         Text(orijinal)
                             .font(.caption2)
@@ -300,6 +312,13 @@ private struct BTSatir: View {
             Button("UUID kopyala") { UIPasteboard.general.string = c.id.uuidString }
             Button(tarayici.favoriler.contains(c.id) ? "Favoriden çıkar" : "Favoriye ekle") {
                 tarayici.favoriyeEkleCikar(c.id)
+            }
+            Button(tanidik ? "Tanıdıktan çıkar" : "Tanıdık işaretle") {
+                if tanidik {
+                    tarayici.tanidikKaldir(c.id)
+                } else {
+                    tarayici.tanidikIsaretle(c.id)
+                }
             }
         }
     }
@@ -406,6 +425,21 @@ struct BTDetayView: View {
                         tarayici.etiketAyarla(c.id, "")
                     }
                     .font(.caption)
+                }
+            }
+            Section("Tanıdık") {
+                if tarayici.tanidiklar.contains(c.id) {
+                    bilgi("Durum", "Tanıdık")
+                    Button("Tanıdıktan çıkar", role: .destructive) {
+                        tarayici.tanidikKaldir(c.id)
+                    }
+                    .font(.caption)
+                } else {
+                    bilgi("Durum", "Yeni (tanıdık değil)")
+                    Button("Tanıdık işaretle") {
+                        tarayici.tanidikIsaretle(c.id)
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
             Section("Cihaz bilgisi") {
