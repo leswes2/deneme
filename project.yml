@@ -47,3 +47,151 @@ targets:
         NSCameraUsageDescription: Karekod taramak için kamera erişimi gerekir.
         NSLocationWhenInUseUsageDescription: Bağlı Wi-Fi ağının adını okumak için konum izni gerekir.
         NSBluetoothAlwaysUsageDescription: Yakındaki Bluetooth cihazlarını listelemek ve okunabilir bilgilerini göstermek için Bluetooth izni gerekir.
+  Klavye:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: App
+      - path: Shared
+    dependencies:
+      - target: KlavyeKeyboard
+      - target: KlavyeSMS
+      - target: KlavyeCall
+      - target: KlavyeWidget
+    entitlements:
+      path: Plists/App.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.leswes.klavye
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leswes.klavye
+        PRODUCT_NAME: Klavye
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        ENABLE_PREVIEWS: "NO"
+    info:
+      path: Plists/App-Info.plist
+      properties:
+        CFBundleDisplayName: Klavye
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+  KlavyeKeyboard:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Keyboard
+      - path: Shared
+    entitlements:
+      path: Plists/Keyboard.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.leswes.klavye
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leswes.klavye.keyboard
+        PRODUCT_NAME: KlavyeKeyboard
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        ENABLE_PREVIEWS: "NO"
+    info:
+      path: Plists/Keyboard-Info.plist
+      properties:
+        CFBundleDisplayName: Klavye
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: tr-TR
+            RequestsOpenAccess: true
+  KlavyeSMS:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: SMSFilter
+      - path: Shared/EngelAyar.swift
+    entitlements:
+      path: Plists/SMS.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.leswes.klavye
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leswes.klavye.smsfilter
+        PRODUCT_NAME: KlavyeSMS
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        ENABLE_PREVIEWS: "NO"
+    info:
+      path: Plists/SMS-Info.plist
+      properties:
+        CFBundleDisplayName: Klavye SMS Filtre
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.identitylookup.message-filter
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).MessageFilterExtension
+  KlavyeCall:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: CallDirectory
+      - path: Shared/EngelAyar.swift
+    entitlements:
+      path: Plists/Call.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.leswes.klavye
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leswes.klavye.calldirectory
+        PRODUCT_NAME: KlavyeCall
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        ENABLE_PREVIEWS: "NO"
+    info:
+      path: Plists/Call-Info.plist
+      properties:
+        CFBundleDisplayName: Klavye Arama Engelleme
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.callkit.call-directory
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CallDirectoryHandler
+  KlavyeWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Widget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leswes.klavye.widget
+        PRODUCT_NAME: KlavyeWidget
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        ENABLE_PREVIEWS: "NO"
+    info:
+      path: Plists/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Neon Başlatıcı
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
