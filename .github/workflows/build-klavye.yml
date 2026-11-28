@@ -1,0 +1,61 @@
+# .github/workflows/build-klavye.yml
+name: Build Klavye IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Araçları kur
+        run: brew install xcodegen ldid
+
+      - name: Xcode projesini üret
+        run: xcodegen generate
+
+      - name: Derle (imzasız)
+        run: |
+          xcodebuild archive \
+            -project DarkTools.xcodeproj \
+            -scheme Klavye \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Klavye.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Arşiv içeriğini göster
+        run: |
+          APP=build/Klavye.xcarchive/Products/Applications/Klavye.app
+          ls -la "$APP"
+          ls -la "$APP/PlugIns"
+          ls -la "$APP/PlugIns/KlavyeKeyboard.appex"
+
+      - name: İzinleri dosyalara göm (ldid)
+        run: |
+          APP=build/Klavye.xcarchive/Products/Applications/Klavye.app
+          ldid -SPlists/Keyboard.entitlements "$APP/PlugIns/KlavyeKeyboard.appex/KlavyeKeyboard"
+          ldid -SPlists/App.entitlements "$APP/Klavye"
+          echo "--- Ana uygulama izinleri ---"
+          ldid -e "$APP/Klavye"
+          echo "--- Klavye izinleri ---"
+          ldid -e "$APP/PlugIns/KlavyeKeyboard.appex/KlavyeKeyboard"
+
+      - name: IPA oluştur
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/Klavye.xcarchive/Products/Applications/Klavye.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../Klavye.ipa Payload
+
+      - name: IPA'yı yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Klavye-IPA
+          path: build/Klavye.ipa
