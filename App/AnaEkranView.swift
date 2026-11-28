@@ -3,20 +3,26 @@ import SwiftUI
 
 struct AnaEkranView: View {
     @StateObject private var model = AyarlarModel()
+    @State private var bolum = 0
 
     var body: some View {
-        TabView {
-            DurumSekmesi(model: model)
-                .tabItem { Label("Durum", systemImage: "checkmark.seal") }
+        VStack(spacing: 0) {
+            Picker("", selection: $bolum) {
+                Text("Durum").tag(0)
+                Text("Ayarlar").tag(1)
+                Text("Araçlar").tag(2)
+                Text("Rehber").tag(3)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
 
-            AyarlarListesi(model: model)
-                .tabItem { Label("Ayarlar", systemImage: "slider.horizontal.3") }
-
-            AraclarListesi()
-                .tabItem { Label("Araçlar", systemImage: "wrench.and.screwdriver") }
-
-            RehberView()
-                .tabItem { Label("Rehber", systemImage: "book") }
+            switch bolum {
+            case 0: DurumSekmesi(model: model)
+            case 1: AyarlarListesi(model: model)
+            case 2: AraclarListesi()
+            default: RehberView()
+            }
         }
     }
 }
