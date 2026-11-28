@@ -78,6 +78,8 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var favoriler: Set<UUID> = []
     @Published var olaylar: [BTOlay] = []
 
+    @Published var etiketler: [UUID: String] = [:]
+
     @Published var aramaMetni: String = ""
     @Published var sadeceBaglanabilir: Bool = false
     @Published var sadeceIzleyici: Bool = false
@@ -149,6 +151,9 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if let s = UserDefaults.standard.dictionary(forKey: "favoriAdlari") as? [String: String] {
             favoriAdlari = s
         }
+        if let et = UserDefaults.standard.dictionary(forKey: "cihazEtiketleri") as? [String: String] {
+            etiketler = Dictionary(uniqueKeysWithValues: et.compactMap { k, v in UUID(uuidString: k).map { ($0, v) } })
+        }
         ureticiListesiniYukle()
         saniyeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.saniyelikGuncelle()
@@ -163,6 +168,23 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         kontrolTimer?.invalidate()
     }
 
+    // MARK: - Etiket
+
+    func etiketAyarla(_ id: UUID, _ metin: String) {
+        let t = metin.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty {
+            etiketler[id] = nil
+        } else {
+            etiketler[id] = t
+        }
+        let kayit = Dictionary(uniqueKeysWithValues: etiketler.map { ($0.key.uuidString, $0.value) })
+        UserDefaults.standard.set(kayit, forKey: "cihazEtiketleri")
+    }
+
+    func gorunenAd(_ c: BTCihaz) -> String {
+        etiketler[c.id] ?? c.ad ?? "Adsız cihaz"
+    }
+
     // MARK: - Liste (filtre, sıralama, istatistik)
 
     var filtreliCihazlar: [BTCihaz] {
@@ -173,7 +195,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             if sadeceFavori && !favoriler.contains(c.id) { return false }
             if c.rssiYumusak < minRSSI { return false }
             if !q.isEmpty {
-                let hepsi = [c.ad ?? "", ureticiMetni(c), c.id.uuidString, c.servisTurleri.joined(separator: " ")]
+                let hepsi = [c.ad ?? "", etiketler[c.id] ?? "", ureticiMetni(c), c.id.uuidString, c.servisTurleri.joined(separator: " ")]
                     .joined(separator: " ").lowercased()
                 if !hepsi.contains(q) { return false }
             }
@@ -183,7 +205,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         case .sinyal:
             l.sort { $0.rssiYumusak > $1.rssiYumusak }
         case .ad:
-            l.sort { ($0.ad ?? "~").lowercased() < ($1.ad ?? "~").lowercased() }
+            l.sort { gorunenAd($0).lowercased() < gorunenAd($1).lowercased() }
         case .ilk:
             l.sort { $0.ilkGorulme < $1.ilkGorulme }
         case .son:
@@ -294,7 +316,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             return
         }
         baglantiDurumu = "Bağlanıyor"
-        olayEkle("Bağlanılıyor: \(cihaz.ad ?? "Adsız cihaz")")
+        olayEkle("Bağlanılıyor: \(gorunenAd(cihaz))")
         baglantiBaslat(p)
     }
 
@@ -675,7 +697,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func ureticiAdi(_ kod: UInt16?) -> String? {
         guard let k = kod else { return nil }
-        if k == 0x0000 { return nil } // 0x0000 iOS'ta çoğu zaman gerçek üretici verisini yansıtmaz
+        if k == 0x0000 { return nil }
         if let ad = ureticiAdlari[k] { return ad }
         if let y = BTTarayici.yerlesikUreticiler[k] { return "\(y) (yerleşik)" }
         return nil
@@ -894,13 +916,14 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         let liste = filtreliCihazlar
         if liste.isEmpty { return nil }
         let iso = ISO8601DateFormatter()
-        var csv = "ID,Ad,Uretici,UreticiKodu,RSSI,YumusakRSSI,UzaklikM,Baglanabilir,Izleyici,Servisler,IlkGorulme,SonGorulme\n"
+        var csv = "ID,Ad,Etiket,Uretici,UreticiKodu,RSSI,YumusakRSSI,UzaklikM,Baglanabilir,Izleyici,Servisler,IlkGorulme,SonGorulme\n"
         for c in liste {
             let uzaklik = yaklasikUzaklik(rssi: c.rssiYumusak).map { String(format: "%.1f", $0) } ?? "veri yok (RSSI yok)"
             let kod = c.ureticiKodu.map { String(format: "0x%04X", $0) } ?? "veri yok"
             let alanlar: [String] = [
                 c.id.uuidString,
                 c.ad ?? "veri yok (reklamda ad yok)",
+                etiketler[c.id] ?? "veri yok (etiket yok)",
                 ureticiMetni(c),
                 kod,
                 "\(c.rssi)",
