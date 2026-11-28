@@ -5,6 +5,7 @@ enum BTSekme: String, CaseIterable, Identifiable {
     case cihazlar = "Cihazlar"
     case istatistik = "İstatistik"
     case gunluk = "Günlük"
+    case gecmis = "Geçmiş"
     var id: String { rawValue }
 }
 
@@ -24,6 +25,9 @@ struct BLEView: View {
     @State private var paylasAcik = false
     @State private var hataAcik = false
     @State private var filtreAcik = false
+    @State private var radarAcik = false
+    @State private var oturumA: UUID?
+    @State private var oturumB: UUID?
 
     var body: some View {
         NavigationStack {
@@ -40,8 +44,10 @@ struct BLEView: View {
                     cihazlarBolumu
                 } else if sekme == .istatistik {
                     istatistikBolumu(tarayici.istatistik)
-                } else {
+                } else if sekme == .gunluk {
                     gunlukBolumu
+                } else {
+                    gecmisBolumu
                 }
             }
             .listStyle(.insetGrouped)
@@ -111,6 +117,15 @@ struct BLEView: View {
             Text(tarayici.ureticiListeDurumu)
                 .font(.caption)
                 .foregroundColor(.secondary)
+            Toggle("Radar görünümü", isOn: $radarAcik)
+        }
+        if radarAcik {
+            Section("Radar") {
+                BTRadar(cihazlar: tarayici.filtreliCihazlar, tarayici: tarayici)
+                Text("Kırmızı: uyarı · Mavi: yeni · Yeşil: tanıdık. Merkeze yakın = güçlü sinyal. Halkalar: ~-48 / -65 / -83 / -100 dBm")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
         }
         Section {
             DisclosureGroup("Filtre ve sıralama", isExpanded: $filtreAcik) {
@@ -145,6 +160,7 @@ struct BLEView: View {
                 NavigationLink(value: c.id) {
                     BTSatir(c: c, uretici: tarayici.ureticiMetni(c), tarayici: tarayici)
                 }
+                .listRowBackground(tarayici.kirmiziUyarilar(c).isEmpty ? nil : Color.red.opacity(0.18))
             }
         }
     }
@@ -161,14 +177,26 @@ struct BLEView: View {
     }
 
     private func istatistikBolumu(_ s: BTIstatistik) -> some View {
-        Group {
+        let kirmizi = tarayici.cihazlar.filter { !tarayici.kirmiziUyarilar($0).isEmpty }.count
+        let y = tarayici.yogunluk
+        return Group {
             Section("Genel") {
                 istatistikSatiri("Toplam cihaz", s.toplam == 0 ? "veri yok (cihaz yok)" : "\(s.toplam)")
                 istatistikSatiri("Bağlanabilir", "\(s.baglanabilir)")
                 istatistikSatiri("Olası izleyici", "\(s.izleyici)")
+                istatistikSatiri("Kırmızı uyarı", "\(kirmizi)")
                 istatistikSatiri("Favori", "\(s.favori)")
                 istatistikSatiri("Ortalama sinyal", s.ortalamaRSSI.map { String(format: "%.0f dBm", $0) } ?? "veri yok (cihaz yok)")
                 istatistikSatiri("En yakın cihaz", s.enYakin.map { tarayici.gorunenAd($0) + " (\(Int($0.rssiYumusak.rounded())) dBm)" } ?? "veri yok (cihaz yok)")
+            }
+            Section("Ortam yoğunluğu") {
+                BTGrafik(degerler: y)
+                if let son = y.last, let mn = y.min(), let mx = y.max() {
+                    istatistikSatiri("Şu an / en az / en çok", "\(son) / \(mn) / \(mx)")
+                }
+                Text("10 saniyede bir, son 60 sn içinde görülen cihaz sayısı")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
             Section("Üreticiye göre") {
                 if s.uretici.isEmpty {
@@ -202,6 +230,149 @@ struct BLEView: View {
             }
         }
     }
+
+    // MARK: Geçmiş sekmesi
+
+    private func oturumEtiketi(_ o: BTOturum) -> String {
+        o.baslangic.formatted(date: .abbreviated, time: .shortened) + " · \(o.cihazlar.count) cihaz"
+    }
+
+    @ViewBuilder
+    private var gecmisBolumu: some View {
+        Section {
+            Text("Son en fazla 10 oturum saklanır.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Button("Geçmişi temizle", role: .destructive) {
+                tarayici.gecmisiTemizle()
+                oturumA = nil
+                oturumB = nil
+            }
+        }
+        Section("Oturumlar (\(tarayici.oturumlar.count))") {
+            if tarayici.oturumlar.isEmpty {
+                Text("veri yok (kayıtlı oturum yok)").foregroundColor(.secondary)
+            }
+            ForEach(tarayici.oturumlar) { o in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(o.baslangic.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote.weight(.semibold))
+                    Text("Süre: \(max(Int(o.bitis.timeIntervalSince(o.baslangic) / 60), 0)) dk · \(o.cihazlar.count) cihaz · \(o.cihazlar.filter { $0.izleyici }.count) olası izleyici")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        Section("Karşılaştır") {
+            Picker("Eski oturum", selection: $oturumA) {
+                Text("Seç").tag(UUID?.none)
+                ForEach(tarayici.oturumlar) { o in
+                    Text(oturumEtiketi(o)).tag(Optional(o.id))
+                }
+            }
+            Picker("Yeni oturum", selection: $oturumB) {
+                Text("Seç").tag(UUID?.none)
+                ForEach(tarayici.oturumlar) { o in
+                    Text(oturumEtiketi(o)).tag(Optional(o.id))
+                }
+            }
+        }
+        karsilastirma()
+    }
+
+    @ViewBuilder
+    private func karsilastirma() -> some View {
+        if let a = tarayici.oturumlar.first(where: { $0.id == oturumA }),
+           let b = tarayici.oturumlar.first(where: { $0.id == oturumB }) {
+            if a.id == b.id {
+                Section {
+                    Text("veri yok (aynı oturum seçildi)").foregroundColor(.secondary)
+                }
+            } else {
+                let f = tarayici.oturumFarki(eski: a, yeni: b)
+                Section("Yeni görülenler (\(f.gelen.count))") {
+                    if f.gelen.isEmpty {
+                        Text("veri yok (fark yok)").foregroundColor(.secondary)
+                    }
+                    ForEach(Array(f.gelen.prefix(100))) { oc in
+                        oturumCihazSatiri(oc)
+                    }
+                }
+                Section("Artık görünmeyenler (\(f.giden.count))") {
+                    if f.giden.isEmpty {
+                        Text("veri yok (fark yok)").foregroundColor(.secondary)
+                    }
+                    ForEach(Array(f.giden.prefix(100))) { oc in
+                        oturumCihazSatiri(oc)
+                    }
+                }
+            }
+        } else {
+            Section {
+                Text("veri yok (iki oturum seçilmedi)").foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private func oturumCihazSatiri(_ oc: BTOturumCihaz) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(tarayici.oturumCihazAdi(oc))
+                .font(.footnote)
+                .foregroundColor(oc.izleyici ? .red : .primary)
+            Text("\(oc.id.prefix(8)) · en güçlü \(oc.enGucluRSSI) dBm")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+        }
+    }
+}
+
+private struct BTRadar: View {
+    let cihazlar: [BTCihaz]
+    @ObservedObject var tarayici: BTTarayici
+
+    private func oran(_ c: BTCihaz) -> CGFloat {
+        let v = (-c.rssiYumusak - 30) / 70
+        return CGFloat(min(max(v, 0.03), 1))
+    }
+
+    private func konum(_ c: BTCihaz, _ m: CGPoint, _ yaricap: CGFloat) -> CGPoint {
+        let b = c.id.uuid
+        let aci = (Double(b.0) * 256 + Double(b.1)) / 65536 * 2 * Double.pi
+        let r = oran(c) * max(yaricap - 6, 0)
+        return CGPoint(x: m.x + r * CGFloat(cos(aci)), y: m.y + r * CGFloat(sin(aci)))
+    }
+
+    private func renk(_ c: BTCihaz) -> Color {
+        if !tarayici.kirmiziUyarilar(c).isEmpty { return .red }
+        if !tarayici.tanidikMi(c.id) { return .blue }
+        return .green
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let boyut = min(g.size.width, g.size.height)
+            let merkez = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
+            ZStack {
+                ForEach(1...4, id: \.self) { i in
+                    Circle()
+                        .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                        .frame(width: boyut * CGFloat(i) / 4, height: boyut * CGFloat(i) / 4)
+                        .position(merkez)
+                }
+                Circle()
+                    .fill(Color.primary)
+                    .frame(width: 6, height: 6)
+                    .position(merkez)
+                ForEach(cihazlar) { c in
+                    Circle()
+                        .fill(renk(c))
+                        .frame(width: 10, height: 10)
+                        .position(konum(c, merkez, boyut / 2))
+                }
+            }
+        }
+        .frame(height: 300)
+    }
 }
 
 private struct BTSatir: View {
@@ -229,12 +400,14 @@ private struct BTSatir: View {
         let etiketler = BTCozumleyici.etiketler(c.advertisementData)
         let ozelEtiket = tarayici.etiketler[c.id]
         let tanidik = tarayici.tanidiklar.contains(c.id)
+        let uyarilar = tarayici.kirmiziUyarilar(c)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text(tarayici.gorunenAd(c))
                             .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(uyarilar.isEmpty ? .primary : .red)
                         if !tanidik {
                             Text("Yeni")
                                 .font(.caption2.weight(.semibold))
@@ -272,6 +445,11 @@ private struct BTSatir: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
+            ForEach(uyarilar, id: \.self) { u in
+                Label(u, systemImage: "exclamationmark.octagon.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.red)
+            }
             if let uyari = c.izleyiciUyarisi {
                 Label(uyari, systemImage: "exclamationmark.triangle")
                     .font(.caption2)
@@ -389,7 +567,19 @@ struct BTDetayView: View {
     var body: some View {
         let c = guncel
         let gecmis = tarayici.rssiGecmisiAl(c.id).map { $0.1 }
+        let uyarilar = tarayici.kirmiziUyarilar(c)
+        let gz = tarayici.gizlilikSkoru(c)
+        let oncekiOturum = tarayici.gecmisOturumSayisi(c.id)
         List {
+            if !uyarilar.isEmpty {
+                Section("Uyarılar") {
+                    ForEach(uyarilar, id: \.self) { u in
+                        Label(u, systemImage: "exclamationmark.octagon.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(.red)
+                    }
+                }
+            }
             Section("Bağlantı") {
                 HStack {
                     Text(baglantiMetni(c))
@@ -451,6 +641,7 @@ struct BTDetayView: View {
                 bilgi("TX gücü", c.txGucu.map { "\($0) dBm" } ?? "veri yok (reklamda yok)")
                 bilgi("İlk görülme", c.ilkGorulme.formatted(date: .omitted, time: .standard))
                 bilgi("Görülen paket", "\(c.gorulmeSayisi)")
+                bilgi("Önceki oturumlar", oncekiOturum == 0 ? "görülmedi" : "\(oncekiOturum) oturumda görüldü")
                 if !c.servisTurleri.isEmpty {
                     bilgi("Tip", c.servisTurleri.joined(separator: ", "))
                 }
@@ -459,6 +650,15 @@ struct BTDetayView: View {
                         .font(.footnote)
                         .foregroundColor(.red)
                 }
+            }
+            Section("Gizlilik skoru") {
+                bilgi("Puan", "\(gz.puan)/100 (\(gz.sinif))")
+                ForEach(Array(gz.satirlar.enumerated()), id: \.offset) { _, s in
+                    bilgi(s.0, s.1)
+                }
+                Text("Puan tahminidir; iOS gerçek MAC adresini vermez.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
             }
             BTCozumBolumu(reklam: c.advertisementData)
             Section("Ham reklam verisi") {
