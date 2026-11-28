@@ -62,6 +62,30 @@ struct BTIstatistik {
     var uretici: [(String, Int)] = []
 }
 
+struct BTOturumCihaz: Codable, Identifiable {
+    var id: String
+    var ad: String?
+    var izleyici: Bool
+    var enGucluRSSI: Int
+}
+
+struct BTOturum: Codable, Identifiable {
+    var id: UUID
+    var baslangic: Date
+    var bitis: Date
+    var cihazlar: [BTOturumCihaz]
+}
+
+struct BTGizlilik {
+    var puan: Int
+    var satirlar: [(String, String)]
+    var sinif: String {
+        if puan >= 70 { return "iyi" }
+        if puan >= 40 { return "orta" }
+        return "zayıf"
+    }
+}
+
 final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate, UNUserNotificationCenterDelegate {
     @Published var cihazlar: [BTCihaz] = []
     @Published var durum: String = "Başlatılmadı"
@@ -80,6 +104,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     @Published var etiketler: [UUID: String] = [:]
     @Published var tanidiklar: Set<UUID> = []
+    @Published var oturumlar: [BTOturum] = []
 
     @Published var aramaMetni: String = ""
     @Published var sadeceBaglanabilir: Bool = false
@@ -91,6 +116,9 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     // Detayı açık cihaz listeden silinmez
     var acikDetayID: UUID?
 
+    // Ortam yoğunluğu (10 sn'de bir canlı cihaz sayısı)
+    private(set) var yogunluk: [Int] = []
+
     private var manager: CBCentralManager!
     private var tablo: [UUID: BTCihaz] = [:]
     private var peripheralTablo: [UUID: CBPeripheral] = [:]
@@ -98,7 +126,29 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private var kayipBildirildi: [UUID: Bool] = [:]
     private var izleyiciBildirildi: Set<UUID> = []
     private var yeniBildirildi: Set<UUID> = []
+    private var takipBildirildi: Set<UUID> = []
+    private var anomaliBildirildi: Set<UUID> = []
+    private var sonAnomaliBildirimi = Date.distantPast
     private var favoriAdlari: [String: String] = [:]
+
+    // Oturum geçmişi
+    private var aktifOturum: BTOturum?
+    private var aktifCihazlar: [UUID: BTOturumCihaz] = [:]
+    private var gecmisSayac: [String: Int] = [:]
+    private let maksOturum = 10
+    private let maksOturumCihaz = 300
+    private let takipEsikOturum = 2
+
+    // Sahte paket / klon
+    private var veriImza: [String: [UUID: Date]] = [:]
+    private var klonImza: [String: [UUID: Date]] = [:]
+    private var sahteSuphe: [UUID: Int] = [:]
+    private var klonSuphe: [UUID: Int] = [:]
+    private var sahteBildirilen: Set<String> = []
+    private var klonBildirilen: Set<String> = []
+    private let sahtePencere: TimeInterval = 10
+    private let klonPencere: TimeInterval = 60
+    private let anomaliEsik = -50
 
     private var saniyeTimer: Timer?
     private var kontrolTimer: Timer?
@@ -159,6 +209,11 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if let t = UserDefaults.standard.array(forKey: "tanidikCihazlar") as? [String] {
             tanidiklar = Set(t.compactMap { UUID(uuidString: $0) })
         }
+        if let d = UserDefaults.standard.data(forKey: "taramaOturumlari"),
+           let o = try? JSONDecoder().decode([BTOturum].self, from: d) {
+            oturumlar = o
+        }
+        gecmisSayaciniGuncelle()
         ureticiListesiniYukle()
         saniyeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.saniyelikGuncelle()
@@ -215,6 +270,177 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private func adBul(_ id: UUID) -> String {
         if let c = tablo[id] { return gorunenAd(c) }
         return etiketler[id] ?? "Adsız cihaz"
+    }
+
+    // MARK: - Oturum geçmişi
+
+    private func oturumBaslat() {
+        aktifOturum = BTOturum(id: UUID(), baslangic: Date(), bitis: Date(), cihazlar: [])
+        aktifCihazlar = [:]
+    }
+
+    private func oturumKaydet(bitti: Bool) {
+        guard var o = aktifOturum else { return }
+        o.bitis = Date()
+        o.cihazlar = Array(aktifCihazlar.values.sorted { $0.enGucluRSSI > $1.enGucluRSSI }.prefix(maksOturumCihaz))
+        aktifOturum = bitti ? nil : o
+        if o.cihazlar.isEmpty {
+            oturumlar.removeAll { $0.id == o.id }
+        } else if let i = oturumlar.firstIndex(where: { $0.id == o.id }) {
+            oturumlar[i] = o
+        } else {
+            oturumlar.insert(o, at: 0)
+        }
+        if oturumlar.count > maksOturum {
+            oturumlar.removeLast(oturumlar.count - maksOturum)
+        }
+        oturumlariYaz()
+        gecmisSayaciniGuncelle()
+        if bitti && !o.cihazlar.isEmpty {
+            olayEkle("Oturum kaydedildi: \(o.cihazlar.count) cihaz")
+        }
+    }
+
+    private func oturumlariYaz() {
+        if let d = try? JSONEncoder().encode(oturumlar) {
+            UserDefaults.standard.set(d, forKey: "taramaOturumlari")
+        }
+    }
+
+    private func gecmisSayaciniGuncelle() {
+        var s: [String: Int] = [:]
+        let aktifID = aktifOturum?.id
+        for o in oturumlar where o.id != aktifID {
+            for c in o.cihazlar {
+                s[c.id, default: 0] += 1
+            }
+        }
+        gecmisSayac = s
+    }
+
+    func gecmisiTemizle() {
+        oturumlar.removeAll()
+        oturumlariYaz()
+        gecmisSayaciniGuncelle()
+        olayEkle("Oturum geçmişi temizlendi")
+    }
+
+    func gecmisOturumSayisi(_ id: UUID) -> Int {
+        gecmisSayac[id.uuidString] ?? 0
+    }
+
+    func oturumFarki(eski: BTOturum, yeni: BTOturum) -> (gelen: [BTOturumCihaz], giden: [BTOturumCihaz]) {
+        let e = Set(eski.cihazlar.map { $0.id })
+        let y = Set(yeni.cihazlar.map { $0.id })
+        let gelen = yeni.cihazlar.filter { !e.contains($0.id) }
+        let giden = eski.cihazlar.filter { !y.contains($0.id) }
+        return (gelen, giden)
+    }
+
+    func oturumCihazAdi(_ oc: BTOturumCihaz) -> String {
+        if let u = UUID(uuidString: oc.id), let et = etiketler[u] { return et }
+        return oc.ad ?? "Adsız cihaz"
+    }
+
+    // MARK: - Uyarılar (takip / sahte / klon)
+
+    func takipSuphesi(_ c: BTCihaz) -> Bool {
+        c.izleyiciUyarisi != nil && !tanidiklar.contains(c.id) && gecmisOturumSayisi(c.id) >= takipEsikOturum
+    }
+
+    func kirmiziUyarilar(_ c: BTCihaz) -> [String] {
+        var l: [String] = []
+        if takipSuphesi(c) {
+            l.append("Takip ediyor olabilir: \(gecmisOturumSayisi(c.id)) önceki oturumda da görüldü")
+        }
+        if let n = sahteSuphe[c.id] {
+            l.append("Sahte paket olabilir: aynı reklam verisi \(n) farklı kimlikle geldi")
+        }
+        if let n = klonSuphe[c.id] {
+            l.append("Klon olabilir: aynı ad/üretici/servis \(n) farklı kimlikle görünüyor")
+        }
+        return l
+    }
+
+    static func veriImzasi(_ reklam: [String: Any]) -> String? {
+        var parca: [String] = []
+        if let d = reklam[CBAdvertisementDataManufacturerDataKey] as? Data, d.count >= 4 {
+            parca.append("M:" + hex(d))
+        }
+        if let sd = reklam[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] {
+            for (k, v) in sd.sorted(by: { $0.key.uuidString < $1.key.uuidString }) where v.count >= 4 {
+                parca.append("S:\(k.uuidString):" + hex(v))
+            }
+        }
+        return parca.isEmpty ? nil : parca.joined(separator: "|")
+    }
+
+    static func klonImzasi(ad: String?, kod: UInt16?, reklam: [String: Any]) -> String? {
+        guard let ad = ad, !ad.isEmpty else { return nil }
+        let k = kod.map { String(format: "%04X", $0) } ?? "-"
+        let s = ((reklam[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? [])
+            .map { $0.uuidString }.sorted().joined(separator: ",")
+        return "\(ad)|\(k)|\(s)"
+    }
+
+    static func imzaEkle(_ t: inout [String: [UUID: Date]], _ imza: String, _ id: UUID, _ simdi: Date, _ pencere: TimeInterval) -> [UUID] {
+        var k = (t[imza] ?? [:]).filter { simdi.timeIntervalSince($0.value) < pencere }
+        k[id] = simdi
+        t[imza] = k
+        return Array(k.keys)
+    }
+
+    static func imzaTemizle(_ t: [String: [UUID: Date]], _ simdi: Date, _ sure: TimeInterval) -> [String: [UUID: Date]] {
+        var y: [String: [UUID: Date]] = [:]
+        for (k, v) in t {
+            let f = v.filter { simdi.timeIntervalSince($0.value) < sure }
+            if !f.isEmpty { y[k] = f }
+        }
+        return y
+    }
+
+    // MARK: - Gizlilik skoru (tahmini)
+
+    func gizlilikSkoru(_ c: BTCihaz) -> BTGizlilik {
+        var p = 100
+        var s: [(String, String)] = []
+        let a = c.advertisementData
+
+        if a[CBAdvertisementDataLocalNameKey] as? String != nil {
+            p -= 30
+            s.append(("Ad yayını", "evet, adını yayıyor (−30)"))
+        } else {
+            s.append(("Ad yayını", "hayır"))
+        }
+
+        let n = gecmisOturumSayisi(c.id)
+        if n >= 1 {
+            p -= 30
+            s.append(("Kimlik", "sabit görünüyor, \(n) önceki oturumda aynı kimlik (tahmini, −30)"))
+        } else if oturumlar.filter({ $0.id != aktifOturum?.id }).isEmpty {
+            s.append(("Kimlik", "veri yok (önceki oturum yok, tahmin edilemedi)"))
+        } else {
+            s.append(("Kimlik", "değişken olabilir, önceki oturumlarda görülmedi (tahmini)"))
+        }
+
+        let veriVar = a[CBAdvertisementDataManufacturerDataKey] != nil || a[CBAdvertisementDataServiceDataKey] != nil
+        let cozulen = BTCozumleyici.etiketler(a)
+        if !cozulen.isEmpty {
+            p -= 25
+            s.append(("Reklam verisi", "çözülebildi, şifresiz görünüyor (−25)"))
+        } else if veriVar {
+            s.append(("Reklam verisi", "çözülemedi (şifreli veya bilinmeyen format)"))
+        } else {
+            s.append(("Reklam verisi", "veri yok (reklamda veri yok)"))
+        }
+
+        if c.baglanabilir {
+            p -= 15
+            s.append(("Bağlantı", "bağlantı kabul ediyor (−15)"))
+        } else {
+            s.append(("Bağlantı", "bağlantı kabul etmiyor"))
+        }
+        return BTGizlilik(puan: max(p, 0), satirlar: s)
     }
 
     // MARK: - Liste (filtre, sıralama, istatistik)
@@ -282,6 +508,10 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         tablo.removeAll()
         peripheralTablo.removeAll()
         rssiGecmisiTablo.removeAll()
+        veriImza.removeAll()
+        klonImza.removeAll()
+        sahteSuphe.removeAll()
+        klonSuphe.removeAll()
         cihazlar = []
         if taramaAcik { taramaBaslangic = Date() }
         olayEkle("Liste temizlendi")
@@ -299,7 +529,12 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             return
         }
         bildirimIzniIste()
+        if aktifOturum != nil { oturumKaydet(bitti: true) }
         yeniBildirildi.removeAll()
+        takipBildirildi.removeAll()
+        anomaliBildirildi.removeAll()
+        yogunluk = []
+        oturumBaslat()
         manager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         taramaAcik = true
         taramaBaslangic = Date()
@@ -312,6 +547,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         taramaAcik = false
         cihazlar = Array(tablo.values)
         durum = "Durduruldu"
+        oturumKaydet(bitti: true)
         olayEkle("Tarama durdu")
     }
 
@@ -322,6 +558,12 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
         guard taramaAcik else { return }
         cihazlar = Array(tablo.values)
+        if sayac % 10 == 0 {
+            let simdi = Date()
+            let n = tablo.values.filter { simdi.timeIntervalSince($0.sonGorulme) < 60 }.count
+            yogunluk.append(n)
+            if yogunluk.count > 180 { yogunluk.removeFirst(yogunluk.count - 180) }
+        }
     }
 
     // MARK: - Bağlantı
@@ -446,6 +688,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         durum = bluetoothDurumMetni(central.state)
         if central.state != .poweredOn {
+            if aktifOturum != nil { oturumKaydet(bitti: true) }
             taramaAcik = false
             if baglananPeripheral != nil {
                 baglantiDurumu = "Bağlantı kesildi: \(bluetoothDurumMetni(central.state))"
@@ -512,10 +755,57 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         tablo[id] = yeni
         peripheralTablo[id] = peripheral
 
+        // Oturum kaydı
+        if aktifOturum != nil {
+            var oc = aktifCihazlar[id] ?? BTOturumCihaz(id: id.uuidString, ad: nil, izleyici: false, enGucluRSSI: r)
+            if let a = ad { oc.ad = a }
+            if uyari != nil { oc.izleyici = true }
+            oc.enGucluRSSI = max(oc.enGucluRSSI, r)
+            aktifCihazlar[id] = oc
+        }
+
         // Tanıdık olmayan cihaz bu oturumda ilk kez görüldüyse günlüğe yaz
         if !tanidiklar.contains(id) && !yeniBildirildi.contains(id) {
             yeniBildirildi.insert(id)
             olayEkle("Yeni cihaz: \(gorunenAd(yeni)) (\(id.uuidString.prefix(8)))")
+        }
+
+        // Anomali: tanıdık olmayan, çok güçlü sinyalli cihaz aniden belirdi
+        if eski == nil, !tanidiklar.contains(id), r > anomaliEsik,
+           let bas = taramaBaslangic, simdi.timeIntervalSince(bas) > 30,
+           !anomaliBildirildi.contains(id) {
+            anomaliBildirildi.insert(id)
+            olayEkle("Anomali: güçlü sinyalli yeni cihaz aniden belirdi — \(gorunenAd(yeni)) (\(r) dBm)")
+            if simdi.timeIntervalSince(sonAnomaliBildirimi) > 30 {
+                sonAnomaliBildirimi = simdi
+                bildirimGonder(baslik: "Yakında yeni cihaz", govde: "\(gorunenAd(yeni)) aniden belirdi (\(r) dBm, kesin değil)")
+            }
+        }
+
+        // Sahte paket: aynı reklam verisi kısa sürede farklı kimlikle
+        if let vi = BTTarayici.veriImzasi(advertisementData) {
+            let ids = BTTarayici.imzaEkle(&veriImza, vi, id, simdi, sahtePencere)
+            if ids.count >= 2 {
+                for u in ids { sahteSuphe[u] = max(sahteSuphe[u] ?? 0, ids.count) }
+                if !sahteBildirilen.contains(vi) {
+                    if sahteBildirilen.count > 500 { sahteBildirilen.removeAll() }
+                    sahteBildirilen.insert(vi)
+                    olayEkle("Sahte paket olabilir: aynı reklam verisi \(ids.count) farklı kimlikle — \(gorunenAd(yeni))")
+                }
+            }
+        }
+
+        // Klon: aynı ad + üretici + servis farklı kimliklerle
+        if let ki = BTTarayici.klonImzasi(ad: ad, kod: kod, reklam: birlesik) {
+            let ids = BTTarayici.imzaEkle(&klonImza, ki, id, simdi, klonPencere)
+            if ids.count >= 2 {
+                for u in ids { klonSuphe[u] = max(klonSuphe[u] ?? 0, ids.count) }
+                if !klonBildirilen.contains(ki) {
+                    if klonBildirilen.count > 500 { klonBildirilen.removeAll() }
+                    klonBildirilen.insert(ki)
+                    olayEkle("Klon olabilir: \(ad ?? "Adsız cihaz") \(ids.count) farklı kimlikle görünüyor")
+                }
+            }
         }
 
         if let u = uyari, eski?.izleyiciUyarisi == nil {
@@ -917,6 +1207,17 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             }
         }
 
+        // Takip: izleyici türü cihaz önceki oturumlarda da görüldüyse
+        for (id, c) in tablo where takipSuphesi(c) && !takipBildirildi.contains(id) {
+            takipBildirildi.insert(id)
+            let n = gecmisOturumSayisi(id)
+            bildirimGonder(baslik: "Takip ediyor olabilir", govde: "\(gorunenAd(c)) \(n) önceki oturumda da yanınızdaydı (kesin değil)")
+            olayEkle("Takip ediyor olabilir: \(gorunenAd(c)) (\(n) önceki oturum)")
+        }
+
+        veriImza = BTTarayici.imzaTemizle(veriImza, simdi, 120)
+        klonImza = BTTarayici.imzaTemizle(klonImza, simdi, 120)
+
         let bagliID = baglananPeripheral?.identifier
         let eskiler = tablo.filter { (id, c) in
             !favoriler.contains(id) && id != bagliID && id != acikDetayID
@@ -926,7 +1227,11 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             tablo[id] = nil
             peripheralTablo[id] = nil
             rssiGecmisiTablo[id] = nil
+            sahteSuphe[id] = nil
+            klonSuphe[id] = nil
         }
+
+        oturumKaydet(bitti: false)
     }
 
     private func bildirimGonder(baslik: String, govde: String) {
