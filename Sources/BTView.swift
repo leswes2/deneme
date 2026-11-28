@@ -168,7 +168,7 @@ struct BLEView: View {
                 istatistikSatiri("Olası izleyici", "\(s.izleyici)")
                 istatistikSatiri("Favori", "\(s.favori)")
                 istatistikSatiri("Ortalama sinyal", s.ortalamaRSSI.map { String(format: "%.0f dBm", $0) } ?? "veri yok (cihaz yok)")
-                istatistikSatiri("En yakın cihaz", s.enYakin.map { ($0.ad ?? "Adsız cihaz") + " (\(Int($0.rssiYumusak.rounded())) dBm)" } ?? "veri yok (cihaz yok)")
+                istatistikSatiri("En yakın cihaz", s.enYakin.map { tarayici.gorunenAd($0) + " (\(Int($0.rssiYumusak.rounded())) dBm)" } ?? "veri yok (cihaz yok)")
             }
             Section("Üreticiye göre") {
                 if s.uretici.isEmpty {
@@ -227,10 +227,18 @@ private struct BTSatir: View {
 
     var body: some View {
         let etiketler = BTCozumleyici.etiketler(c.advertisementData)
+        let ozelEtiket = tarayici.etiketler[c.id]
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(c.ad ?? "Adsız cihaz")
-                    .font(.system(size: 15, weight: .semibold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tarayici.gorunenAd(c))
+                        .font(.system(size: 15, weight: .semibold))
+                    if ozelEtiket != nil, let orijinal = c.ad {
+                        Text(orijinal)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
                 Spacer()
                 Button {
                     tarayici.favoriyeEkleCikar(c.id)
@@ -331,6 +339,7 @@ private struct BTGrafik: View {
 struct BTDetayView: View {
     let cihaz: BTCihaz
     @ObservedObject var tarayici: BTTarayici
+    @State private var etiketMetni: String = ""
 
     private var guncel: BTCihaz {
         tarayici.cihazlar.first(where: { $0.id == cihaz.id }) ?? cihaz
@@ -379,6 +388,26 @@ struct BTDetayView: View {
                     bilgi("Anlık RSSI (bağlıyken)", "\(r) dBm")
                 }
             }
+            Section("Etiket") {
+                HStack {
+                    TextField("Kendi adını yaz (ör. Mutfak sensörü)", text: $etiketMetni)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            tarayici.etiketAyarla(c.id, etiketMetni)
+                        }
+                    Button("Kaydet") {
+                        tarayici.etiketAyarla(c.id, etiketMetni)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if tarayici.etiketler[c.id] != nil {
+                    Button("Etiketi kaldır", role: .destructive) {
+                        etiketMetni = ""
+                        tarayici.etiketAyarla(c.id, "")
+                    }
+                    .font(.caption)
+                }
+            }
             Section("Cihaz bilgisi") {
                 bilgi("Ad", c.ad ?? "veri yok (reklamda ad yok)")
                 bilgi("Üretici", tarayici.ureticiMetni(c))
@@ -422,7 +451,7 @@ struct BTDetayView: View {
                 servisBolumleri
             }
         }
-        .navigationTitle(c.ad ?? "Cihaz")
+        .navigationTitle(tarayici.gorunenAd(c))
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 if c.baglanabilir {
@@ -437,6 +466,7 @@ struct BTDetayView: View {
         }
         .onAppear {
             tarayici.acikDetayID = cihaz.id
+            etiketMetni = tarayici.etiketler[cihaz.id] ?? ""
             if guncel.baglanabilir { tarayici.baglan(guncel) }
         }
         .onDisappear {
