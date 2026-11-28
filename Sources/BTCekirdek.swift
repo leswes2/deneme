@@ -79,6 +79,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var olaylar: [BTOlay] = []
 
     @Published var etiketler: [UUID: String] = [:]
+    @Published var tanidiklar: Set<UUID> = []
 
     @Published var aramaMetni: String = ""
     @Published var sadeceBaglanabilir: Bool = false
@@ -96,6 +97,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private var rssiGecmisiTablo: [UUID: [(Date, Int)]] = [:]
     private var kayipBildirildi: [UUID: Bool] = [:]
     private var izleyiciBildirildi: Set<UUID> = []
+    private var yeniBildirildi: Set<UUID> = []
     private var favoriAdlari: [String: String] = [:]
 
     private var saniyeTimer: Timer?
@@ -154,6 +156,9 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if let et = UserDefaults.standard.dictionary(forKey: "cihazEtiketleri") as? [String: String] {
             etiketler = Dictionary(uniqueKeysWithValues: et.compactMap { k, v in UUID(uuidString: k).map { ($0, v) } })
         }
+        if let t = UserDefaults.standard.array(forKey: "tanidikCihazlar") as? [String] {
+            tanidiklar = Set(t.compactMap { UUID(uuidString: $0) })
+        }
         ureticiListesiniYukle()
         saniyeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.saniyelikGuncelle()
@@ -183,6 +188,33 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func gorunenAd(_ c: BTCihaz) -> String {
         etiketler[c.id] ?? c.ad ?? "Adsız cihaz"
+    }
+
+    // MARK: - Tanıdık / Yeni
+
+    func tanidikMi(_ id: UUID) -> Bool {
+        tanidiklar.contains(id)
+    }
+
+    func tanidikIsaretle(_ id: UUID) {
+        tanidiklar.insert(id)
+        tanidikKaydet()
+        olayEkle("Tanıdık işaretlendi: \(adBul(id))")
+    }
+
+    func tanidikKaldir(_ id: UUID) {
+        tanidiklar.remove(id)
+        tanidikKaydet()
+        olayEkle("Tanıdıktan çıkarıldı: \(adBul(id))")
+    }
+
+    private func tanidikKaydet() {
+        UserDefaults.standard.set(tanidiklar.map { $0.uuidString }, forKey: "tanidikCihazlar")
+    }
+
+    private func adBul(_ id: UUID) -> String {
+        if let c = tablo[id] { return gorunenAd(c) }
+        return etiketler[id] ?? "Adsız cihaz"
     }
 
     // MARK: - Liste (filtre, sıralama, istatistik)
@@ -267,6 +299,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             return
         }
         bildirimIzniIste()
+        yeniBildirildi.removeAll()
         manager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         taramaAcik = true
         taramaBaslangic = Date()
@@ -478,6 +511,12 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                            servisTurleri: BTTarayici.servisTurleriOku(birlesik))
         tablo[id] = yeni
         peripheralTablo[id] = peripheral
+
+        // Tanıdık olmayan cihaz bu oturumda ilk kez görüldüyse günlüğe yaz
+        if !tanidiklar.contains(id) && !yeniBildirildi.contains(id) {
+            yeniBildirildi.insert(id)
+            olayEkle("Yeni cihaz: \(gorunenAd(yeni)) (\(id.uuidString.prefix(8)))")
+        }
 
         if let u = uyari, eski?.izleyiciUyarisi == nil {
             olayEkle("\(u) — \(ad ?? "Adsız cihaz")")
