@@ -5,6 +5,7 @@ import CoreBluetooth
 struct BTCozum {
     let tur: String
     let satirlar: [(String, String)]
+    var kisa: String? = nil
 }
 
 private struct BTHomeNesne {
@@ -24,6 +25,22 @@ enum BTCozumleyici {
         0x09: "AirPlay hedefi", 0x0A: "AirPlay kaynağı", 0x0B: "Magic Switch (Watch)",
         0x0C: "Handoff", 0x0D: "Erişim noktası hedefi", 0x0E: "Erişim noktası kaynağı",
         0x0F: "Nearby Action", 0x10: "Nearby Info", 0x12: "Find My"
+    ]
+
+    private static let appleKisa: [UInt8: String] = [
+        0x03: "Yazıcı (AirPrint)", 0x05: "Apple cihaz (AirDrop)", 0x06: "HomeKit aksesuarı",
+        0x08: "Apple cihaz (Siri)", 0x09: "AirPlay hedefi (Apple TV/HomePod olası)",
+        0x0A: "Apple cihaz (AirPlay kaynağı)", 0x0B: "Apple Watch (olası)",
+        0x0C: "Apple cihaz (Handoff)", 0x0D: "Apple cihaz (Wi-Fi paylaşımı)",
+        0x0E: "Apple cihaz (Wi-Fi paylaşımı)", 0x0F: "Apple cihaz (Nearby Action)",
+        0x10: "Apple cihaz (iPhone/iPad/Mac olası)", 0x12: "Find My aksesuarı (AirTag olabilir)"
+    ]
+
+    private static let nearbyEylemleri: [UInt8: String] = [
+        0x00: "etkinlik bilinmiyor", 0x01: "etkinlik bildirimi kapalı", 0x03: "boşta",
+        0x05: "ekran kilitli, ses çalıyor", 0x07: "ekran açık", 0x09: "ekran açık, video",
+        0x0A: "saat bilekte, kilidi açık", 0x0B: "yakın zamanda kullanıldı",
+        0x0D: "araç kullanıyor", 0x0E: "telefon/FaceTime görüşmesi"
     ]
 
     private static let airpodsModelleri: [UInt16: String] = [
@@ -108,7 +125,7 @@ enum BTCozumleyici {
                 ("Servis", t),
                 ("Veri", veri),
                 ("Ayrıntı", "veri yok (format bilinmiyor)")
-            ]))
+            ], kisa: "Tile izleyici (olası)"))
             break
         }
         if uuidler.contains("FD5A") {
@@ -116,15 +133,16 @@ enum BTCozumleyici {
             sonuc.append(BTCozum(tur: "Samsung SmartTag", satirlar: [
                 ("Veri", veri),
                 ("Ayrıntı", "veri yok (format bilinmiyor)")
-            ]))
+            ], kisa: "Samsung SmartTag (olası)"))
         }
         return sonuc
     }
 
     static func etiketler(_ reklam: [String: Any]) -> [String] {
         var l: [String] = []
-        for c in coz(reklam) where !l.contains(c.tur) {
-            l.append(c.tur)
+        for c in coz(reklam) {
+            let e = c.kisa ?? c.tur
+            if !l.contains(e) { l.append(e) }
         }
         return l
     }
@@ -167,25 +185,38 @@ enum BTCozumleyici {
             let tur = b[i]
             if tur == 0x01 {
                 sonuc.append(BTCozum(tur: "Olası Apple arka plan servisi",
-                                     satirlar: [("Veri", hex(b[i...]))]))
+                                     satirlar: [("Veri", hex(b[i...]))],
+                                     kisa: "Apple cihaz (arka plan)"))
                 break
             }
             let uzunluk = Int(b[i + 1])
             let bas = i + 2
             let son = min(bas + uzunluk, b.count)
-            let veri = b[bas..<son]
+            let veri = bas < son ? Array(b[bas..<son]) : []
             if tur == 0x02, veri.count >= 21 {
-                sonuc.append(iBeacon([UInt8](veri)))
+                sonuc.append(iBeacon(veri))
             } else {
                 let ad = appleTurleri[tur] ?? String(format: "tür 0x%02X", Int(tur))
-                var satirlar: [(String, String)] = [("Veri", hex(veri))]
-                if tur == 0x07 {
-                    satirlar = airpods([UInt8](veri)) + satirlar
+                var satirlar: [(String, String)] = [("Veri", hex(veri[...]))]
+                var kisa: String? = appleKisa[tur]
+                switch tur {
+                case 0x07:
+                    let a = airpods(veri)
+                    satirlar = a.0 + satirlar
+                    kisa = a.1
+                case 0x10:
+                    satirlar = nearbyInfo(veri) + satirlar
+                case 0x12:
+                    satirlar = findMy(veri) + satirlar
+                case 0x0C:
+                    satirlar.insert(("İçerik", "veri yok (şifreli, iCloud anahtarı gerekir)"), at: 0)
+                default:
+                    break
                 }
                 if bas + uzunluk > b.count {
                     satirlar.append(("Not", "eksik paket"))
                 }
-                sonuc.append(BTCozum(tur: "Olası Apple \(ad)", satirlar: satirlar))
+                sonuc.append(BTCozum(tur: "Olası Apple \(ad)", satirlar: satirlar, kisa: kisa))
             }
             i = bas + uzunluk
         }
@@ -198,19 +229,21 @@ enum BTCozumleyici {
         return "veri yok (geçersiz değer)"
     }
 
-    private static func airpods(_ p: [UInt8]) -> [(String, String)] {
+    private static func airpods(_ p: [UInt8]) -> ([(String, String)], String?) {
         guard p.count >= 6, p[0] == 0x01 else {
-            return [("Pil", "veri yok (paket formatı tanınmadı)")]
+            return ([("Pil", "veri yok (paket formatı tanınmadı)")], "Apple uyumlu kulaklık (olası)")
         }
         var s: [(String, String)] = []
         let model = (UInt16(p[1]) << 8) | UInt16(p[2])
         let kodMetni = String(format: "0x%04X", Int(model))
-        if let ad = airpodsModelleri[model] {
-            s.append(("Model", "\(ad) (\(kodMetni))"))
+        let modelAdi = airpodsModelleri[model]
+        if let ad = modelAdi {
+            s.append(("Model", "\(ad) (\(kodMetni)), kesin değil"))
         } else {
             s.append(("Model", "bilinmeyen model (\(kodMetni)), pil yorumu kesin değil"))
         }
-        let ters = ((p[3] >> 4) & 0x01) == 0
+        s.append(("Durum baytı", String(format: "0x%02X", Int(p[3]))))
+        let ters = (p[3] & 0x20) == 0
         let pil = p[4]
         let sol = ters ? (pil >> 4) : (pil & 0x0F)
         let sag = ters ? (pil & 0x0F) : (pil >> 4)
@@ -225,7 +258,42 @@ enum BTCozumleyici {
         if p.count >= 7 {
             s.append(("Kapak sayacı", "\(p[6])"))
         }
-        return s
+        if p.count < 25 {
+            s.append(("Orijinallik", "paket boyu standart dışı (\(p.count)/25 bayt), klon olabilir, kesin değil"))
+        } else if p[9..<25].allSatisfy({ $0 == 0 }) {
+            s.append(("Orijinallik", "şifreli bölüm boş, klon olabilir, kesin değil"))
+        } else {
+            s.append(("Orijinallik", "veri yok (reklamdan ayırt edilemiyor)"))
+        }
+        let kisa = modelAdi.map { "\($0) (olası)" } ?? "Apple uyumlu kulaklık (bilinmeyen model)"
+        return (s, kisa)
+    }
+
+    private static func nearbyInfo(_ p: [UInt8]) -> [(String, String)] {
+        guard let ilk = p.first else {
+            return [("Etkinlik", "veri yok (boş paket)")]
+        }
+        let eylem = ilk & 0x0F
+        let e = nearbyEylemleri[eylem] ?? String(format: "bilinmeyen kod 0x%02X", Int(eylem))
+        return [
+            ("Etkinlik", "\(e) (kesin değil)"),
+            ("Durum bayrakları", String(format: "0x%X", Int(ilk >> 4)))
+        ]
+    }
+
+    private static func findMy(_ p: [UInt8]) -> [(String, String)] {
+        guard let ilk = p.first else {
+            return [("Durum", "veri yok (boş paket)")]
+        }
+        let pilAdlari = ["dolu", "orta", "düşük", "çok düşük"]
+        let pil = Int((ilk >> 6) & 0x03)
+        let yakinlik = p.count >= 22
+            ? "sahibinden ayrı olabilir (uzun paket, kesin değil)"
+            : "sahibinin yakınında olabilir (kısa paket, kesin değil)"
+        return [
+            ("Pil", "\(pilAdlari[pil]) (kesin değil)"),
+            ("Sahip", yakinlik)
+        ]
     }
 
     private static func iBeacon(_ p: [UInt8]) -> BTCozum {
@@ -235,7 +303,7 @@ enum BTCozumleyici {
             ("Major", "\(sayi(p[16..<18]))"),
             ("Minor", "\(sayi(p[18..<20]))"),
             ("1 m gücü", "\(Int8(bitPattern: p[20])) dBm")
-        ])
+        ], kisa: "iBeacon işaretçi")
     }
 
     // MARK: - Microsoft Swift Pair
@@ -259,7 +327,7 @@ enum BTCozumleyici {
         default:
             s.append(("Tür", String(format: "veri yok (alt senaryo 0x%02X bilinmiyor)", Int(alt))))
         }
-        return BTCozum(tur: "Microsoft Swift Pair", satirlar: s)
+        return BTCozum(tur: "Microsoft Swift Pair", satirlar: s, kisa: "Windows eşleştirme aksesuarı")
     }
 
     // MARK: - Govee
@@ -492,27 +560,28 @@ enum BTCozumleyici {
     private static func eddystone(_ b: [UInt8]) -> BTCozum? {
         guard b.count >= 2 else { return nil }
         let guc = "\(Int8(bitPattern: b[1])) dBm"
+        let kisa = "Eddystone işaretçi"
         switch b[0] {
         case 0x00 where b.count >= 18:
             return BTCozum(tur: "Eddystone UID", satirlar: [
                 ("Namespace", hex(b[2..<12])),
                 ("Instance", hex(b[12..<18])),
                 ("0 m gücü", guc)
-            ])
+            ], kisa: kisa)
         case 0x10 where b.count >= 3:
             return BTCozum(tur: "Eddystone URL", satirlar: [
                 ("Adres", url(b)),
                 ("0 m gücü", guc)
-            ])
+            ], kisa: kisa)
         case 0x20:
             return tlm(b)
         case 0x30 where b.count >= 10:
             return BTCozum(tur: "Eddystone EID", satirlar: [
                 ("Geçici kimlik", hex(b[2..<10])),
                 ("0 m gücü", guc)
-            ])
+            ], kisa: kisa)
         default:
-            return BTCozum(tur: "Eddystone (çözülemedi)", satirlar: [("Veri", hex(b[0...]))])
+            return BTCozum(tur: "Eddystone (çözülemedi)", satirlar: [("Veri", hex(b[0...]))], kisa: kisa)
         }
     }
 
@@ -535,7 +604,7 @@ enum BTCozumleyici {
 
     private static func tlm(_ b: [UInt8]) -> BTCozum {
         guard b.count >= 14, b[1] == 0x00 else {
-            return BTCozum(tur: "Eddystone TLM", satirlar: [("Durum", "veri yok (şifreli veya eksik)")])
+            return BTCozum(tur: "Eddystone TLM", satirlar: [("Durum", "veri yok (şifreli veya eksik)")], kisa: "Eddystone işaretçi")
         }
         let mv = sayi(b[2..<4])
         let ham = UInt16(sayi(b[4..<6]))
@@ -549,21 +618,24 @@ enum BTCozumleyici {
             ("Sıcaklık", sicaklik),
             ("Yayın sayısı", "\(sayi(b[6..<10]))"),
             ("Çalışma süresi", String(format: "%.0f sn", saniye))
-        ])
+        ], kisa: "Eddystone işaretçi")
     }
 
     private static func fastPair(_ b: [UInt8]) -> BTCozum? {
         guard !b.isEmpty else { return nil }
+        let kisa = "Fast Pair kulaklık/aksesuar (olası)"
         if b.count == 3 {
             return BTCozum(tur: "Google Fast Pair", satirlar: [
+                ("Durum", "eşleştirme modunda"),
                 ("Model kimliği", String(format: "0x%06X", Int(sayi(b[0...])))),
                 ("Model adı", "veri yok (Google veritabanı gerekir)")
-            ])
+            ], kisa: kisa)
         }
         return BTCozum(tur: "Google Fast Pair", satirlar: [
+            ("Durum", "eşleştirilmiş, hesap verisi yayınlıyor"),
             ("Model kimliği", "veri yok (eşleştirme modunda değil)"),
             ("Veri", hex(b[0...]))
-        ])
+        ], kisa: kisa)
     }
 }
 
@@ -581,6 +653,11 @@ struct BTCozumBolumu: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(c.tur)
                         .font(.footnote.weight(.semibold))
+                    if let k = c.kisa {
+                        Text("Tahmini tür: \(k)")
+                            .font(.caption)
+                            .foregroundColor(.blue)
+                    }
                     ForEach(Array(c.satirlar.enumerated()), id: \.offset) { _, s in
                         Text("\(s.0): \(s.1)")
                             .font(.caption)
