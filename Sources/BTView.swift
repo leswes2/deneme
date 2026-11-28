@@ -1,5 +1,6 @@
 // Sources/BTView.swift
 import SwiftUI
+import AudioToolbox
 
 enum BTSekme: String, CaseIterable, Identifiable {
     case cihazlar = "Cihazlar"
@@ -118,6 +119,10 @@ struct BLEView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
             Toggle("Radar görünümü", isOn: $radarAcik)
+            Toggle("Otomatik bağlan (favoriler)", isOn: $tarayici.otomatikBaglanmaAcik)
+            Text("Yalnızca favori işaretlediğin bağlanabilir cihazlara dener. Diğer cihazlara dokunulmaz.")
+                .font(.caption2)
+                .foregroundColor(.secondary)
         }
         if radarAcik {
             Section("Radar") {
@@ -401,6 +406,7 @@ private struct BTSatir: View {
         let ozelEtiket = tarayici.etiketler[c.id]
         let tanidik = tarayici.tanidiklar.contains(c.id)
         let uyarilar = tarayici.kirmiziUyarilar(c)
+        let otomatik = tarayici.otomatikDurum[c.id]
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
@@ -445,6 +451,11 @@ private struct BTSatir: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
+            if let od = otomatik {
+                Label(od, systemImage: od == "BAĞLANDI" ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(od == "BAĞLANDI" ? .green : .orange)
+            }
             ForEach(uyarilar, id: \.self) { u in
                 Label(u, systemImage: "exclamationmark.octagon.fill")
                     .font(.caption2.weight(.semibold))
@@ -537,6 +548,8 @@ struct BTDetayView: View {
     let cihaz: BTCihaz
     @ObservedObject var tarayici: BTTarayici
     @State private var etiketMetni: String = ""
+    @State private var bulModuAcik = false
+    @State private var sonBipZamani = Date.distantPast
 
     private var guncel: BTCihaz {
         tarayici.cihazlar.first(where: { $0.id == cihaz.id }) ?? cihaz
@@ -564,12 +577,26 @@ struct BTDetayView: View {
         return tarayici.baglantiDurumu.isEmpty ? "veri yok (bağlantı başlamadı)" : tarayici.baglantiDurumu
     }
 
+    private func bulUyarisiTetikle(_ rssi: Double) {
+        let simdi = Date()
+        let esik: TimeInterval
+        if rssi > -50 { esik = 0.4 }
+        else if rssi > -65 { esik = 1.0 }
+        else if rssi > -80 { esik = 2.5 }
+        else { esik = 5.0 }
+        guard simdi.timeIntervalSince(sonBipZamani) >= esik else { return }
+        sonBipZamani = simdi
+        AudioServicesPlaySystemSound(1057)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
     var body: some View {
         let c = guncel
         let gecmis = tarayici.rssiGecmisiAl(c.id).map { $0.1 }
         let uyarilar = tarayici.kirmiziUyarilar(c)
         let gz = tarayici.gizlilikSkoru(c)
         let oncekiOturum = tarayici.gecmisOturumSayisi(c.id)
+        let ozet = tarayici.servisOzeti
         List {
             if !uyarilar.isEmpty {
                 Section("Uyarılar") {
@@ -579,6 +606,27 @@ struct BTDetayView: View {
                             .foregroundColor(.red)
                     }
                 }
+            }
+            Section("Cihaz bulma modu") {
+                Toggle("Bul modunu aç", isOn: $bulModuAcik)
+                if bulModuAcik {
+                    VStack(spacing: 6) {
+                        Text("\(Int(c.rssiYumusak.rounded())) dBm")
+                            .font(.system(size: 40, weight: .bold, design: .rounded))
+                        Text(yaklasikUzaklik(rssi: c.rssiYumusak).map { uzaklikSinifi($0) } ?? "veri yok (RSSI yok)")
+                            .font(.title3)
+                            .foregroundColor(.secondary)
+                        Text("Yaklaştıkça bip/titreşim sıklaşır")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+            }
+            .onChange(of: c.rssiYumusak) { _, yeni in
+                guard bulModuAcik else { return }
+                bulUyarisiTetikle(yeni)
             }
             Section("Bağlantı") {
                 HStack {
@@ -649,6 +697,25 @@ struct BTDetayView: View {
                     Label(uyari, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundColor(.red)
+                }
+            }
+            if c.baglanabilir && ozet.acikServis > 0 {
+                Section("GATT özeti") {
+                    bilgi("Açık servis", "\(ozet.acikServis)")
+                    bilgi("Toplam karakteristik", "\(ozet.toplamKarakteristik)")
+                    bilgi("Yazılabilir karakteristik", "\(ozet.yazilabilirKarakteristik)")
+                    bilgi("Bildirim veren karakteristik", "\(ozet.bildirimliKarakteristik)")
+                    if let pil = ozet.pil {
+                        bilgi("Pil", pil)
+                    }
+                    ForEach(Array(ozet.cihazBilgisi.enumerated()), id: \.offset) { _, ci in
+                        bilgi(ci.0, ci.1)
+                    }
+                    if ozet.yazilabilirKarakteristik > 0 {
+                        Text("Yazılabilir karakteristik var; bu cihazın GATT'ı kısıtlı olmayabilir.")
+                            .font(.caption2)
+                            .foregroundColor(.orange)
+                    }
                 }
             }
             Section("Gizlilik skoru") {
@@ -732,8 +799,19 @@ struct BTDetayView: View {
 
     private func karakteristikSatiri(_ servisID: BTServis.ID, _ k: BTKarakteristik) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(k.ad)
-                .font(.footnote.weight(.semibold))
+            HStack {
+                Text(k.ad)
+                    .font(.footnote.weight(.semibold))
+                if k.yazilabilir {
+                    Text("Yazılabilir")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.orange)
+                        .cornerRadius(5)
+                }
+            }
             Text(k.id.uuidString)
                 .font(.caption2)
                 .foregroundColor(.secondary)
