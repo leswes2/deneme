@@ -42,6 +42,7 @@ struct BTKarakteristik: Identifiable {
     var durum: String
     var okunabilir: Bool
     var bildirimli: Bool
+    var yazilabilir: Bool
     var dinleniyor: Bool
     var guncelleme: Date?
 }
@@ -50,6 +51,15 @@ struct BTServis: Identifiable {
     let id: CBUUID
     var ad: String
     var karakteristikler: [BTKarakteristik]
+}
+
+struct BTServisOzet {
+    var acikServis: Int = 0
+    var toplamKarakteristik: Int = 0
+    var yazilabilirKarakteristik: Int = 0
+    var bildirimliKarakteristik: Int = 0
+    var pil: String?
+    var cihazBilgisi: [(String, String)] = []
 }
 
 struct BTIstatistik {
@@ -112,6 +122,15 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var sadeceFavori: Bool = false
     @Published var minRSSI: Double = -100
     @Published var siralama: BTSiralama = .sinyal
+
+    // Yalnızca favorilere, keşfedildiklerinde otomatik bağlanma
+    @Published var otomatikBaglanmaAcik: Bool = false {
+        didSet { UserDefaults.standard.set(otomatikBaglanmaAcik, forKey: "otomatikBaglanmaAcik") }
+    }
+    @Published var otomatikDurum: [UUID: String] = [:]
+    private var otomatikPeripheraller: [UUID: CBPeripheral] = [:]
+    private var otomatikDenemeZamani: [UUID: Date] = [:]
+    private let otomatikDenemeAraligi: TimeInterval = 15
 
     // Detayı açık cihaz listeden silinmez
     var acikDetayID: UUID?
@@ -197,6 +216,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     override init() {
         super.init()
         manager = CBCentralManager(delegate: self, queue: nil)
+        otomatikBaglanmaAcik = UserDefaults.standard.bool(forKey: "otomatikBaglanmaAcik")
         if let kayitli = UserDefaults.standard.array(forKey: "favoriCihazlar") as? [String] {
             favoriler = Set(kayitli.compactMap { UUID(uuidString: $0) })
         }
@@ -566,7 +586,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
     }
 
-    // MARK: - Bağlantı
+    // MARK: - Bağlantı (manuel, detay ekranı)
 
     func baglan(_ cihaz: BTCihaz) {
         guard let p = peripheralTablo[cihaz.id] else {
@@ -650,6 +670,25 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         }
     }
 
+    // MARK: - Otomatik bağlanma (yalnızca favoriler)
+
+    private func otomatikBaglanmayiDene(id: UUID, peripheral: CBPeripheral, cihaz: BTCihaz) {
+        guard otomatikBaglanmaAcik, favoriler.contains(id), cihaz.baglanabilir, hedefCihazID != id else { return }
+        if peripheral.state == .connected {
+            if otomatikDurum[id] != "BAĞLANDI" {
+                otomatikDurum[id] = "BAĞLANDI"
+            }
+            return
+        }
+        if otomatikPeripheraller[id] != nil { return }
+        if let son = otomatikDenemeZamani[id], Date().timeIntervalSince(son) < otomatikDenemeAraligi { return }
+        otomatikDenemeZamani[id] = Date()
+        otomatikPeripheraller[id] = peripheral
+        otomatikDurum[id] = "Bağlanıyor"
+        peripheral.delegate = self
+        manager.connect(peripheral, options: nil)
+    }
+
     // MARK: - Değer okuma / dinleme
 
     func degerleriYenile() {
@@ -683,6 +722,28 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         baglananPeripheral?.identifier == p.identifier
     }
 
+    // MARK: - Servis özeti (GATT yüzeyi)
+
+    var servisOzeti: BTServisOzet {
+        var o = BTServisOzet()
+        o.acikServis = servisler.count
+        for s in servisler {
+            for k in s.karakteristikler {
+                o.toplamKarakteristik += 1
+                if k.yazilabilir { o.yazilabilirKarakteristik += 1 }
+                if k.bildirimli { o.bildirimliKarakteristik += 1 }
+                let uid = k.id.uuidString.uppercased()
+                if uid == "2A19", let d = k.deger {
+                    o.pil = d
+                }
+                if ["2A24", "2A25", "2A26", "2A27", "2A28", "2A29"].contains(uid), let d = k.deger {
+                    o.cihazBilgisi.append((k.ad, d))
+                }
+            }
+        }
+        return o
+    }
+
     // MARK: - Central delegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -696,6 +757,8 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                 servisler = []
                 hedefCihazID = nil
             }
+            otomatikPeripheraller.removeAll()
+            otomatikDurum.removeAll()
         }
     }
 
@@ -811,9 +874,16 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if let u = uyari, eski?.izleyiciUyarisi == nil {
             olayEkle("\(u) — \(ad ?? "Adsız cihaz")")
         }
+
+        otomatikBaglanmayiDene(id: id, peripheral: peripheral, cihaz: yeni)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        if otomatikPeripheraller[peripheral.identifier] != nil {
+            otomatikDurum[peripheral.identifier] = "BAĞLANDI"
+            olayEkle("Otomatik bağlandı (favori): \(adBul(peripheral.identifier))")
+            return
+        }
         guard hedefCihazID == peripheral.identifier else {
             central.cancelPeripheralConnection(peripheral)
             return
@@ -828,11 +898,21 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if otomatikPeripheraller[peripheral.identifier] != nil {
+            otomatikPeripheraller[peripheral.identifier] = nil
+            otomatikDurum[peripheral.identifier] = "Başarısız: \(error?.localizedDescription ?? "bilinmeyen hata")"
+            return
+        }
         guard guncelMi(peripheral) else { return }
         yenidenDene(peripheral, sebep: "Bağlanamadı: \(error?.localizedDescription ?? "bilinmeyen hata")")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if otomatikPeripheraller[peripheral.identifier] != nil {
+            otomatikPeripheraller[peripheral.identifier] = nil
+            otomatikDurum[peripheral.identifier] = nil
+            return
+        }
         guard guncelMi(peripheral) else { return }
         servisler = []
         baglantiRSSI = nil
@@ -868,6 +948,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         let yeni = chars.map { c -> BTKarakteristik in
             let okunabilir = c.properties.contains(.read)
             let bildirimli = c.properties.contains(.notify) || c.properties.contains(.indicate)
+            let yazilabilir = c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse)
             var durum = "okunuyor"
             if !okunabilir {
                 durum = bildirimli ? "okunamaz (yalnız bildirim)" : "okunamaz (okuma özelliği yok)"
@@ -879,6 +960,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                                    durum: durum,
                                    okunabilir: okunabilir,
                                    bildirimli: bildirimli,
+                                   yazilabilir: yazilabilir,
                                    dinleniyor: c.isNotifying,
                                    guncelleme: nil)
         }
@@ -1161,6 +1243,12 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
             favoriler.remove(id)
             kayipBildirildi[id] = nil
             favoriAdlari[id.uuidString] = nil
+            if let p = otomatikPeripheraller[id] {
+                manager.cancelPeripheralConnection(p)
+                otomatikPeripheraller[id] = nil
+            }
+            otomatikDurum[id] = nil
+            otomatikDenemeZamani[id] = nil
         } else {
             favoriler.insert(id)
             kayipBildirildi[id] = false
