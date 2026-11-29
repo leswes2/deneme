@@ -1,5 +1,6 @@
 // Sources/BTView.swift
 import SwiftUI
+import CoreBluetooth
 import AudioToolbox
 
 enum BTSekme: String, CaseIterable, Identifiable {
