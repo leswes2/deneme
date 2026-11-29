@@ -1,5 +1,8 @@
 // Sources/AcikDosyaView.swift
 // Açık Dosya Tarayıcı — arayüz. Çekirdek (model + motor) için AcikDosyaCekirdek.swift.
+//
+// v3: Önizleme sayfasına "Tam içeriği yükle" eklendi — 4096 bayt sınırı olmadan
+// (2 MB'a kadar) dosyanın tamamını ayrı bir istekle çeker.
 
 import SwiftUI
 import UIKit
@@ -386,24 +389,67 @@ struct AcikDosyaView: View {
                         Text("Durum: \(r.statusLabel)").foregroundColor(r.statusColor)
                         Text("URL: \(r.fullURL)")
                         Text("İçerik Türü: \(r.contentType)")
-                        Text("Boyut: \(r.contentLength) bayt")
+                        Text("Boyut: \(r.sizeLabel)")
                         if !r.location.isEmpty { Text("Yönlendirme: \(r.location)") }
                         if r.isSoft404 { Text("Not: Bu sonuç sahte (soft-404) olarak işaretlendi.") }
+                        if r.verified {
+                            Text("Doğrulandı: İçerik bu yola özgü imzayı taşıyor.")
+                                .foregroundColor(.green)
+                        }
                     }
                     .font(.system(.footnote, design: .monospaced))
                     .textSelection(.enabled)
 
                     Divider()
 
-                    Text("Önizleme")
-                        .font(.caption).foregroundColor(.secondary)
-                    Text(r.preview)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        Text(engine.contentText.isEmpty ? "Önizleme (ilk 4096 bayt)" : "Tam İçerik")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        if engine.contentLoading {
+                            ProgressView().scaleEffect(0.7)
+                        } else if engine.contentText.isEmpty {
+                            Button {
+                                engine.loadFullContent(for: r, config: config)
+                            } label: {
+                                Label("Tam içeriği yükle", systemImage: "arrow.down.doc")
+                                    .font(.caption)
+                            }
+                        } else {
+                            Button {
+                                UIPasteboard.general.string = engine.contentText
+                            } label: {
+                                Label("İçeriği kopyala", systemImage: "doc.on.doc")
+                                    .font(.caption)
+                            }
+                        }
+                    }
+
+                    if !engine.contentError.isEmpty {
+                        Text(engine.contentError)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    } else if !engine.contentText.isEmpty {
+                        if engine.contentTruncated {
+                            Text("Not: İçerik 2 MB sınırında kesildi.")
+                                .font(.caption2)
+                                .foregroundColor(.orange)
+                        }
+                        Text(engine.contentText)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(r.preview)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding()
             }
+            .onAppear { engine.resetContent() }
             .navigationTitle(r.path)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
