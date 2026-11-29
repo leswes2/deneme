@@ -1,8 +1,8 @@
-# merge.py
 #!/usr/bin/env python3
 """Orijinal 3 Swift dosyasini (DarkIP / DarkPort / DarkExif) olduklari gibi okuyup birlestirir.
 Cikti: Sources/DarkIP.swift, Sources/DarkPort.swift, Sources/DarkExif.swift
-Orijinaller repo kokune veya Originals/ klasorune yuklenebilir; dosya adi onemli degil (icerikten taninir)."""
+Orijinaller repo kokune veya Originals/ klasorune yuklenebilir; dosya adi onemli degil (icerikten taninir).
+Surum numaralari (DARK_IP v27.x, dark_port v5.x.x) artik sabit degil: her surumle calisir."""
 import re, sys, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -60,8 +60,8 @@ found = {}
 cands = list((ROOT / "Originals").glob("*.swift")) + list(ROOT.glob("*.swift"))
 for p in cands:
     t = p.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
-    if "DARK_IP v27" in t and "struct IPAddr" in t: found["DI"] = t
-    elif "dark_port v5" in t and "PortScannerEngine" in t: found["PS"] = t
+    if re.search(r"DARK_IP v\d", t) and "struct IPAddr" in t: found["DI"] = t
+    elif re.search(r"dark_port v\d", t) and "PortScannerEngine" in t: found["PS"] = t
     elif "dark_exif" in t and "func exAnalyze" in t: found["EX"] = t
 missing = [k for k in ("DI", "PS", "EX") if k not in found]
 if missing:
@@ -73,7 +73,8 @@ t = strip_main(found["DI"], "DI")
 t = rename(t, mapping("DI", "di"))
 t = rep(t, "@ObservedObject var con = Console.shared", '@ObservedObject var con = Console.shared\n    @AppStorage("accentHex") var accentHex = Theme.defaultHex', "DI accent prop")
 t = rep(t, ".tint(.red)", ".tint(Color(hex: accentHex))", "DI tint")
-t = rep(t, 'Text("DARK_IP v27.0").font(.headline).foregroundColor(.boldRed)', 'Text("DARK_IP v27.0").font(.headline).foregroundColor(Color(hex: accentHex))', "DI title")
+t = rrep(t, r'Text\("(DARK_IP v[\d.]+)"\)\.font\(\.headline\)\.foregroundColor\(\.boldRed\)',
+         lambda m: 'Text("' + m.group(1) + '").font(.headline).foregroundColor(Color(hex: accentHex))', "DI title")
 t = rep(t, "running = true; con.clear()",
         'running = true; con.clear(); DSSitePreviewStore.shared.reset()\n        if !t.trimmingCharacters(in: .whitespaces).isEmpty { ScanHistory.shared.add(tool: "IP/Domain", target: t) }\n        emit("[*] Tarama zamani: \\(Stamp.now())", .yellow)', "DI history")
 t = rep(t, "DispatchQueue.main.async { Console.shared.flush(); running = false }",
@@ -93,12 +94,15 @@ t = rename(t, mapping("PS", "ps"))
 t = t.replace("ShareLink(", "ShareButton(")
 t = rep(t, ".scrollContentBackground(.hidden)", ".modifier(HideTextBackground())", "PS scrollContentBackground")
 t = rep(t, "@StateObject private var m = ScanModel()", '@StateObject private var m = ScanModel()\n    @AppStorage("accentHex") private var accentHex = Theme.defaultHex', "PS accent prop")
-t = rep(t, 'Text("dark_port v5.0.1").font(.headline).foregroundColor(.purple)', 'Text("dark_port v5.0.1").font(.headline).foregroundColor(Color(hex: accentHex))', "PS title")
+# Surumden bagimsiz: v5.0.1, v5.0.3, v5.1.0 ... hepsi eslesir
+t = rrep(t, r'Text\("(dark_port v[\d.]+)"\)\.font\(\.headline\)\.foregroundColor\(\.purple\)',
+         lambda m: 'Text("' + m.group(1) + '").font(.headline).foregroundColor(Color(hex: accentHex))', "PS title")
 t = rep(t, ".fixedSize(horizontal: false, vertical: true).id(l.id)", ".fixedSize(horizontal: false, vertical: true).modifier(RowFade()).id(l.id)", "PS rowfade", critical=False)
 t = rep(t, "lines = []; stats = Stats(); stop = false; running = true; counter = 0",
         'lines = []; stats = Stats(); stop = false; running = true; counter = 0\n        ScanHistory.shared.add(tool: cfg.udp ? "Port UDP" : "Port TCP", target: cfg.target)', "PS history")
 t = rep(t, "task = Task { await self.session(cfg); self.running = false }", "task = Task { await self.session(cfg); self.running = false; Haptics.success() }", "PS haptic")
-t = rrep(t, r'(add\("dark_port v5\.0\.1 \| Yap[^"]{1,8}: leswes2", \.header\))', r'\1\n        add("Tarama zamani: \\(Stamp.now())", .dim)', "PS timestamp")
+t = rrep(t, r'(add\("dark_port v[\d.]+ \| Yap[^"]{1,8}: leswes2", \.header\))',
+         lambda m: m.group(1) + '\n        add("Tarama zamani: \\(Stamp.now())", .dim)', "PS timestamp")
 ps = t
 
 # ---------- DarkExif ----------
