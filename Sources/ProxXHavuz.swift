@@ -146,6 +146,15 @@ final class ProxXHavuz {
         return nil
     }
 
+    /// Yalnızca SOCKS5 proxy seçer (port taraması yalnız SOCKS5 üzerinden tünellenir).
+    func secSocks5() -> ProxXSecim? {
+        kilit.lock(); defer { kilit.unlock() }
+        let aday = liste.filter { $0.tur == .socks5 && !olu.contains(anahtar($0, https: true)) }
+        guard !aday.isEmpty else { return nil }
+        sayac += 1
+        return aday[sayac % aday.count]
+    }
+
     func olduIsaretle(_ s: ProxXSecim, https: Bool) {
         kilit.lock()
         olu.insert(anahtar(s, https: https))
