@@ -1,4 +1,4 @@
-// DarkPort.swift — dark_port v5.0.2 Swift/iOS portu (Yapımcı: leswes2)
+// DarkPort.swift — dark_port v5.0.3 Swift/iOS portu (Yapımcı: leswes2)
 // Yalnızca sahibi olduğun veya yazılı izin aldığın sistemleri tara.
 // Gereksinim: iOS 16+, Swift 5 dil modu. Info.plist: NSLocalNetworkUsageDescription ekle.
 import Foundation
@@ -619,7 +619,8 @@ final class Conn: @unchecked Sendable {
         return .error(-1)
     }
     func start(_ timeout: Double) async -> CState {
-        let dl = proxyTarget != nil ? max(timeout, 3.0) : timeout
+        // Proxy modunda el sıkışma + CONNECT yanıtı için yeterli süre (eski 3 sn çok kısaydı, proxy'ler erken "ölü" sayılıyordu)
+        let dl = proxyTarget != nil ? max(timeout * 4, 6.0) : timeout
         return await withCheckedContinuation { (cont: CheckedContinuation<CState, Never>) in
             var done = false
             let fin: (CState) -> Void = { [self] s in
@@ -844,6 +845,8 @@ final class PortScannerEngine {
     var results = [Int: PortResult](); var seen = Set<Int>()
     var summaryOpen = 0; var summaryCounts: [Sev: Int] = [:]
     var proxyYokLogged = false; var proxyBitti = false
+    /// Proxy başına art arda hata sayacı (etiket -> sayı). Eşik aşılınca proxy ölü sayılır.
+    var proxyHata = [String: Int]()
     let log: (String, Tone) -> Void; let tick: (Stats) -> Void; let stopped: () -> Bool
     var lastTick = Date.distantPast
 
@@ -880,7 +883,7 @@ final class PortScannerEngine {
     func httpReq(_ path: String = "/") -> Data {
         var h = targetInput
         if h.contains(":") && !h.hasPrefix("[") { h = "[\(h)]" }
-        return Data("GET \(path) HTTP/1.1\r\nHost: \(h)\r\nUser-Agent: dark_port/5.0.2\r\nAccept: */*\r\nConnection: close\r\n\r\n".utf8)
+        return Data("GET \(path) HTTP/1.1\r\nHost: \(h)\r\nUser-Agent: dark_port/5.0.3\r\nAccept: */*\r\nConnection: close\r\n\r\n".utf8)
     }
 
     // --- HTTP ayrıştırma
@@ -1268,13 +1271,30 @@ final class PortScannerEngine {
         return nil
     }
 
-    /// SOCKS5 proxy üzerinden port denemesi. Proxy ölürse/başarısız olursa havuzdaki sıradaki SOCKS5'e geçer.
-    /// Gerçek IP ile asla doğrudan bağlanmaz; havuz tükenirse "UNCERTAIN" + "proxy yok" döner ve tarama durur.
-    /// - proxy'ye bağlanamama / el sıkışma hatası / timeout (selamlaşmada) -> proxy ölü, sıradakine geç
-    /// - SOCKS5 REP 0x05 -> hedef port KAPALI
+    /// Proxy başarılı yanıt verdi (açık/kapalı/filtreli fark etmez): art arda hata sayacı sıfırlanır.
+    func proxyBasarili(_ p: ProxXSecim) { proxyHata[p.etiket] = 0 }
+    /// Proxy'ye bağlanamadı / el sıkışma bozuk / selamlaşmada zaman aşımı.
+    /// Tek hata proxy'yi öldürmez; art arda 6 hatadan sonra havuzdan atılır ve sıradaki SOCKS5'e geçilir.
+    func proxyBasarisiz(_ p: ProxXSecim, _ neden: String) {
+        let n = (proxyHata[p.etiket] ?? 0) + 1
+        proxyHata[p.etiket] = n
+        if n >= 6 {
+            proxyHata[p.etiket] = 0
+            ProxXHavuz.paylasilan.olduIsaretle(p, https: true)
+            log("[!] Proxy ölü işaretlendi (\(p.etiket), \(neden)): sıradaki SOCKS5'e geçiliyor.", .warn)
+        }
+    }
+
+    /// SOCKS5 proxy üzerinden port denemesi. Gerçek IP ile asla doğrudan bağlanmaz.
+    /// - proxy'ye bağlanamama / el sıkışma hatası / selamlaşmada timeout -> bu deneme başarısız, sıradaki proxy ile tekrar denenir
+    ///   (art arda 6 hatada proxy ölü sayılır)
+    /// - SOCKS5 REP 0x05 -> hedef port KAPALI (birden fazla proxy varsa ikinci proxy ile doğrulanır)
     /// - REP 0x02/0x03/0x04/0x06 veya CONNECT sonrası yanıtsızlık -> hedef FİLTRELİ (proxy ölü sayılmaz)
+    /// - Havuz tükenirse: "veri yok (proxy yok)", tarama durur, gerçek IP'ye düşülmez
     func probeViaProxy(_ port: Int, azami: Int = 3) async -> PortResult? {
-        for _ in 0..<azami {
+        var deneme = 0
+        var kapaliGorulen = false
+        while deneme < azami {
             if proxyBitti { break }
             guard let proxy = ProxXHavuz.paylasilan.secSocks5() else {
                 proxyBitti = true
@@ -1282,14 +1302,15 @@ final class PortScannerEngine {
                     proxyYokLogged = true
                     log("[!] Kullanılabilir SOCKS5 proxy kalmadı: veri yok (proxy yok). Gerçek IP ile hiçbir bağlantı kurulmadı.", .fail)
                 }
-                stats.scanned += 1; stats.uncertain += 1
-                return PortResult(port: port, status: "UNCERTAIN", errorType: "Proxy yok (havuz boş)")
+                break
             }
+            deneme += 1
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
             let t0 = Date()
             let conn = Conn(host: targetIP, port: UInt16(port), proxyTarget: proxy)
             switch await conn.start(timeout) {
             case .ready:
+                proxyBasarili(proxy)
                 let lat = Date().timeIntervalSince(t0) * 1000
                 latencies.append(lat); stats.scanned += 1; stats.open += 1
                 var r: PortResult
@@ -1309,19 +1330,31 @@ final class PortScannerEngine {
                 return r
             case .refused:
                 conn.cancel()
+                proxyBasarili(proxy)
+                // Bazı proxy'ler her şeye "refused" döner: birden fazla proxy varsa kapalı sonucu bir kez daha doğrula.
+                if !kapaliGorulen && ProxXHavuz.paylasilan.toplam > 1 { kapaliGorulen = true; continue }
                 stats.scanned += 1; stats.closed += 1
                 return PortResult(port: port, status: "CLOSED", errorType: "Proxy üzerinden: Connection Refused")
             case .hedefYok:
                 conn.cancel()
+                proxyBasarili(proxy)
                 stats.scanned += 1; stats.filtered += 1
                 return PortResult(port: port, status: "FILTERED", errorType: "Proxy üzerinden: hedefe ulaşılamadı / yanıt yok")
-            case .timeout, .error:
+            case .timeout:
                 conn.cancel()
-                ProxXHavuz.paylasilan.olduIsaretle(proxy, https: true)
+                proxyBasarisiz(proxy, "zaman aşımı")
+            case .error(let e):
+                conn.cancel()
+                proxyBasarisiz(proxy, "bağlantı/el sıkışma hatası \(e)")
             }
         }
-        stats.scanned += 1; stats.uncertain += 1
-        return PortResult(port: port, status: "UNCERTAIN", errorType: "Proxy yok (hepsi öldü, gerçek IP'ye düşülmedi)")
+        stats.scanned += 1
+        if kapaliGorulen {
+            stats.closed += 1
+            return PortResult(port: port, status: "CLOSED", errorType: "Proxy üzerinden: Connection Refused")
+        }
+        stats.uncertain += 1
+        return PortResult(port: port, status: "UNCERTAIN", errorType: proxyBitti ? "Proxy yok (havuz boş, gerçek IP'ye düşülmedi)" : "Proxy denemeleri başarısız (gerçek IP'ye düşülmedi)")
     }
 
     // --- Çıktı
@@ -1471,9 +1504,14 @@ final class ScanModel: ObservableObject {
     }
 
     func session(_ cfg: ScanConfig) async {
-        add("dark_port v5.0.2 | Yapımcı: leswes2", .header)
+        add("dark_port v5.0.3 | Yapımcı: leswes2", .header)
         add("Yalnızca sahibi olduğun veya yazılı izin aldığın sistemleri tara.\n", .dim)
         let proxyAktif = ProxXHavuz.proxyModu
+        // Port taraması yalnız SOCKS5 tüneli destekler: HTTP/HTTPS seçiliyse hiç başlama, gerçek IP'ye düşme.
+        if proxyAktif && ProxXHavuz.turKodu != "socks5" {
+            add("[!] Port taramasında yalnız SOCKS5 desteklenir (seçili tür: \(ProxXHavuz.turEtiketi)). Tarama başlamadı: veri yok (proxy türü uygun değil). Gerçek IP ile bağlantı kurulmadı.", .fail)
+            return
+        }
         let targets: [String]
         do { targets = try expandTargets(cfg.target) } catch { add("[!] \((error as? Msg)?.s ?? "Hedef hatası")", .fail); return }
         if targets.isEmpty { add("[!] Hedef girilmedi.", .fail); return }
@@ -1492,12 +1530,12 @@ final class ScanModel: ObservableObject {
                 conc = max(10, lim - 300)
             }
         } else { add("[!] Uyarı: FD limiti okunamadı/yükseltilemedi. Yüksek eşzamanlılıkta bağlantı hataları görebilirsin.", .warn) }
-        if proxyAktif && conc > 20 {
-            add("[*] Proxy modu: tek bir SOCKS5 üzerine binmemesi için eşzamanlılık 20'ye düşürüldü.", .dim)
-            conc = 20
+        if proxyAktif && conc > 10 {
+            add("[*] Proxy modu: proxy aşırı yüklenip yanlış sonuç vermesin diye eşzamanlılık 10'a düşürüldü.", .dim)
+            conc = 10
         }
         if proxyAktif && ports.count > 2000 {
-            add("[*] Proxy modunda \(ports.count) port uzun sürebilir (filtreli portlar proxy başına ~3 sn bekler). 'top' veya 'crit' önerilir.", .dim)
+            add("[*] Proxy modunda \(ports.count) port çok uzun sürer (filtreli portlar proxy başına ~6 sn bekler). 'top' veya 'crit' önerilir.", .dim)
         }
         func v6For(_ t: String) -> Bool {
             var a = in6_addr()
@@ -1559,7 +1597,7 @@ struct ContentView: View {
     @State private var showOpts = false
     var body: some View {
         VStack(spacing: 8) {
-            Text("dark_port v5.0.2").font(.headline).foregroundColor(.purple)
+            Text("dark_port v5.0.3").font(.headline).foregroundColor(.purple)
             TextEditor(text: $cfg.target).font(.system(.footnote, design: .monospaced)).frame(height: 64)
                 .scrollContentBackground(.hidden).background(Color.gray.opacity(0.2)).cornerRadius(8)
                 .overlay(alignment: .topLeading) { if cfg.target.isEmpty { Text("Hedef: IP, domain, 10.0.0.0/24, 10.0.0.1-20, virgül/satır ile çoklu (# yorum)").font(.caption).foregroundColor(.gray).padding(8).allowsHitTesting(false) } }
@@ -1575,6 +1613,7 @@ struct ContentView: View {
                 HStack { Text("Timeout sn"); TextField("", value: $cfg.timeout, format: .number).keyboardType(.decimalPad).textFieldStyle(.roundedBorder) }
                 HStack { Text("Delay sn"); TextField("", value: $cfg.delay, format: .number).keyboardType(.decimalPad).textFieldStyle(.roundedBorder) }
             }.font(.footnote)
+            ProxXAyarKutusu(portEkrani: true)
             HStack {
                 Button(m.running ? "Durdur" : "Taramayı Başlat") { m.running ? m.cancel() : m.start(cfg) }
                     .buttonStyle(.borderedProminent).tint(m.running ? .red : .green)
