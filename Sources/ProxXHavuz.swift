@@ -1,6 +1,7 @@
 // Sources/ProxXHavuz.swift
 // Ortak proxy havuzu: IP ve port sorguları aynı listeyi kullanır.
 import Foundation
+import SwiftUI
 
 struct ProxXSecim {
     let tur: ProxXTur
@@ -32,6 +33,7 @@ final class ProxXHavuz {
     static let paylasilan = ProxXHavuz()
     static let modAnahtari = "proxx_mod_proxy"
     static let listeAnahtari = "proxx_elle_liste"
+    static let turAnahtari = "proxx_tur"
 
     private let kilit = NSLock()
     private var liste: [ProxXSecim] = []
@@ -46,6 +48,35 @@ final class ProxXHavuz {
     static var proxyModu: Bool {
         get { UserDefaults.standard.bool(forKey: modAnahtari) }
         set { UserDefaults.standard.set(newValue, forKey: modAnahtari) }
+    }
+
+    /// Elle seçilen proxy türü: "socks5" (varsayılan), "http" veya "https".
+    /// Listedeki tüm satırlar bu türde yorumlanır; tür tahmin edilmez.
+    static var turKodu: String {
+        get {
+            let k = UserDefaults.standard.string(forKey: turAnahtari) ?? "socks5"
+            return ["socks5", "http", "https"].contains(k) ? k : "socks5"
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: turAnahtari)
+            paylasilan.yenidenOku()
+        }
+    }
+
+    static var secilenTur: ProxXTur {
+        switch turKodu {
+        case "http": return .http
+        case "https": return .https
+        default: return .socks5
+        }
+    }
+
+    static var turEtiketi: String {
+        switch turKodu {
+        case "http": return "HTTP"
+        case "https": return "HTTPS"
+        default: return "SOCKS5"
+        }
     }
 
     static var elleListe: String {
@@ -68,23 +99,20 @@ final class ProxXHavuz {
         var yeni: [ProxXSecim] = []
         var gorulen = Set<String>()
         var hata: [String] = []
+        let tur = ProxXHavuz.secilenTur
         let metin = ProxXHavuz.elleListe
         for parca in metin.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             var s = String(parca).trimmingCharacters(in: .whitespaces)
             if s.isEmpty || s.hasPrefix("#") { continue }
-            var tur: ProxXTur = .socks5
+            // Tür elle seçilir: önek varsa yalnız atılır, satır seçili türde yorumlanır.
             if let r = s.range(of: "://") {
                 let sema = String(s[s.startIndex..<r.lowerBound]).lowercased()
-                switch sema {
-                case "socks5": tur = .socks5; s = String(s[r.upperBound...])
-                case "http": tur = .http; s = String(s[r.upperBound...])
-                case "https": tur = .https; s = String(s[r.upperBound...])
-                default:
+                guard ["socks5", "http", "https"].contains(sema) else {
                     hata.append("\(s): bilinmeyen önek '\(sema)'")
                     continue
                 }
+                s = String(s[r.upperBound...])
             }
-            // Önek yoksa (düz "ip:port") varsayılan olarak SOCKS5 kabul edilir.
             while s.hasSuffix("/") { s.removeLast() }
             if s.contains("@") {
                 hata.append("\(s): kimlik bilgili proxy desteklenmiyor")
@@ -129,22 +157,19 @@ final class ProxXHavuz {
 
     // MARK: Seçim ve ölü eleme
 
-    /// https isteği için SOCKS5 -> HTTPS -> HTTP, http isteği için HTTP -> HTTPS -> SOCKS5 sırasıyla canlı proxy seçer.
+    /// Yalnızca elle seçilen türden canlı proxy seçer. Başka türe düşülmez.
     /// Canlı proxy yoksa nil döner; çağıran gerçek IP'ye düşmemelidir.
     func sec(https: Bool) -> ProxXSecim? {
         kilit.lock(); defer { kilit.unlock() }
-        let sira: [ProxXTur] = https ? [.socks5, .https, .http] : [.http, .https, .socks5]
-        for tur in sira {
-            let aday = liste.filter { $0.tur == tur && !olu.contains(anahtar($0, https: https)) }
-            if !aday.isEmpty {
-                sayac += 1
-                return aday[sayac % aday.count]
-            }
-        }
-        return nil
+        let tur = ProxXHavuz.secilenTur
+        let aday = liste.filter { $0.tur == tur && !olu.contains(anahtar($0, https: https)) }
+        guard !aday.isEmpty else { return nil }
+        sayac += 1
+        return aday[sayac % aday.count]
     }
 
     /// Yalnızca SOCKS5 proxy seçer (port taraması yalnız SOCKS5 üzerinden tünellenir).
+    /// Seçili tür SOCKS5 değilse listede SOCKS5 satırı olmadığı için nil döner.
     func secSocks5() -> ProxXSecim? {
         kilit.lock(); defer { kilit.unlock() }
         let aday = liste.filter { $0.tur == .socks5 && !olu.contains(anahtar($0, https: true)) }
@@ -179,7 +204,70 @@ final class ProxXHavuz {
 
     func ozet() -> String {
         let t = toplam
-        if t == 0 { return "proxy listesi boş" }
-        return "\(t) proxy (https için canlı: \(canliSayisi(https: true)), http için canlı: \(canliSayisi(https: false)))"
+        if t == 0 { return "\(ProxXHavuz.turEtiketi) proxy listesi boş" }
+        return "\(t) \(ProxXHavuz.turEtiketi) proxy (https için canlı: \(canliSayisi(https: true)), http için canlı: \(canliSayisi(https: false)))"
+    }
+}
+
+// MARK: - Ortak arayüz (IP ve port ekranı aynı kutuyu kullanır)
+
+/// Proxy listesi düzenleme ekranı. Satırlar seçili türde yorumlanır.
+struct ProxXListeEkrani: View {
+    @Environment(\.presentationMode) var pm
+    @State private var metin = ProxXHavuz.elleListe
+    @State private var ozet = ProxXHavuz.paylasilan.ozet()
+    @State private var hatalar = ProxXHavuz.paylasilan.hataMetinleri
+    var body: some View {
+        NavigationView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Seçili tür: \(ProxXHavuz.turEtiketi). Her satıra bir proxy yaz (ip:port). Önek olsa da olmasa da satırlar bu türde okunur. Kimlik bilgili proxy desteklenmez.")
+                    .font(.caption)
+                TextEditor(text: $metin)
+                    .font(.system(size: 12, design: .monospaced))
+                    .autocapitalization(.none).disableAutocorrection(true)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.5)))
+                    .onChange(of: metin) { v in
+                        ProxXHavuz.elleListe = v
+                        ozet = ProxXHavuz.paylasilan.ozet()
+                        hatalar = ProxXHavuz.paylasilan.hataMetinleri
+                    }
+                Text(ozet).font(.caption)
+                ForEach(Array(hatalar.enumerated()), id: \.offset) { item in
+                    Text(item.element).font(.caption2).foregroundColor(.red)
+                }
+            }
+            .padding()
+            .navigationTitle("Proxy Listesi")
+            .navigationBarItems(trailing: Button("Kapat") { pm.wrappedValue.dismiss() })
+        }
+    }
+}
+
+/// Proxy modu anahtarı + tür seçici + liste düğmesi.
+/// portEkrani true ise HTTP/HTTPS seçilince "yalnız SOCKS5" uyarısı gösterir.
+struct ProxXAyarKutusu: View {
+    let portEkrani: Bool
+    @State private var acik = ProxXHavuz.proxyModu
+    @State private var tur = ProxXHavuz.turKodu
+    @State private var listeAcik = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Proxy modu", isOn: $acik)
+                .onChange(of: acik) { v in ProxXHavuz.proxyModu = v }
+            Picker("Proxy türü", selection: $tur) {
+                Text("HTTP").tag("http")
+                Text("HTTPS").tag("https")
+                Text("SOCKS5").tag("socks5")
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: tur) { v in ProxXHavuz.turKodu = v }
+            if portEkrani && tur != "socks5" {
+                Text("Port taramasında yalnız SOCKS5 desteklenir. HTTP/HTTPS seçiliyken tarama başlamaz.")
+                    .font(.caption2).foregroundColor(.orange)
+            }
+            Button("Proxy listesi") { listeAcik = true }
+        }
+        .font(.footnote)
+        .sheet(isPresented: $listeAcik, onDismiss: { tur = ProxXHavuz.turKodu }) { ProxXListeEkrani() }
     }
 }
