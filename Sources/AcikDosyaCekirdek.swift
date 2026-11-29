@@ -8,6 +8,14 @@
 //  - İçerik doğrulama (ADValidator): .git/HEAD "ref:" ile başlamalı, .yml/.env/.sql HTML dönmemeli vb.
 //    HTML dönen "dosya" yolları elenir, imzası tutanlar "verified" işaretlenir.
 //  - Boyut: 4096 B artık okuma sınırı olduğu için gerçek boyut sanılmaz (lengthKnown).
+//
+// v3 güçlendirmeleri:
+//  - Kelime listesi genişletildi (WordPress, Laravel, Django, Spring Boot, Node.js yolları).
+//  - normalize(): host'suz hedef artık tarama başlamadan reddediliyor (önceden her yol tek tek hata veriyordu).
+//  - ADWordlist.cleanExtra(): özel yol kutusuna tam URL yapıştırılırsa sadece yol kısmı alınıyor.
+//  - retryDelay(): Retry-After başlığı tarih formatında gelirse artık doğru hesaplanıyor.
+//  - Tam içerik görüntüleme: fetchFull() + loadFullContent() — 4096 bayt sınırı olmadan,
+//    2 MB'a kadar dosyanın tamamını çeker (ayrı istek, taramayı etkilemez).
 
 import SwiftUI
 import Foundation
@@ -94,9 +102,7 @@ enum ADWordlist {
         add(log, .log)
         add(misc, .misc)
         for raw in extra {
-            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty else { continue }
-            let p = t.hasPrefix("/") ? t : "/" + t
+            guard let p = cleanExtra(raw) else { continue }
             out.append(ADPath(path: p, category: .misc))
         }
         if !extensions.isEmpty {
@@ -111,6 +117,21 @@ enum ADWordlist {
         return out.filter { seen.insert($0.path).inserted }
     }
 
+    /// Kullanıcı özel yol kutusuna yanlışlıkla tam bir URL yapıştırırsa
+    /// (ör. "https://site.com/admin") sadece "/admin" kısmını ayıklar.
+    static func cleanExtra(_ raw: String) -> String? {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        if t.lowercased().hasPrefix("http://") || t.lowercased().hasPrefix("https://"),
+           let comps = URLComponents(string: t) {
+            var p = comps.percentEncodedPath
+            if p.isEmpty { p = "/" }
+            if let q = comps.percentEncodedQuery, !q.isEmpty { p += "?\(q)" }
+            t = p
+        }
+        return t.hasPrefix("/") ? t : "/" + t
+    }
+
     static let admin = [
         "/admin", "/admin/", "/admin.php", "/admin.html", "/administrator",
         "/admin/login", "/admin/login.php", "/admin-login", "/adminarea",
@@ -121,7 +142,11 @@ enum ADWordlist {
         "/dashboard", "/dashboard/", "/panel", "/panel/", "/controlpanel",
         "/webadmin", "/webadmin/", "/moderator", "/moderator/",
         "/login", "/login.php", "/login.html", "/signin", "/sign-in",
-        "/user/login", "/account/login", "/auth", "/auth/login"
+        "/user/login", "/account/login", "/auth", "/auth/login",
+        // Django
+        "/admin/login/",
+        // Diğer CMS'ler
+        "/typo3/", "/umbraco/", "/administrator/index.php"
     ]
 
     static let backup = [
@@ -138,13 +163,16 @@ enum ADWordlist {
 
     static let config = [
         "/.env", "/.env.local", "/.env.backup", "/.env.production",
-        "/.env.dev", "/.env.old", "/config.php", "/config.php.bak",
+        "/.env.dev", "/.env.old", "/.env.example", "/.env.testing",
+        "/config.php", "/config.php.bak",
         "/config.json", "/config.yml", "/config.yaml", "/configuration.php",
         "/settings.php", "/settings.json", "/wp-config.php",
-        "/wp-config.php.bak", "/web.config", "/app.config",
+        "/wp-config.php.bak", "/wp-config.php.old", "/wp-config.php.save",
+        "/wp-config.php~", "/web.config", "/app.config",
         "/.htaccess", "/.htpasswd", "/application.properties",
         "/config/database.yml", "/config/secrets.yml",
-        "/docker-compose.yml", "/docker-compose.yaml", "/Dockerfile",
+        "/docker-compose.yml", "/docker-compose.yaml", "/docker-compose.override.yml",
+        "/Dockerfile", "/.dockerignore",
         "/composer.json", "/composer.lock", "/package.json",
         "/package-lock.json", "/.npmrc", "/appsettings.json",
         "/local.settings.json"
@@ -163,9 +191,15 @@ enum ADWordlist {
         "/api/users", "/api/user", "/api/login", "/api/auth",
         "/api/docs", "/api-docs", "/swagger.json", "/swagger.yaml",
         "/swagger-ui.html", "/swagger-ui/", "/graphql", "/graphiql",
+        "/graphql/schema.json", "/.well-known/graphql",
         "/.well-known/security.txt", "/.well-known/openid-configuration",
         "/status", "/health", "/healthz", "/metrics", "/actuator",
-        "/actuator/health", "/actuator/env", "/debug", "/debug/vars"
+        "/actuator/health", "/actuator/env", "/actuator/beans",
+        "/actuator/mappings", "/actuator/configprops", "/actuator/heapdump",
+        "/actuator/loggers", "/actuator/threaddump",
+        "/debug", "/debug/vars",
+        // WordPress REST
+        "/wp-json/", "/wp-json/wp/v2/users", "/xmlrpc.php"
     ]
 
     static let upload = [
@@ -173,14 +207,20 @@ enum ADWordlist {
         "/files/", "/media", "/media/", "/static", "/static/",
         "/assets", "/assets/", "/storage", "/storage/", "/tmp",
         "/tmp/", "/temp", "/temp/", "/cache", "/cache/",
-        "/public/uploads", "/data", "/data/", "/attachments"
+        "/public/uploads", "/data", "/data/", "/attachments",
+        // Laravel
+        "/storage/logs/", "/storage/framework/", "/bootstrap/cache/",
+        // WordPress
+        "/wp-content/", "/wp-content/uploads/", "/wp-includes/",
+        // Django
+        "/static/admin/"
     ]
 
     static let log = [
         "/log", "/log/", "/logs", "/logs/", "/error.log",
         "/error_log", "/access.log", "/debug.log", "/application.log",
         "/server.log", "/npm-debug.log", "/laravel.log",
-        "/storage/logs/laravel.log"
+        "/storage/logs/laravel.log", "/wp-content/debug.log"
     ]
 
     static let misc = [
@@ -189,7 +229,15 @@ enum ADWordlist {
         "/test.php", "/test.html", "/phpinfo.php", "/info.php",
         "/server-status", "/server-info", "/README.md", "/readme.txt",
         "/CHANGELOG.md", "/LICENSE", "/.well-known/", "/humans.txt",
-        "/favicon.ico", "/index.php~", "/web.xml"
+        "/favicon.ico", "/index.php~", "/web.xml",
+        // Laravel
+        "/artisan", "/vendor/", "/vendor/composer/installed.json",
+        // Node.js
+        "/node_modules/", "/yarn.lock", "/pnpm-lock.yaml", "/.yarnrc",
+        // Django
+        "/__debug__/",
+        // Docker/K8s
+        "/k8s/", "/kubernetes/", "/helm/"
     ]
 }
 
@@ -492,6 +540,12 @@ final class ADEngine: ObservableObject {
     @Published var running = false
     @Published var progressText = "Hazır"
 
+    // Tam içerik görüntüleme (v3)
+    @Published var contentLoading = false
+    @Published var contentText = ""
+    @Published var contentTruncated = false
+    @Published var contentError = ""
+
     private var task: Task<Void, Never>?
     private var runID = UUID()
 
@@ -499,7 +553,7 @@ final class ADEngine: ObservableObject {
         guard !running, !paths.isEmpty else { return }
         let base = ADEngine.normalize(target: target, scheme: config.scheme)
         guard !base.isEmpty else {
-            progressText = "Geçersiz hedef"
+            progressText = "Geçersiz hedef (host bulunamadı)"
             return
         }
         let run = UUID()
@@ -592,16 +646,100 @@ final class ADEngine: ObservableObject {
         progressText = text
     }
 
+    // MARK: Tam içerik görüntüleme (v3)
+
+    func resetContent() {
+        contentLoading = false
+        contentText = ""
+        contentTruncated = false
+        contentError = ""
+    }
+
+    func loadFullContent(for result: ADResult, config: ADConfig) {
+        guard !contentLoading else { return }
+        contentLoading = true
+        contentText = ""
+        contentTruncated = false
+        contentError = ""
+        Task { [weak self] in
+            guard let self else { return }
+            let (text, truncated, error) = await ADEngine.fetchFull(url: result.fullURL, config: config)
+            self.contentLoading = false
+            if !error.isEmpty {
+                self.contentError = error
+            } else {
+                self.contentText = text
+                self.contentTruncated = truncated
+            }
+        }
+    }
+
+    /// Tarama sırasında kullanılan 4096 baytlık okuma sınırı olmadan, dosyanın
+    /// tamamını (2 MB'a kadar) ayrı bir istekle çeker. Taramayı etkilemez.
+    nonisolated static func fetchFull(url: String, config: ADConfig) async -> (text: String, truncated: Bool, error: String) {
+        guard let u = URL(string: url) else { return ("", false, "Geçersiz URL") }
+        let session = ADEngine.makeSession(config)
+        defer { session.finishTasksAndInvalidate() }
+
+        var req = URLRequest(url: u)
+        req.httpMethod = "GET"
+        req.timeoutInterval = max(config.timeout, 10)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue(config.userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
+        for (k, v) in config.parsedHeaders() { req.setValue(v, forHTTPHeaderField: k) }
+
+        let cap = 2 * 1024 * 1024 // 2 MB güvenlik sınırı
+
+        do {
+            let (bytes, response) = try await session.bytes(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                return ("", false, "Geçersiz cevap")
+            }
+            var data = Data()
+            var truncated = false
+            do {
+                for try await b in bytes {
+                    data.append(b)
+                    if data.count >= cap { truncated = true; break }
+                }
+            } catch {
+                if Task.isCancelled { return ("", false, "İptal edildi") }
+                // Bağlantı yarıda kesildiyse elde edilen kısmı yine de göster.
+            }
+            if data.isEmpty {
+                return ("[boş içerik] (HTTP \(http.statusCode))", false, "")
+            }
+            let ctype = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            if ctype.contains("image") || ctype.contains("zip") || ctype.contains("octet-stream")
+                || ctype.contains("pdf") || ctype.contains("gzip") || data.contains(0) {
+                return ("[ikili içerik - \(data.count) bayt, metin olarak gösterilemiyor]", truncated, "")
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            return (text, truncated, "")
+        } catch {
+            if Task.isCancelled { return ("", false, "İptal edildi") }
+            return ("", false, "Hata: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Yardımcılar
 
+    /// Hedefi normalize eder; host bulunamazsa boş döner (tarama başlamadan reddedilir).
     static func normalize(target: String, scheme: String) -> String {
         var t = target.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return "" }
         while t.hasSuffix("/") { t.removeLast() }
+        let full: String
         if t.lowercased().hasPrefix("http://") || t.lowercased().hasPrefix("https://") {
-            return t
+            full = t
+        } else {
+            full = "\(scheme)://\(t)"
         }
-        return "\(scheme)://\(t)"
+        guard let comps = URLComponents(string: full), let host = comps.host, !host.isEmpty else {
+            return ""
+        }
+        return full
     }
 
     nonisolated static func makeSession(_ c: ADConfig) -> URLSession {
@@ -614,6 +752,21 @@ final class ADEngine: ObservableObject {
         let delegate = ADSessionDelegate(followRedirects: c.followRedirects,
                                          acceptInvalidCerts: c.acceptInvalidCerts)
         return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+    }
+
+    /// Retry-After başlığını yorumlar: saniye sayısı olabilir ya da HTTP tarih formatında
+    /// gelebilir (ör. "Fri, 07 Nov 2026 00:00:00 GMT"). İkisi de çözülemezse 2 sn varsayılır.
+    nonisolated static func retryDelay(from header: String?) -> Double {
+        guard let h = header?.trimmingCharacters(in: .whitespaces), !h.isEmpty else { return 2 }
+        if let seconds = Double(h) { return max(0, min(seconds, 15)) }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(identifier: "GMT")
+        fmt.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = fmt.date(from: h) {
+            return max(0, min(date.timeIntervalSinceNow, 15))
+        }
+        return 2
     }
 
     /// Olmayan yolları FARKLI biçimlerde dener (düz, / ile biten, .php/.txt/.yml/.zip uzantılı,
@@ -708,7 +861,7 @@ final class ADEngine: ObservableObject {
 
                 if http.statusCode == 429 && config.autoRetry429 && attempt < 2 {
                     attempt += 1
-                    let wait = max(0, min(Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 2, 10))
+                    let wait = ADEngine.retryDelay(from: http.value(forHTTPHeaderField: "Retry-After"))
                     try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                     continue
                 }
