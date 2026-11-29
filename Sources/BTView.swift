@@ -7,6 +7,7 @@ enum BTSekme: String, CaseIterable, Identifiable {
     case istatistik = "İstatistik"
     case gunluk = "Günlük"
     case gecmis = "Geçmiş"
+    case yazma = "Yazma Günlüğü"
     var id: String { rawValue }
 }
 
@@ -47,8 +48,10 @@ struct BLEView: View {
                     istatistikBolumu(tarayici.istatistik)
                 } else if sekme == .gunluk {
                     gunlukBolumu
-                } else {
+                } else if sekme == .gecmis {
                     gecmisBolumu
+                } else {
+                    yazmaGunluguBolumu
                 }
             }
             .listStyle(.insetGrouped)
@@ -232,6 +235,55 @@ struct BLEView: View {
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
+            }
+        }
+    }
+
+    // MARK: Yazma günlüğü sekmesi
+
+    @ViewBuilder
+    private var yazmaGunluguBolumu: some View {
+        Section {
+            Text("Son en fazla 300 yazma işlemi gösterilir.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        Section("Kayıtlar (\(tarayici.yazmaGecmisi.count))") {
+            if tarayici.yazmaGecmisi.isEmpty {
+                Text("veri yok (henüz yazma yapılmadı)").foregroundColor(.secondary)
+            }
+            ForEach(tarayici.yazmaGecmisi) { k in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(k.cihazAdi).font(.footnote.weight(.semibold))
+                        if k.ciddi {
+                            Text("Ciddi")
+                                .font(.caption2.weight(.bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.red)
+                                .cornerRadius(5)
+                        }
+                    }
+                    Text("\(BTTarayici.karakteristikAdi(k.karakteristik)) · \(k.karakteristik.uuidString)")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text("Gönderilen: \(k.gonderilenHex)")
+                        .font(.caption2)
+                    Text("Sonuç: \(k.sonuc)")
+                        .font(.caption2)
+                        .foregroundColor(k.sonuc.hasPrefix("Hata") ? .red : .secondary)
+                    if let d = k.dogrulama {
+                        Text("Doğrulama: \(d)")
+                            .font(.caption2)
+                            .foregroundColor(d.hasPrefix("Doğrulandı") ? .green : .orange)
+                    }
+                    Text(k.zaman, style: .time)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -544,12 +596,82 @@ private struct BTGrafik: View {
     }
 }
 
+private struct BTYazmaAlani: View {
+    let servisID: BTServis.ID
+    let karakteristikID: CBUUID
+    @ObservedObject var tarayici: BTTarayici
+    @State private var girdi: String = ""
+    @State private var format: BTYazmaFormat = .hex
+    @State private var dogrula: Bool = true
+    @State private var onayAcik = false
+
+    private var ciddi: Bool { tarayici.karakteristikCiddiMi(karakteristikID) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Format", selection: $format) {
+                ForEach(BTYazmaFormat.allCases) { f in Text(f.rawValue).tag(f) }
+            }
+            .pickerStyle(.segmented)
+            TextField(format == .hex ? "Hex (ör. AA 01 FF)" : "Metin", text: $girdi)
+                .textFieldStyle(.roundedBorder)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+            Toggle("Yazdıktan sonra doğrula (geri oku)", isOn: $dogrula)
+                .font(.caption)
+            if ciddi {
+                Label("Bilinmeyen/özel karakteristik — davranış belirsiz", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.red)
+            }
+            let sablonlar = tarayici.uygulanabilirSablonlar(servisID: servisID, karakteristikID: karakteristikID)
+            if !sablonlar.isEmpty {
+                Text("Bilinen komutlar").font(.caption2).foregroundColor(.secondary)
+                ForEach(sablonlar) { s in
+                    Button {
+                        girdi = s.hex
+                        format = .hex
+                    } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack {
+                                Text(s.ad).font(.caption.weight(.semibold))
+                                if s.ciddi {
+                                    Text("Ciddi")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 4)
+                                        .background(Color.red)
+                                        .cornerRadius(4)
+                                }
+                            }
+                            Text(s.aciklama).font(.caption2).foregroundColor(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Button("Yaz") {
+                onayAcik = true
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(girdi.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .alert("Bu bilinmeyen cihazı değiştirebilir. Emin misiniz?", isPresented: $onayAcik) {
+            Button("Vazgeç", role: .cancel) {}
+            Button("Yaz", role: .destructive) {
+                tarayici.yaz(servisID: servisID, karakteristikID: karakteristikID, girdi: girdi, format: format, dogrulamaIstenen: dogrula)
+            }
+        }
+    }
+}
+
 struct BTDetayView: View {
     let cihaz: BTCihaz
     @ObservedObject var tarayici: BTTarayici
     @State private var etiketMetni: String = ""
     @State private var bulModuAcik = false
     @State private var sonBipZamani = Date.distantPast
+    @State private var topluOnayAcik = false
 
     private var guncel: BTCihaz {
         tarayici.cihazlar.first(where: { $0.id == cihaz.id }) ?? cihaz
@@ -718,6 +840,26 @@ struct BTDetayView: View {
                     }
                 }
             }
+            if c.baglanabilir && ozet.yazilabilirKarakteristik > 0 {
+                Section("Toplu yazma denemesi") {
+                    if tarayici.topluDenemeCalisiyor {
+                        Text("Çalışıyor: \(tarayici.topluDenemeIlerleme)")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
+                    Button("Tüm yazılabilir karakteristiklere test (00) yaz", role: .destructive) {
+                        topluOnayAcik = true
+                    }
+                    .disabled(tarayici.topluDenemeCalisiyor)
+                    Text("Her yazılabilir karakteristiğe 0x00 yazar, sonucu Yazma Günlüğü'ne kaydeder. Cihazı değiştirebilir, geri alınamayabilir.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .alert("Tüm yazılabilir karakteristiklere test baytı yazılacak. Bu işlem cihazı değiştirebilir. Emin misiniz?", isPresented: $topluOnayAcik) {
+                    Button("Vazgeç", role: .cancel) {}
+                    Button("Devam et", role: .destructive) { tarayici.topluYazmaDenemesi() }
+                }
+            }
             Section("Gizlilik skoru") {
                 bilgi("Puan", "\(gz.puan)/100 (\(gz.sinif))")
                 ForEach(Array(gz.satirlar.enumerated()), id: \.offset) { _, s in
@@ -837,6 +979,15 @@ struct BTDetayView: View {
                 }
                 .font(.caption)
                 .buttonStyle(.bordered)
+            }
+            if k.yazilabilir {
+                Divider()
+                BTYazmaAlani(servisID: servisID, karakteristikID: k.id, tarayici: tarayici)
+                if let durum = k.sonYazmaDurumu {
+                    Text("Son yazma: \(durum)\(k.sonYazilanHex.map { " (\($0))" } ?? "")")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
             }
         }
         .padding(.vertical, 2)
