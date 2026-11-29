@@ -72,22 +72,20 @@ final class ProxXHavuz {
         for parca in metin.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             var s = String(parca).trimmingCharacters(in: .whitespaces)
             if s.isEmpty || s.hasPrefix("#") { continue }
-            guard let r = s.range(of: "://") else {
-                hata.append("\(s): önek yok (socks5:// http:// https:// yaz)")
-                continue
+            var tur: ProxXTur = .socks5
+            if let r = s.range(of: "://") {
+                let sema = String(s[s.startIndex..<r.lowerBound]).lowercased()
+                switch sema {
+                case "socks5": tur = .socks5; s = String(s[r.upperBound...])
+                case "http": tur = .http; s = String(s[r.upperBound...])
+                case "https": tur = .https; s = String(s[r.upperBound...])
+                default:
+                    hata.append("\(s): bilinmeyen önek '\(sema)'")
+                    continue
+                }
             }
-            let sema = String(s[s.startIndex..<r.lowerBound]).lowercased()
-            s = String(s[r.upperBound...])
+            // Önek yoksa (düz "ip:port") varsayılan olarak SOCKS5 kabul edilir.
             while s.hasSuffix("/") { s.removeLast() }
-            let tur: ProxXTur
-            switch sema {
-            case "socks5": tur = .socks5
-            case "http": tur = .http
-            case "https": tur = .https
-            default:
-                hata.append("\(s): bilinmeyen önek '\(sema)'")
-                continue
-            }
             if s.contains("@") {
                 hata.append("\(s): kimlik bilgili proxy desteklenmiyor")
                 continue
