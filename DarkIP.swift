@@ -8,6 +8,8 @@ import CryptoKit
 import Darwin
 
 let NONE = "NONE"
+let PROXY_NA = "veri yok (proxy modunda kullanılamaz)"
+var PROXY_ACTIVE = false
 func r2(_ x: Double) -> Double { (x * 100).rounded() / 100 }
 func nd(_ d: Double?) -> String { d == nil ? NONE : "\(d!)" }
 
@@ -458,13 +460,13 @@ struct Resp {
     var finalURL = ""
 }
 final class Fetcher: NSObject, URLSessionDataDelegate {
-    let follow: Bool; let maxBytes: Int?
+    let follow: Bool; let maxBytes: Int?; let strict: Bool
     var data = Data(); var response: HTTPURLResponse?; var error: Error?
     let sem = DispatchSemaphore(value: 0)
-    init(follow: Bool, maxBytes: Int?) { self.follow = follow; self.maxBytes = maxBytes }
+    init(follow: Bool, maxBytes: Int?, strict: Bool = false) { self.follow = follow; self.maxBytes = maxBytes; self.strict = strict }
     func urlSession(_ s: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust, let t = challenge.protectionSpace.serverTrust {
+        if !strict, challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust, let t = challenge.protectionSpace.serverTrust {
             completionHandler(.useCredential, URLCredential(trust: t))
         } else { completionHandler(.performDefaultHandling, nil) }
     }
@@ -487,24 +489,30 @@ func splitCookies(_ s: String?) -> [String] {
     guard let s = s, !s.isEmpty else { return [] }
     return rxSplit(#",\s*(?=[^;,=\s]+=)"#, s)
 }
-func req(_ urlStr: String, timeout: Double = 5, method: String = "GET", payload: [String: Any]? = nil,
-         headers: [String: String] = [:], parseJSON: Bool = true, maxBytes: Int? = nil, follow: Bool = true, web: Bool = false) -> Resp {
+
+/// Tek bir HTTP isteği. proxy verilmişse yalnızca o proxy üzerinden gider.
+/// Proxy modu açıkken proxy'siz çağrılırsa istek yapılmaz (gerçek IP sızmaz).
+func reqCore(_ urlStr: String, timeout: Double, method: String, payload: [String: Any]?,
+             headers: [String: String], parseJSON: Bool, maxBytes: Int?, follow: Bool, web: Bool, proxy: ProxXSecim?) -> Resp {
     var r = Resp(); let t0 = Date()
     func el() -> Double { r2(Date().timeIntervalSince(t0) * 1000) }
+    if PROXY_ACTIVE && proxy == nil { r.type = "NO_PROXY"; r.error = "veri yok (proxy yok)"; return r }
     guard let url = URL(string: urlStr) else { r.error = "bad url"; return r }
-    logDebug("HTTP İstem -> \(urlStr)")
-    var rq = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    let to = proxy != nil ? timeout + 4 : timeout
+    logDebug("HTTP İstem -> \(urlStr)" + (proxy != nil ? " [proxy: \(proxy!.etiket)]" : ""))
+    var rq = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: to)
     rq.httpMethod = method; rq.httpShouldHandleCookies = false
     var h = ["User-Agent": randomUA(), "Accept": web ? "text/html,application/xhtml+xml,*/*;q=0.8" : "application/json, text/plain, */*"]
     for (k, v) in headers { h[k] = v }
     if let p = payload, let d = try? JSONSerialization.data(withJSONObject: p) { rq.httpBody = d; h["Content-Type"] = "application/json" }
     for (k, v) in h { rq.setValue(v, forHTTPHeaderField: k) }
-    let f = Fetcher(follow: follow, maxBytes: maxBytes)
+    let f = Fetcher(follow: follow, maxBytes: maxBytes, strict: proxy != nil && !web)
     let cfg = URLSessionConfiguration.ephemeral
-    cfg.httpCookieStorage = nil; cfg.urlCache = nil; cfg.timeoutIntervalForResource = timeout + 2
+    cfg.httpCookieStorage = nil; cfg.urlCache = nil; cfg.timeoutIntervalForResource = to + 2
+    if let p = proxy { cfg.connectionProxyDictionary = p.sozluk }
     let ses = URLSession(configuration: cfg, delegate: f, delegateQueue: nil)
     let task = ses.dataTask(with: rq); task.resume()
-    if f.sem.wait(timeout: .now() + timeout + 3) == .timedOut {
+    if f.sem.wait(timeout: .now() + to + 3) == .timedOut {
         task.cancel(); ses.invalidateAndCancel(); r.type = "TIMEOUT"; r.error = "TIMEOUT"; r.ms = el(); return r
     }
     ses.finishTasksAndInvalidate()
@@ -530,6 +538,38 @@ func req(_ urlStr: String, timeout: Double = 5, method: String = "GET", payload:
         else { r.type = "INVALID_JSON" }
     } else { r.success = true; r.type = "SUCCESS" }
     return r
+}
+
+func req(_ urlStr: String, timeout: Double = 5, method: String = "GET", payload: [String: Any]? = nil,
+         headers: [String: String] = [:], parseJSON: Bool = true, maxBytes: Int? = nil, follow: Bool = true, web: Bool = false) -> Resp {
+    if !PROXY_ACTIVE {
+        return reqCore(urlStr, timeout: timeout, method: method, payload: payload, headers: headers,
+                       parseJSON: parseJSON, maxBytes: maxBytes, follow: follow, web: web, proxy: nil)
+    }
+    let https = urlStr.lowercased().hasPrefix("https")
+    let havuz = ProxXHavuz.paylasilan
+    if web {
+        // Hedef sitenin kendisini yoklayan istekler: hedef cevap vermeyebilir, bu yüzden proxy öldürülmez; en fazla 2 farklı proxy denenir.
+        var son = Resp(); son.type = "NO_PROXY"; son.error = "veri yok (proxy yok)"
+        for _ in 0..<2 {
+            guard let s = havuz.sec(https: https) else { return son }
+            son = reqCore(urlStr, timeout: timeout, method: method, payload: payload, headers: headers,
+                          parseJSON: parseJSON, maxBytes: maxBytes, follow: follow, web: web, proxy: s)
+            if son.got { return son }
+        }
+        return son
+    }
+    let r: Resp? = havuz.calistir(https: https) { (s: ProxXSecim) -> ProxXDeneme<Resp> in
+        let x = reqCore(urlStr, timeout: timeout, method: method, payload: payload, headers: headers,
+                        parseJSON: parseJSON, maxBytes: maxBytes, follow: follow, web: web, proxy: s)
+        if x.type == "TIMEOUT" || x.type == "NETWORK_ERROR" || ProxXHavuz.proxyHatasi(durum: x.status) || (parseJSON && x.type == "INVALID_JSON") {
+            return .proxyOldu
+        }
+        return .tamam(x)
+    }
+    if let r = r { return r }
+    var e = Resp(); e.type = "NO_PROXY"; e.error = "veri yok (çalışan proxy kalmadı)"
+    return e
 }
 func webReq(_ url: String, timeout: Double = 3, maxBytes: Int = 200000) -> Resp {
     req(url, timeout: timeout, parseJSON: false, maxBytes: maxBytes, follow: false, web: true)
@@ -599,6 +639,7 @@ func withSockaddr<T>(_ ip: String, _ port: Int, _ body: (UnsafePointer<sockaddr>
     return withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
 }
 func sysResolve(_ host: String) -> (v4: [String], v6: [String]) {
+    if PROXY_ACTIVE { return ([], []) }   // sistem DNS gerçek IP'yi sızdırır
     var hints = addrinfo(); hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM
     var res: UnsafeMutablePointer<addrinfo>?
     guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return ([], []) }
@@ -613,6 +654,7 @@ func sysResolve(_ host: String) -> (v4: [String], v6: [String]) {
     return (v4, v6)
 }
 func reverseName(_ ip: String) -> String? {
+    if PROXY_ACTIVE { return nil }
     let r: String?? = withSockaddr(ip, 0) { (sa, len) -> String? in
         var buf = [CChar](repeating: 0, count: 1025)
         return getnameinfo(sa, len, &buf, 1025, nil, 0, NI_NAMEREQD) == 0 ? String(cString: buf) : nil
@@ -668,6 +710,7 @@ func setTimeouts(_ fd: Int32, _ t: Double) {
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 }
 func tcpConnect(_ host: String, _ port: Int, timeout: Double, numeric: Bool = true) -> (fd: Int32, err: Int32) {
+    if PROXY_ACTIVE { return (-1, EHOSTUNREACH) }   // ham TCP gerçek IP ile çıkar
     var hints = addrinfo(); hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM
     if numeric { hints.ai_flags = AI_NUMERICHOST }
     var res: UnsafeMutablePointer<addrinfo>?
@@ -715,6 +758,7 @@ let CIPHERS: [UInt16: (String, Int)] = [
     0xC013: ("ECDHE-RSA-AES128-SHA", 128), 0xC014: ("ECDHE-RSA-AES256-SHA", 256)]
 func tlsSession(_ ip: String, _ port: Int, sni: String?, minV: tls_protocol_version_t = .TLSv10, maxV: tls_protocol_version_t = .TLSv13,
                 alpn: [String] = [], send: String? = nil, timeout: Double = 3) -> TLSRes? {
+    if PROXY_ACTIVE { return nil }   // doğrudan TLS bağlantısı gerçek IP ile çıkar
     let opts = NWProtocolTLS.Options(); let sp = opts.securityProtocolOptions
     sec_protocol_options_set_peer_authentication_required(sp, false)
     sec_protocol_options_set_verify_block(sp, { _, _, done in done(true) }, DispatchQueue.global())
@@ -1075,6 +1119,7 @@ func checkPort(_ ip: String, _ port: Int) -> PortRes {
 }
 func fastPortScan(_ ip: String) -> PortScan {
     var s = PortScan()
+    if PROXY_ACTIVE { return s }
     if !isValidIP(ip) { return s }
     let ports = COMMON_SERVICES.keys.sorted()
     let rs = parallelMap(ports, workers: 40) { checkPort(ip, $0) }
@@ -1114,6 +1159,7 @@ func echoPacket(_ v6: Bool, _ seq: UInt16) -> [UInt8] {
     return p
 }
 func icmpSocket(_ v6: Bool, _ timeout: Double) -> Int32 {
+    if PROXY_ACTIVE { return -1 }   // ICMP gerçek IP ile çıkar
     let fd = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP)
     if fd >= 0 { setTimeouts(fd, timeout) }
     return fd
@@ -1181,6 +1227,7 @@ func estimateOS(_ ttl: Int?) -> String {
 struct Ping { var alive = false; var lat: Double?, minL: Double?, maxL: Double?; var loss = "100%"; var ttl: Int?; var os = NONE, status = NONE, method = "ICMP Ping" }
 func measurePing(_ ip: String, _ open: [Int], _ banners: [Int: String]) -> Ping {
     var p = Ping()
+    if PROXY_ACTIVE { return p }
     if !isValidIP(ip) { return p }
     logDebug("Gelişmiş ICMP Ping Taraması Yapılıyor...")
     let r = icmpPing(ip)
@@ -1378,6 +1425,7 @@ func fetchVT(_ ip: String) -> VT {
 struct DNSBL { var status = NONE, checked = 0, refused = 0; var listed = [String]() }
 func checkDNSBL(_ ip: String) -> DNSBL {
     var o = DNSBL()
+    if PROXY_ACTIVE { o.status = PROXY_NA; return o }
     guard let obj = IPAddr(ip) else { o.status = "INVALID_IP"; return o }
     if !obj.isGlobal { o.status = "SKIPPED"; return o }
     let rev: String; let zones: [String]
@@ -1536,6 +1584,7 @@ func getRdapDomain(_ domain: String) -> RdapDomain {
     return o
 }
 func whoisRaw(_ server: String, _ query: String, timeout: Double = 6) -> String {
+    if PROXY_ACTIVE { return "" }
     let c = tcpConnect(server, 43, timeout: timeout, numeric: false)
     if c.fd < 0 { logDebug("WHOIS hatası (\(server))"); return "" }
     defer { close(c.fd) }
@@ -1545,6 +1594,7 @@ func whoisRaw(_ server: String, _ query: String, timeout: Double = 6) -> String 
     return String(decoding: all, as: UTF8.self)
 }
 func whoisDomain(_ domain: String) -> (server: String, text: String) {
+    if PROXY_ACTIVE { return (PROXY_NA, "") }
     let tld = domain.components(separatedBy: ".").last ?? domain
     let iana = whoisRaw("whois.iana.org", tld)
     guard let m = rx1(#"^whois:\s*(\S+)"#, iana, ML), !m[1].isEmpty else { return (NONE, "") }
@@ -1709,8 +1759,9 @@ func printDomainReport(_ domain: String, _ res: Resolved) {
     printKV("MTA-STS", mail.mta); printKV("BIMI", mail.bimi); printKV("CAA (Sertifika Yetkilisi Kısıtı)", mail.caa.isEmpty ? NONE : mail.caa)
     printKV("E-posta Güvenlik Değerlendirmesi", mail.grade)
     printSection("ALT ALAN ADLARI (SUBDOMAIN KEŞFİ - PASİF)")
+    let cozumsuz = PROXY_ACTIVE ? "veri yok (proxy modunda çözülmedi)" : "çözülemedi"
     printKV("Kaynaklar", subs.sources.isEmpty ? NONE : subs.sources)
-    printListLimited("Bulunan Alt Alan Adları", subs.items.map { "\($0.0) -> \($0.1 ?? "çözülemedi")" }, limit: 40)
+    printListLimited("Bulunan Alt Alan Adları", subs.items.map { "\($0.0) -> \($0.1 ?? cozumsuz)" }, limit: 40)
 }
 
 func runIPAnalysis(_ target: String, _ domain: String?) {
@@ -1729,17 +1780,19 @@ func runIPAnalysis(_ target: String, _ domain: String?) {
     let core = coreIPInfo(ipAddr)
     let anycast = detectAnycast(ipAddr, g1.asn, g1.org)
 
-    emit("[*] Port taraması yapılıyor (\(COMMON_SERVICES.count) port)...", .yellow)
+    if PROXY_ACTIVE { emit("[i] Port taraması: \(PROXY_NA)", .yellow) }
+    else { emit("[*] Port taraması yapılıyor (\(COMMON_SERVICES.count) port)...", .yellow) }
     let scan = fastPortScan(ipAddr)
     let exposed = analyzeExposed(scan.results)
 
     emit("[*] Tehdit istihbaratı, DNS, BGP, web ve TLS verileri toplanıyor...", .yellow)
     let hostForDNS: String? = domain ?? g1.reverse
+    let webPorts: [Int] = PROXY_ACTIVE ? [80, 443] : scan.open
     let fG2 = Fut { fetchSecondaryGeo(ipAddr) }, fG3 = Fut { fetchTertiaryGeo(ipAddr) }
     let fPing = Fut { measurePing(ipAddr, scan.open, scan.banners) }, fTor = Fut { checkTor(ipAddr) }
     let fGN = Fut { fetchGreyNoise(ipAddr) }, fTF = Fut { fetchThreatFox(ipAddr) }, fPD = Fut { fetchPulsedive(ipAddr) }
     let fOTX = Fut { fetchOTX(ipAddr) }, fRdap = Fut { getRdapIP(ipAddr) }, fDNS = Fut { fetchAdvancedDNS(ipAddr, hostForDNS) }
-    let fTR = Fut { traceroute(ipAddr) }, fWeb = Fut { fetchWebIntel(ipAddr, hostForDNS, scan.open, domain != nil) }
+    let fTR = Fut { traceroute(ipAddr) }, fWeb = Fut { fetchWebIntel(ipAddr, hostForDNS, webPorts, domain != nil) }
     let fIDB = Fut { fetchInternetDB(ipAddr) }, fBGP = Fut { fetchBGP(ipAddr) }, fBL = Fut { checkDNSBL(ipAddr) }
     let fAB = Fut { fetchAbuseIPDB(ipAddr) }, fVT = Fut { fetchVT(ipAddr) }, fRev = Fut { fetchReverseIP(ipAddr) }
     let g2 = fG2.get(Geo2()), g3 = fG3.get(Geo3()), ping = fPing.get(Ping()), tor = fTor.get(Tor())
@@ -1814,34 +1867,43 @@ func runIPAnalysis(_ target: String, _ domain: String?) {
     printKV("Ağ Kayıt / Güncelleme Tarihi", "\(rdap.created) / \(rdap.updated)"); printKV("Abuse İletişim E-postası", rdap.abuse)
 
     printSection("AĞ PERFORMANSI VE ERIŞIM ANALIZI")
-    let hs = scan.results.first(where: { $0.state == "OPEN" })?.rtt ?? NONE
-    printKV("Canlılık Durumu", ping.status); printKV("Ölçüm Yöntemi", ping.method)
-    printKV("Ortalama Gecikme (Latency)", ping.lat == nil ? NONE : "\(ping.lat!) ms")
-    printKV("Minimum Gecikme", ping.minL == nil ? NONE : "\(ping.minL!) ms")
-    printKV("Maksimum Gecikme", ping.maxL == nil ? NONE : "\(ping.maxL!) ms")
-    printKV("Paket Kaybı Oranı", ping.loss); printKV("TCP Bağlantı Süresi (Handshake)", hs == NONE ? NONE : "\(hs) ms")
-    printKV("IPv6 Bağlantı Testi", core.version == "IPv4" ? "IPv4 Adres Üzerinden Sorgulandı (IPv6 Testi Uygulanmadı)" : (ping.alive ? "IPv6 Bağlantı Doğrulandı" : "IPv6 Adres Yanıt Vermedi"))
-    printKV("TTL Değeri", ping.ttl.map { "\($0)" } ?? NONE); printKV("OS Tahmin/Evidence", ping.os)
-    printKV("Hop Sayısı (Traceroute)", "\(tr.hops)"); printKV("Her Traceroute Atlamasının Gecikmesi", tr.routers)
+    if PROXY_ACTIVE {
+        printKV("Ping / Gecikme / TTL / OS Tahmini / Traceroute / TCP Süresi", PROXY_NA)
+    } else {
+        let hs = scan.results.first(where: { $0.state == "OPEN" })?.rtt ?? NONE
+        printKV("Canlılık Durumu", ping.status); printKV("Ölçüm Yöntemi", ping.method)
+        printKV("Ortalama Gecikme (Latency)", ping.lat == nil ? NONE : "\(ping.lat!) ms")
+        printKV("Minimum Gecikme", ping.minL == nil ? NONE : "\(ping.minL!) ms")
+        printKV("Maksimum Gecikme", ping.maxL == nil ? NONE : "\(ping.maxL!) ms")
+        printKV("Paket Kaybı Oranı", ping.loss); printKV("TCP Bağlantı Süresi (Handshake)", hs == NONE ? NONE : "\(hs) ms")
+        printKV("IPv6 Bağlantı Testi", core.version == "IPv4" ? "IPv4 Adres Üzerinden Sorgulandı (IPv6 Testi Uygulanmadı)" : (ping.alive ? "IPv6 Bağlantı Doğrulandı" : "IPv6 Adres Yanıt Vermedi"))
+        printKV("TTL Değeri", ping.ttl.map { "\($0)" } ?? NONE); printKV("OS Tahmin/Evidence", ping.os)
+        printKV("Hop Sayısı (Traceroute)", "\(tr.hops)"); printKV("Her Traceroute Atlamasının Gecikmesi", tr.routers)
+    }
 
     printSection("PORT VE SERVİS ANALİZİ (KOMPAKT GÖRÜNÜM)")
-    emit("PORT   DURUM    SERVİS          SÜRÜM TESPİTİ   RTT", .header)
-    emit("----   -----    ------          ------------    -------", .header)
-    let active = scan.results.filter { $0.state == "OPEN" }
-    func pad(_ s: String, _ n: Int) -> String { s.count >= n ? s : s + String(repeating: " ", count: n - s.count) }
-    for p in active {
-        emit("\(pad(String(p.port), 6)) \(pad(p.state, 8)) \(pad(String(p.service.prefix(14)), 15)) \(pad(String(p.version.prefix(14)), 15)) \(p.rtt == NONE ? NONE : p.rtt + "ms")")
+    if PROXY_ACTIVE {
+        printKV("Port ve Servis Analizi", PROXY_NA)
+    } else {
+        emit("PORT   DURUM    SERVİS          SÜRÜM TESPİTİ   RTT", .header)
+        emit("----   -----    ------          ------------    -------", .header)
+        let active = scan.results.filter { $0.state == "OPEN" }
+        func pad(_ s: String, _ n: Int) -> String { s.count >= n ? s : s + String(repeating: " ", count: n - s.count) }
+        for p in active {
+            emit("\(pad(String(p.port), 6)) \(pad(p.state, 8)) \(pad(String(p.service.prefix(14)), 15)) \(pad(String(p.version.prefix(14)), 15)) \(p.rtt == NONE ? NONE : p.rtt + "ms")")
+        }
+        if active.isEmpty { emit("Açık (OPEN) port tespit edilemedi.") }
+        let closedStr = scan.results.filter { $0.state == "CLOSED" }.map { String($0.port) }.joined(separator: ", ")
+        printKV("Kapalı Portlar Ayrı Raporu", closedStr.isEmpty ? NONE : closedStr)
+        printKV("Filtrelenen / Engellenen Portlar", "\(scan.filtered) adet port güvenlik duvarı arkasında.")
+        printKV("Taranan Port Sayısı", scan.scanned); printKV("Açık Portlar Listesi", scan.open)
     }
-    if active.isEmpty { emit("Açık (OPEN) port tespit edilemedi.") }
-    let closedStr = scan.results.filter { $0.state == "CLOSED" }.map { String($0.port) }.joined(separator: ", ")
-    printKV("Kapalı Portlar Ayrı Raporu", closedStr.isEmpty ? NONE : closedStr)
-    printKV("Filtrelenen / Engellenen Portlar", "\(scan.filtered) adet port güvenlik duvarı arkasında.")
-    printKV("Taranan Port Sayısı", scan.scanned); printKV("Açık Portlar Listesi", scan.open)
 
     printSection("AÇIK SERVİS RİSK ANALİZİ (SAVUNMA PERSPEKTİFİ)")
-    if exposed.isEmpty { printKV("Riskli Servis Bulgusu", "Taranan portlarda yüksek riskli açık servis tespit edilmedi.") }
+    if PROXY_ACTIVE { printKV("Riskli Servis Bulgusu", PROXY_NA) }
+    else if exposed.isEmpty { printKV("Riskli Servis Bulgusu", "Taranan portlarda yüksek riskli açık servis tespit edilmedi.") }
     else { for e in exposed { printKV("Port \(e.port) (\(e.service)) [\(e.severity)]", e.note) } }
-    if idb.status == "SUCCESS" {
+    if idb.status == "SUCCESS" && !PROXY_ACTIVE {
         let known = Set(idb.ports).subtracting(scan.open).sorted()
         printKV("Shodan InternetDB'de Görülen Fakat Şu An Kapalı/Gizli Portlar", known.isEmpty ? NONE : known)
     }
@@ -1877,6 +1939,8 @@ func runIPAnalysis(_ target: String, _ domain: String?) {
                 if !weak.isEmpty { s.warnings.append("Eski/zayıf TLS sürümleri açık: " + weak.joined(separator: ", ")) }
             }
             printKV("  TLS Uyarıları", s.warnings.isEmpty ? "Uyarı yok" : s.warnings, 4)
+        } else if PROXY_ACTIVE && w.proto == "HTTPS" {
+            printKV("  TLS / SSL Sertifika Detayları", PROXY_NA, 2)
         }
     }
 
@@ -1954,6 +2018,20 @@ func runIPAnalysis(_ target: String, _ domain: String?) {
 func runTool(_ raw: String, all: Bool) {
     let (kind, value) = classifyTarget(raw)
     if kind == "invalid" { emit("[!] HATA: Geçersiz veya boş IP adresi / alan adı girdiniz: '\(raw)'.", .red); return }
+    if PROXY_ACTIVE {
+        let h = ProxXHavuz.paylasilan
+        emit("[*] PROXY MODU açık: \(h.ozet())", .yellow)
+        for m in h.hataMetinleri { emit("[!] Proxy listesi uyarısı: \(m)", .yellow) }
+        if h.toplam == 0 {
+            emit("[!] HATA: veri yok (proxy listesi boş). Analiz başlatılmadı, gerçek IP kullanılmadı.", .red); return
+        }
+        let c = req("https://api.ipify.org", timeout: 6, parseJSON: false)
+        if !c.success {
+            emit("[!] HATA: proxy çıkışı doğrulanamadı (\(c.error)). Analiz durduruldu, gerçek IP kullanılmadı.", .red); return
+        }
+        emit("[i] Proxy çıkış IP'si: \(c.text.trimmingCharacters(in: .whitespacesAndNewlines)) (kendi IP'nle karşılaştır, aynıysa durdur)", .yellow)
+        emit("[i] Proxy modunda atlananlar: port tarama, ping/TTL, traceroute, WHOIS, DNSBL, sistem DNS, TLS sürüm testi. Web analizi sadece 80/443.", .yellow)
+    }
     if kind == "ip" { runIPAnalysis(value, nil); return }
     emit("[*] Alan adı çözümleniyor: \(value)", .yellow)
     let res = resolveDomainAll(value); let found = res.v4 + res.v6
@@ -2010,6 +2088,36 @@ struct KeysView: View {
         }
     }
 }
+struct ProxyListView: View {
+    @Environment(\.presentationMode) var pm
+    @State var metin = ProxXHavuz.elleListe
+    @State var ozet = ProxXHavuz.paylasilan.ozet()
+    @State var hatalar = ProxXHavuz.paylasilan.hataMetinleri
+    var body: some View {
+        NavigationView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Her satıra bir proxy yaz: socks5://ip:port, http://ip:port veya https://ip:port. Kimlik bilgili proxy desteklenmez.")
+                    .font(.caption)
+                TextEditor(text: $metin)
+                    .font(.system(size: 12, design: .monospaced))
+                    .autocapitalization(.none).disableAutocorrection(true)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.5)))
+                    .onChange(of: metin) { v in
+                        ProxXHavuz.elleListe = v
+                        ozet = ProxXHavuz.paylasilan.ozet()
+                        hatalar = ProxXHavuz.paylasilan.hataMetinleri
+                    }
+                Text(ozet).font(.caption)
+                ForEach(Array(hatalar.enumerated()), id: \.offset) { item in
+                    Text(item.element).font(.caption2).foregroundColor(.red)
+                }
+            }
+            .padding()
+            .navigationTitle("Proxy Listesi")
+            .navigationBarItems(trailing: Button("Kapat") { pm.wrappedValue.dismiss() })
+        }
+    }
+}
 struct ContentView: View {
     @ObservedObject var con = Console.shared
     @State var target = ""
@@ -2017,6 +2125,8 @@ struct ContentView: View {
     @State var debug = false
     @State var running = false
     @State var showKeys = false
+    @State var proxyOn = ProxXHavuz.proxyModu
+    @State var showProxy = false
     var body: some View {
         VStack(spacing: 6) {
             Text("DARK_IP v27.0").font(.headline).foregroundColor(.boldRed)
@@ -2031,6 +2141,12 @@ struct ContentView: View {
                 Toggle("Tüm IP'ler", isOn: $all).font(.caption)
                 Toggle("Debug", isOn: $debug).font(.caption)
             }
+            HStack {
+                Toggle("Proxy modu", isOn: $proxyOn).font(.caption)
+                    .onChange(of: proxyOn) { v in ProxXHavuz.proxyModu = v }
+                Button("Proxy listesi") { showProxy = true }.font(.caption).foregroundColor(.lightRed)
+            }
+            .sheet(isPresented: $showProxy) { ProxyListView() }
             HStack {
                 Button("Temizle") { con.clear() }
                 Spacer()
@@ -2053,6 +2169,7 @@ struct ContentView: View {
     func start() {
         if running { return }
         let t = target, a = all; DEBUG_MODE = debug
+        PROXY_ACTIVE = proxyOn
         running = true; con.clear()
         let th = Thread {
             runTool(t, all: a)
