@@ -597,29 +597,48 @@ func makeTLS(sni: String?, minV: tls_protocol_version_t, maxV: tls_protocol_vers
 }
 final class Conn: @unchecked Sendable {
     let c: NWConnection; let q = DispatchQueue(label: "dp.conn"); let udp: Bool
+    let proxyTarget: ProxXSecim?; let realHost: String; let realPort: UInt16
     var buf = Data(); var eof = false; var refused = false
     var waiter: ((Data?) -> Void)?; var tok = 0
-    init(host: String, port: UInt16, udp: Bool = false, tls: NWProtocolTLS.Options? = nil) {
+    init(host: String, port: UInt16, udp: Bool = false, tls: NWProtocolTLS.Options? = nil, proxyTarget: ProxXSecim? = nil) {
         self.udp = udp
+        self.proxyTarget = proxyTarget
+        self.realHost = host
+        self.realPort = port
+        let connectHost = proxyTarget?.host ?? host
+        let connectPort: UInt16 = proxyTarget != nil ? UInt16(proxyTarget!.port) : port
         let params: NWParameters
         if udp { params = .udp } else { let t = NWProtocolTCP.Options(); t.noDelay = true; params = NWParameters(tls: tls, tcp: t) }
-        c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? 80, using: params)
+        c = NWConnection(host: NWEndpoint.Host(connectHost), port: NWEndpoint.Port(rawValue: connectPort) ?? 80, using: params)
     }
     static func map(_ e: NWError) -> CState {
         if case .posix(let p) = e { return p == .ECONNREFUSED ? .refused : .error(p.rawValue) }
         return .error(-1)
     }
     func start(_ timeout: Double) async -> CState {
-        await withCheckedContinuation { (cont: CheckedContinuation<CState, Never>) in
+        let dl = proxyTarget != nil ? max(timeout, 3.0) : timeout
+        return await withCheckedContinuation { (cont: CheckedContinuation<CState, Never>) in
             var done = false
             let fin: (CState) -> Void = { [self] s in
                 if done { return }; done = true
                 cont.resume(returning: s)
                 if case .ready = s { pump() } else { c.cancel() }
             }
-            c.stateUpdateHandler = { st in
+            c.stateUpdateHandler = { [self] st in
                 switch st {
-                case .ready: fin(.ready)
+                case .ready:
+                    if proxyTarget != nil {
+                        Task {
+                            let sonuc = await socks5Handshake(timeout: dl)
+                            q.async {
+                                switch sonuc {
+                                case .tamam: fin(.ready)
+                                case .hedefKapali: fin(.refused)
+                                case .basarisiz: fin(.error(-10))
+                                }
+                            }
+                        }
+                    } else { fin(.ready) }
                 case .failed(let e): fin(Conn.map(e))
                 case .waiting(let e):
                     if case .posix(let p) = e {
@@ -630,9 +649,65 @@ final class Conn: @unchecked Sendable {
                 }
             }
             c.start(queue: q)
-            q.asyncAfter(deadline: .now() + timeout) { fin(.timeout) }
+            q.asyncAfter(deadline: .now() + dl) { fin(.timeout) }
         }
     }
+
+    // MARK: SOCKS5 (yalnızca proxyTarget doluyken kullanılır; CONNECT ile ham tünel açar)
+    private enum Socks5Durum { case tamam, hedefKapali, basarisiz }
+    private func ipv4Bytes(_ s: String) -> [UInt8]? {
+        var a = in_addr()
+        guard inet_pton(AF_INET, s, &a) == 1 else { return nil }
+        return withUnsafeBytes(of: &a.s_addr) { Array($0) }
+    }
+    private func rawRecv(_ n: Int, timeout: Double) async -> Data? {
+        await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+            var done = false
+            let finish: (Data?) -> Void = { d in if !done { done = true; cont.resume(returning: d) } }
+            q.asyncAfter(deadline: .now() + timeout) { finish(nil) }
+            func step(_ acc: Data) {
+                c.receive(minimumIncompleteLength: 1, maximumLength: max(1, n - acc.count)) { d, _, complete, err in
+                    var acc2 = acc
+                    if let d = d { acc2.append(d) }
+                    if err != nil { finish(nil); return }
+                    if acc2.count >= n { finish(acc2.prefix(n)); return }
+                    if complete { finish(nil); return }
+                    step(acc2)
+                }
+            }
+            step(Data())
+        }
+    }
+    private func socks5Handshake(timeout: Double) async -> Socks5Durum {
+        guard await send(Data([0x05, 0x01, 0x00])) else { return .basarisiz }
+        guard let g = await rawRecv(2, timeout: timeout), g.count == 2, g[0] == 0x05, g[1] == 0x00 else { return .basarisiz }
+        var req: [UInt8] = [0x05, 0x01, 0x00]
+        if let ip4 = ipv4Bytes(realHost) {
+            req += [0x01] + ip4
+        } else {
+            let hb = Array(realHost.utf8)
+            guard hb.count <= 255 else { return .basarisiz }
+            req += [0x03, UInt8(hb.count)] + hb
+        }
+        req += [UInt8(realPort >> 8), UInt8(realPort & 0xff)]
+        guard await send(Data(req)) else { return .basarisiz }
+        guard let head = await rawRecv(4, timeout: timeout), head.count == 4, head[0] == 0x05 else { return .basarisiz }
+        let rep = head[1], atyp = head[3]
+        let addrLen: Int
+        switch atyp {
+        case 0x01: addrLen = 4
+        case 0x04: addrLen = 16
+        case 0x03:
+            guard let lb = await rawRecv(1, timeout: timeout), let l = lb.first else { return .basarisiz }
+            addrLen = Int(l)
+        default: return .basarisiz
+        }
+        _ = await rawRecv(addrLen + 2, timeout: timeout)
+        if rep == 0x00 { return .tamam }
+        if rep == 0x05 { return .hedefKapali }
+        return .basarisiz
+    }
+
     func pump() {
         c.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] d, _, complete, err in
             if let d = d, !d.isEmpty { buf.append(d) }
@@ -740,6 +815,7 @@ let dnsVersionBind: [UInt8] = [0xbe, 0xef, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0] + lbl("
 final class PortScannerEngine {
     let targetInput: String; var targetIP = ""; let ports: [Int]; let concurrency: Int; let timeout: Double
     let isUDP: Bool; var v6: Bool; let delay: Double; let randomize: Bool; let tlsEnum: Bool; let osDetect: Bool; let autoFamily: Bool
+    let proxyMode: Bool
     var stats = Stats(); var latencies = [Double](); var remoteTTL: Int?
     var results = [Int: PortResult](); var seen = Set<Int>()
     var summaryOpen = 0; var summaryCounts: [Sev: Int] = [:]
@@ -747,9 +823,10 @@ final class PortScannerEngine {
     var lastTick = Date.distantPast
 
     init(target: String, ports: [Int], concurrency: Int, timeout: Double, udp: Bool, v6: Bool, delay: Double, randomize: Bool,
-         tlsEnum: Bool, osDetect: Bool, autoFamily: Bool, log: @escaping (String, Tone) -> Void, tick: @escaping (Stats) -> Void, stopped: @escaping () -> Bool) {
+         tlsEnum: Bool, osDetect: Bool, autoFamily: Bool, proxyMode: Bool, log: @escaping (String, Tone) -> Void, tick: @escaping (Stats) -> Void, stopped: @escaping () -> Bool) {
         targetInput = target; self.ports = ports; self.concurrency = concurrency; self.timeout = timeout; isUDP = udp; self.v6 = v6
         self.delay = delay; self.randomize = randomize; self.tlsEnum = tlsEnum; self.osDetect = osDetect; self.autoFamily = autoFamily
+        self.proxyMode = proxyMode
         self.log = log; self.tick = tick; self.stopped = stopped; stats.total = ports.count
     }
 
@@ -1036,7 +1113,7 @@ final class PortScannerEngine {
         var r = PortResult(port: port, status: "OPEN"); r.latency = lat
         let (s0, e0, v0) = await grabBanner(conn, port, lat)
         var svc = s0, ex = e0, verified = v0
-        let force = !verified && (portServices[port] == nil || httpPorts.contains(port)) && !tlsPorts.contains(port)
+        let force = !proxyMode && !verified && (portServices[port] == nil || httpPorts.contains(port)) && !tlsPorts.contains(port)
         let ssl = await checkSSL(targetInput, port, force: force)
         if let s = ssl {
             verified = true
@@ -1125,7 +1202,8 @@ final class PortScannerEngine {
 
     // --- TCP (yeniden deneme motoru)
     func probe(_ port: Int) async -> PortResult? {
-        if isUDP { return await probeUDP(port) }
+        if isUDP { return proxyMode ? nil : await probeUDP(port) }
+        if proxyMode { return await probeViaProxy(port) }
         for attempt in 0..<2 {
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
             let t0 = Date()
@@ -1150,6 +1228,50 @@ final class PortScannerEngine {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return nil
+    }
+
+    /// SOCKS5 proxy üzerinden port denemesi. Proxy ölürse/başarısız olursa havuzdaki sıradaki SOCKS5'e geçer.
+    /// Gerçek IP ile asla doğrudan bağlanmaz; havuz tükenirse "UNCERTAIN" + "proxy yok" döner.
+    /// Not: "hedef kapalı" (SOCKS5 REP 0x05) dışındaki her hata türü proxy değişimini tetikler; filtreli/belirsiz ayrımı burada yapılmaz.
+    func probeViaProxy(_ port: Int, azami: Int = 3) async -> PortResult? {
+        for _ in 0..<azami {
+            guard let proxy = ProxXHavuz.paylasilan.secSocks5() else {
+                stats.scanned += 1; stats.uncertain += 1
+                return PortResult(port: port, status: "UNCERTAIN", errorType: "Proxy yok (havuz boş)")
+            }
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
+            let t0 = Date()
+            let conn = Conn(host: targetIP, port: UInt16(port), proxyTarget: proxy)
+            switch await conn.start(timeout) {
+            case .ready:
+                let lat = Date().timeIntervalSince(t0) * 1000
+                latencies.append(lat); stats.scanned += 1; stats.open += 1
+                var r: PortResult
+                if tlsPorts.contains(port) {
+                    r = PortResult(port: port, status: "OPEN")
+                    r.service = "\(portServices[port] ?? "Servis") (proxy modunda TLS detayı yok)"
+                    r.accuracy = "Düşük Güvenilirlik [proxy modunda TLS analizi atlandı]"
+                    if let rule = portExposure[port] {
+                        r.findings = [Finding(sev: rule.0, id: rule.1, desc: rule.2, conf: "Düşük [port açık; zafiyet doğrulanmadı, proxy modu]", src: "port")]
+                    }
+                } else {
+                    r = await analyze(conn, port, lat)
+                }
+                conn.cancel()
+                r.latency = (lat * 100).rounded() / 100
+                r.kernel = "OS tahmini yapılamadı (proxy modunda ICMP/TTL kullanılmaz)"
+                return r
+            case .refused:
+                conn.cancel()
+                stats.scanned += 1; stats.closed += 1
+                return PortResult(port: port, status: "CLOSED", errorType: "Proxy üzerinden: Connection Refused")
+            case .timeout, .error:
+                conn.cancel()
+                ProxXHavuz.paylasilan.olduIsaretle(proxy, https: true)
+            }
+        }
+        stats.scanned += 1; stats.uncertain += 1
+        return PortResult(port: port, status: "UNCERTAIN", errorType: "Proxy yok (hepsi öldü, gerçek IP'ye düşülmedi)")
     }
 
     // --- Çıktı
@@ -1213,14 +1335,22 @@ final class PortScannerEngine {
 
     func run() async -> Bool {
         let start = Date()
+        if proxyMode && ProxXHavuz.paylasilan.toplam == 0 {
+            log("[!] Proxy modu açık ama proxy listesi boş: veri yok (proxy yok). Tarama başlamadı.", .fail)
+            return false
+        }
         let (ok, ptr) = await resolve()
         if !ok { log("[!] Hedef IP adresi veya hostname çözümlenemedi: \(targetInput)", .fail); return false }
-        if osDetect { let ip = targetIP, v = v6; let t: Int? = await blocking(3.5) { icmpTTLProbe(ip, v6: v, timeout: 1.0) }; remoteTTL = t }
+        if osDetect && !proxyMode { let ip = targetIP, v = v6; let t: Int? = await blocking(3.5) { icmpTTLProbe(ip, v6: v, timeout: 1.0) }; remoteTTL = t }
         let scanType = isUDP ? "Gerçek Zamanlı UDP Tarama (\(v6 ? "IPv6" : "IPv4"))" : "TCP Tarama & Derin Servis Analizi (\(v6 ? "IPv6" : "IPv4"))"
         log("\nHedef: \(targetInput) -> IP: \(targetIP) [\(scanType)]", .fail)
         log("Reverse DNS (PTR): \(ptr)", .dim)
+        if proxyMode {
+            log("Proxy modu aktif: SOCKS5 üzerinden taranıyor, gerçek IP hedefe doğrudan bağlanmıyor. (TLS detayı ve UDP bu modda yok.)", .warn)
+        }
         if osDetect {
-            log(remoteTTL != nil ? "Uzak TTL (ICMP ölçümü): \(estimateOS(remoteTTL)) - yaklaşık tahmin" : "Uzak TTL ölçülemedi (ICMP filtreli veya IPv6/yetki yok) - OS tahmini yapılmadı", .dim)
+            if proxyMode { log("Uzak TTL ölçülemedi (proxy modunda ICMP kullanılmaz) - OS tahmini yapılmadı", .dim) }
+            else { log(remoteTTL != nil ? "Uzak TTL (ICMP ölçümü): \(estimateOS(remoteTTL)) - yaklaşık tahmin" : "Uzak TTL ölçülemedi (ICMP filtreli veya IPv6/yetki yok) - OS tahmini yapılmadı", .dim) }
         }
         log("\n\(pad("PORT", 8)) | \(pad("SERVİS / DERİN PARMAK İZİ", 30)) | GECİKME", .bold)
         log(String(repeating: "-", count: 68), .normal)
@@ -1292,11 +1422,16 @@ final class ScanModel: ObservableObject {
     func session(_ cfg: ScanConfig) async {
         add("dark_port v5.0.1 | Yapımcı: leswes2", .header)
         add("Yalnızca sahibi olduğun veya yazılı izin aldığın sistemleri tara.\n", .dim)
+        let proxyAktif = ProxXHavuz.proxyModu
         let targets: [String]
         do { targets = try expandTargets(cfg.target) } catch { add("[!] \((error as? Msg)?.s ?? "Hedef hatası")", .fail); return }
         if targets.isEmpty { add("[!] Hedef girilmedi.", .fail); return }
         let ports: [Int]
         do { ports = try resolvePortsArg(cfg.ports, udp: cfg.udp) } catch { add("[!] \((error as? Msg)?.s ?? "Port hatası")", .fail); return }
+        if cfg.udp && proxyAktif {
+            add("[!] Proxy modunda UDP taraması desteklenmiyor: veri yok (proxy modunda UDP desteklenmez).", .fail)
+            return
+        }
         let prof = cfg.timing > 0 ? timingProfiles[cfg.timing] : nil
         var conc = prof?.0 ?? cfg.concurrency
         let timeout = prof?.1 ?? cfg.timeout, delay = prof?.2 ?? cfg.delay
@@ -1306,13 +1441,17 @@ final class ScanModel: ObservableObject {
                 conc = max(10, lim - 300)
             }
         } else { add("[!] Uyarı: FD limiti okunamadı/yükseltilemedi. Yüksek eşzamanlılıkta bağlantı hataları görebilirsin.", .warn) }
+        if proxyAktif && conc > 20 {
+            add("[*] Proxy modu: tek bir SOCKS5 üzerine binmemesi için eşzamanlılık 20'ye düşürüldü.", .dim)
+            conc = 20
+        }
         func v6For(_ t: String) -> Bool {
             var a = in6_addr()
             if inet_pton(AF_INET6, t, &a) == 1 { return true }
             return cfg.ipv6
         }
         var scanList = targets
-        if targets.count > 1 && !cfg.noPing {
+        if targets.count > 1 && !cfg.noPing && !proxyAktif {
             add("[*] \(targets.count) hedef için host keşfi (TCP ping + ICMP)...", .dim)
             let alive: [String] = await withTaskGroup(of: (String, Bool).self) { g in
                 var i = 0, out = [String]()
@@ -1325,12 +1464,15 @@ final class ScanModel: ObservableObject {
             }
             scanList = alive
             add("[*] Canlı host: \(alive.count)/\(targets.count)", .dim)
+        } else if targets.count > 1 && proxyAktif {
+            add("[*] Proxy modunda host keşfi atlandı (gerçek IP sızdırmamak için); tüm hedefler sırayla taranacak.", .dim)
         }
         var hosts = 0, open = 0
         var agg: [Sev: Int] = [.info: 0, .low: 0, .medium: 0, .high: 0, .critical: 0]
         for t in scanList where !stop {
             let e = PortScannerEngine(target: t, ports: ports, concurrency: conc, timeout: timeout, udp: cfg.udp, v6: v6For(t), delay: delay,
                                       randomize: cfg.randomize, tlsEnum: !cfg.noTLSEnum, osDetect: !cfg.noOS, autoFamily: !cfg.ipv6 && !isIP(t),
+                                      proxyMode: proxyAktif,
                                       log: { [weak self] s, tn in self?.add(s, tn) }, tick: { [weak self] s in self?.stats = s }, stopped: { [weak self] in self?.stop ?? true })
             if await e.run() { hosts += 1; open += e.summaryOpen; for (s, c) in e.summaryCounts { agg[s, default: 0] += c } }
         }
