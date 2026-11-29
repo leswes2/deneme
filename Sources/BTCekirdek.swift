@@ -18,6 +18,34 @@ struct BTOlay: Identifiable {
     let metin: String
 }
 
+enum BTYazmaFormat: String, CaseIterable, Identifiable {
+    case metin = "Metin"
+    case hex = "Hex"
+    var id: String { rawValue }
+}
+
+struct BTYazmaGecmisKaydi: Identifiable {
+    let id = UUID()
+    let zaman: Date
+    var cihazAdi: String
+    var servis: CBUUID
+    var karakteristik: CBUUID
+    var gonderilenHex: String
+    var sonuc: String
+    var dogrulama: String?
+    var ciddi: Bool
+}
+
+struct BTKomutSablonu: Identifiable {
+    let id = UUID()
+    let ad: String
+    let servis: CBUUID
+    let karakteristik: CBUUID
+    let hex: String
+    let aciklama: String
+    let ciddi: Bool
+}
+
 struct BTCihaz: Identifiable {
     let id: UUID
     var ad: String?
@@ -45,6 +73,8 @@ struct BTKarakteristik: Identifiable {
     var yazilabilir: Bool
     var dinleniyor: Bool
     var guncelleme: Date?
+    var sonYazmaDurumu: String?
+    var sonYazilanHex: String?
 }
 
 struct BTServis: Identifiable {
@@ -132,6 +162,23 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private var otomatikDenemeZamani: [UUID: Date] = [:]
     private let otomatikDenemeAraligi: TimeInterval = 15
 
+    // Yazma (GATT)
+    @Published var yazmaGecmisi: [BTYazmaGecmisKaydi] = []
+    @Published var topluDenemeCalisiyor: Bool = false
+    @Published var topluDenemeIlerleme: String = ""
+    private var yazmaBekleyenID: [String: UUID] = [:]
+    private var dogrulamaBekleyenHex: [String: String] = [:]
+
+    static let komutSablonlari: [BTKomutSablonu] = [
+        BTKomutSablonu(ad: "Find Me - Uyarıyı kapat", servis: CBUUID(string: "1802"), karakteristik: CBUUID(string: "2A06"), hex: "00", aciklama: "Immediate Alert Service: uyarıyı kapat (Bluetooth SIG standart)", ciddi: false),
+        BTKomutSablonu(ad: "Find Me - Hafif uyarı", servis: CBUUID(string: "1802"), karakteristik: CBUUID(string: "2A06"), hex: "01", aciklama: "Immediate Alert Service: hafif seviye (SIG standart)", ciddi: false),
+        BTKomutSablonu(ad: "Find Me - Yüksek uyarı", servis: CBUUID(string: "1802"), karakteristik: CBUUID(string: "2A06"), hex: "02", aciklama: "Immediate Alert Service: yüksek seviye, bazı cihazlarda ses/titreşim tetikler (SIG standart)", ciddi: false),
+        BTKomutSablonu(ad: "Link Loss - Uyarı yok", servis: CBUUID(string: "1803"), karakteristik: CBUUID(string: "2A06"), hex: "00", aciklama: "Link Loss Service: bağlantı koptuğunda uyarı verme (SIG standart)", ciddi: false),
+        BTKomutSablonu(ad: "Link Loss - Yüksek uyarı", servis: CBUUID(string: "1803"), karakteristik: CBUUID(string: "2A06"), hex: "02", aciklama: "Link Loss Service: bağlantı koptuğunda yüksek seviyeli uyarı (SIG standart)", ciddi: false),
+        BTKomutSablonu(ad: "Kalp atışı - enerji sıfırla", servis: CBUUID(string: "180D"), karakteristik: CBUUID(string: "2A39"), hex: "01", aciklama: "Heart Rate Control Point: toplam enerji harcamasını sıfırla (SIG standart)", ciddi: false),
+        BTKomutSablonu(ad: "Cihaz adı 'Test' yap", servis: CBUUID(string: "1800"), karakteristik: CBUUID(string: "2A00"), hex: "54 65 73 74", aciklama: "Device Name yazma denemesi; çoğu cihazda salt-okunurdur, reddedilebilir", ciddi: true)
+    ]
+
     // Detayı açık cihaz listeden silinmez
     var acikDetayID: UUID?
 
@@ -210,6 +257,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         "2A24": "Model Numarası", "2A25": "Seri Numarası", "2A26": "Firmware Sürümü",
         "2A27": "Donanım Sürümü", "2A28": "Yazılım Sürümü", "2A29": "Üretici Adı",
         "2A2A": "IEEE Sertifika Verisi", "2A37": "Kalp Atışı Ölçümü", "2A38": "Vücut Sensör Konumu",
+        "2A39": "Kalp Atışı Kontrol Noktası", "2A06": "Uyarı Seviyesi",
         "2A50": "PnP ID", "2A6E": "Sıcaklık", "2A6F": "Nem"
     ]
 
@@ -744,6 +792,134 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         return o
     }
 
+    // MARK: - Yazma (GATT)
+
+    static func hexCoz(_ girdi: String) -> Data? {
+        let temiz = girdi.uppercased()
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "0X", with: "")
+        guard !temiz.isEmpty, temiz.count % 2 == 0 else { return nil }
+        var veri = Data()
+        var i = temiz.startIndex
+        while i < temiz.endIndex {
+            let j = temiz.index(i, offsetBy: 2)
+            guard let b = UInt8(temiz[i..<j], radix: 16) else { return nil }
+            veri.append(b)
+            i = j
+        }
+        return veri
+    }
+
+    func karakteristikCiddiMi(_ uuid: CBUUID) -> Bool {
+        !BTTarayici.bilinenKarakteristikler.keys.contains(uuid.uuidString.uppercased())
+    }
+
+    func uygulanabilirSablonlar(servisID: CBUUID, karakteristikID: CBUUID) -> [BTKomutSablonu] {
+        BTTarayici.komutSablonlari.filter { $0.servis == servisID && $0.karakteristik == karakteristikID }
+    }
+
+    private func yazmaSonucGuncelle(anahtar: String, sonuc: String, dogrulama: String? = nil) {
+        if let id = yazmaBekleyenID[anahtar], let i = yazmaGecmisi.firstIndex(where: { $0.id == id }) {
+            yazmaGecmisi[i].sonuc = sonuc
+            if let d = dogrulama { yazmaGecmisi[i].dogrulama = d }
+        }
+        let parcalar = anahtar.components(separatedBy: "|")
+        guard parcalar.count == 2 else { return }
+        let sUUID = CBUUID(string: parcalar[0])
+        let kUUID = CBUUID(string: parcalar[1])
+        if let si = servisler.firstIndex(where: { $0.id == sUUID }),
+           let ki = servisler[si].karakteristikler.firstIndex(where: { $0.id == kUUID }) {
+            servisler[si].karakteristikler[ki].sonYazmaDurumu = sonuc
+        }
+    }
+
+    func yaz(servisID: CBUUID, karakteristikID: CBUUID, girdi: String, format: BTYazmaFormat, dogrulamaIstenen: Bool) {
+        guard let p = baglananPeripheral, p.state == .connected,
+              let servis = p.services?.first(where: { $0.uuid == servisID }),
+              let karak = servis.characteristics?.first(where: { $0.uuid == karakteristikID }) else {
+            olayEkle("Yazma başarısız: karakteristik bulunamadı")
+            return
+        }
+        let veri: Data?
+        switch format {
+        case .hex:
+            veri = BTTarayici.hexCoz(girdi)
+        case .metin:
+            veri = girdi.data(using: .utf8)
+        }
+        guard let gonderilecek = veri, !gonderilecek.isEmpty else {
+            olayEkle("Yazma başarısız: geçersiz girdi")
+            return
+        }
+        let hexMetin = BTTarayici.hex(gonderilecek)
+        let anahtar = "\(servisID.uuidString)|\(karakteristikID.uuidString)"
+        let ciddi = karakteristikCiddiMi(karakteristikID)
+        let kayit = BTYazmaGecmisKaydi(zaman: Date(), cihazAdi: adBul(p.identifier), servis: servisID, karakteristik: karakteristikID, gonderilenHex: hexMetin, sonuc: "Yazılıyor", dogrulama: nil, ciddi: ciddi)
+        yazmaGecmisi.insert(kayit, at: 0)
+        if yazmaGecmisi.count > 300 { yazmaGecmisi.removeLast(yazmaGecmisi.count - 300) }
+        yazmaBekleyenID[anahtar] = kayit.id
+
+        if let idx = indeksler(karak) {
+            servisler[idx.0].karakteristikler[idx.1].sonYazmaDurumu = "Yazılıyor"
+            servisler[idx.0].karakteristikler[idx.1].sonYazilanHex = hexMetin
+        }
+
+        let yazmaTipi: CBCharacteristicWriteType = karak.properties.contains(.write) ? .withResponse : .withoutResponse
+        p.writeValue(gonderilecek, for: karak, type: yazmaTipi)
+        olayEkle("Yazma gönderildi: \(hexMetin) → \(BTTarayici.karakteristikAdi(karakteristikID))")
+
+        if yazmaTipi == .withoutResponse {
+            yazmaSonucGuncelle(anahtar: anahtar, sonuc: "Gönderildi (yanıt beklenmiyor)")
+            if dogrulamaIstenen {
+                dogrulamaBekleyenHex[anahtar] = hexMetin
+                if karak.properties.contains(.read) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        guard let self = self, self.guncelMi(p) else { return }
+                        p.readValue(for: karak)
+                    }
+                } else {
+                    yazmaSonucGuncelle(anahtar: anahtar, sonuc: "Gönderildi (yanıt beklenmiyor)", dogrulama: "veri yok (karakteristik okunamıyor, doğrulanamadı)")
+                    dogrulamaBekleyenHex[anahtar] = nil
+                }
+            }
+        } else if dogrulamaIstenen {
+            dogrulamaBekleyenHex[anahtar] = hexMetin
+        }
+    }
+
+    func topluYazmaDenemesi() {
+        guard let p = baglananPeripheral, p.state == .connected else { return }
+        let hedefler = servisler.flatMap { s in s.karakteristikler.filter { $0.yazilabilir }.map { (s.id, $0.id) } }
+        guard !hedefler.isEmpty else {
+            olayEkle("Toplu deneme: yazılabilir karakteristik yok")
+            return
+        }
+        topluDenemeCalisiyor = true
+        topluDenemeIlerleme = "0/\(hedefler.count)"
+        olayEkle("Toplu yazma denemesi başladı: \(hedefler.count) karakteristik")
+        for (i, hedef) in hedefler.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.2) { [weak self] in
+                guard let self = self, self.baglananPeripheral?.identifier == p.identifier, p.state == .connected else { return }
+                self.yaz(servisID: hedef.0, karakteristikID: hedef.1, girdi: "00", format: .hex, dogrulamaIstenen: true)
+                self.topluDenemeIlerleme = "\(i + 1)/\(hedefler.count)"
+                if i == hedefler.count - 1 {
+                    self.topluDenemeCalisiyor = false
+                    self.olayEkle("Toplu yazma denemesi bitti")
+                }
+            }
+        }
+    }
+
+    func paketDizisiGonder(servisID: CBUUID, karakteristikID: CBUUID, hexListesi: [String], araMs: Int) {
+        guard !hexListesi.isEmpty else { return }
+        olayEkle("Paket dizisi gönderiliyor: \(hexListesi.count) paket")
+        for (i, hex) in hexListesi.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i * araMs) / 1000.0) { [weak self] in
+                self?.yaz(servisID: servisID, karakteristikID: karakteristikID, girdi: hex, format: .hex, dogrulamaIstenen: false)
+            }
+        }
+    }
+
     // MARK: - Central delegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -916,6 +1092,7 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         guard guncelMi(peripheral) else { return }
         servisler = []
         baglantiRSSI = nil
+        dogrulamaBekleyenHex.removeAll()
         yenidenDene(peripheral, sebep: error != nil ? "Bağlantı koptu" : "Bağlantı kesildi")
     }
 
@@ -962,7 +1139,9 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
                                    bildirimli: bildirimli,
                                    yazilabilir: yazilabilir,
                                    dinleniyor: c.isNotifying,
-                                   guncelleme: nil)
+                                   guncelleme: nil,
+                                   sonYazmaDurumu: nil,
+                                   sonYazilanHex: nil)
         }
         if let idx = servisler.firstIndex(where: { $0.id == service.uuid }) {
             servisler[idx].karakteristikler = yeni
@@ -988,6 +1167,39 @@ final class BTTarayici: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         servisler[si].karakteristikler[ki].deger = degerCoz(characteristic.uuid, data)
         servisler[si].karakteristikler[ki].durum = "ok"
         servisler[si].karakteristikler[ki].guncelleme = Date()
+
+        if let sID = characteristic.service?.uuid {
+            let anahtar = "\(sID.uuidString)|\(characteristic.uuid.uuidString)"
+            if let beklenenHex = dogrulamaBekleyenHex[anahtar] {
+                dogrulamaBekleyenHex[anahtar] = nil
+                let okunanHex = BTTarayici.hex(data)
+                let mevcutSonuc = yazmaBekleyenID[anahtar].flatMap { id in yazmaGecmisi.first(where: { $0.id == id })?.sonuc } ?? "Yazıldı"
+                let dogrulamaSonuc = (okunanHex == beklenenHex) ? "Doğrulandı (değer eşleşiyor)" : "Yazıldı ama okunan değer farklı: \(okunanHex)"
+                yazmaSonucGuncelle(anahtar: anahtar, sonuc: mevcutSonuc, dogrulama: dogrulamaSonuc)
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard guncelMi(peripheral) else { return }
+        guard let s = characteristic.service else { return }
+        let anahtar = "\(s.uuid.uuidString)|\(characteristic.uuid.uuidString)"
+        if let error = error {
+            yazmaSonucGuncelle(anahtar: anahtar, sonuc: "Hata: \(BTTarayici.hataMetni(error))")
+            olayEkle("Yazma başarısız: \(BTTarayici.hataMetni(error))")
+            dogrulamaBekleyenHex[anahtar] = nil
+            return
+        }
+        yazmaSonucGuncelle(anahtar: anahtar, sonuc: "Yazıldı")
+        olayEkle("Yazıldı: \(BTTarayici.karakteristikAdi(characteristic.uuid))")
+        if dogrulamaBekleyenHex[anahtar] != nil {
+            if characteristic.properties.contains(.read) {
+                peripheral.readValue(for: characteristic)
+            } else {
+                yazmaSonucGuncelle(anahtar: anahtar, sonuc: "Yazıldı", dogrulama: "veri yok (karakteristik okunamıyor, doğrulanamadı)")
+                dogrulamaBekleyenHex[anahtar] = nil
+            }
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
