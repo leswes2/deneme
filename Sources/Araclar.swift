@@ -38,7 +38,7 @@ struct ATRow: View {
     }
 }
 
-// "Araçlar" sekmesi: Hash / Kırıcı / Wi-Fi / Karekod / Brute / Video
+// "Araçlar" sekmesi: Hash / Kırıcı / Wi-Fi / Karekod / Brute / Video / XSS
 struct ATAraclarView: View {
     var active: Bool
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
@@ -55,6 +55,7 @@ struct ATAraclarView: View {
                 Text("Karekod").tag(3)
                 Text("Brute").tag(4)
                 Text("Video").tag(5)
+                Text("XSS").tag(6)
             }.pickerStyle(.segmented)
             Group {
                 switch sel {
@@ -63,7 +64,8 @@ struct ATAraclarView: View {
                 case 2: WFWifiView()
                 case 3: KQQRView(active: active)
                 case 4: BruteView()
-                default: VIVideoView()
+                case 5: VIVideoView()
+                default: XSSScannerView()
                 }
             }
         }
