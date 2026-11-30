@@ -3,7 +3,7 @@ import Foundation
 import CryptoKit
 import CommonCrypto
 
-// MARK: - Desteklenen hash türleri
+// MARK: - Düz (saf) hash aileleri
 
 enum HKAlgo: String, CaseIterable, Identifiable {
     case md5 = "MD5"
@@ -24,44 +24,8 @@ enum HKAlgo: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct HKValidation {
-    let normalizedHash: String   // karşılaştırma için hazır hâl (küçük harf hex, ya da *BÜYÜK40 mysql5x için)
-    let candidates: [HKAlgo]
-}
+enum HKAlgoCompute {
 
-// MARK: - Motor
-
-enum HKCrackEngine {
-
-    // Girilen hash'i doğrular; desteklenmiyorsa nil döner.
-    static func validate(_ rawInput: String) -> HKValidation? {
-        let s = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-
-        if s.hasPrefix("*") {
-            let rest = String(s.dropFirst())
-            if rest.count == 40, rest.range(of: "^[A-Fa-f0-9]{40}$", options: .regularExpression) != nil {
-                return HKValidation(normalizedHash: "*" + rest.uppercased(), candidates: [.mysql5x])
-            }
-            return nil
-        }
-
-        guard s.range(of: "^[A-Fa-f0-9]+$", options: .regularExpression) != nil else { return nil }
-        let lower = s.lowercased()
-
-        switch s.count {
-        case 8:   return HKValidation(normalizedHash: lower, candidates: [.crc32, .adler32])
-        case 32:  return HKValidation(normalizedHash: lower, candidates: [.md5, .md4, .ntlm, .doubleMD5])
-        case 40:  return HKValidation(normalizedHash: lower, candidates: [.sha1, .doubleSHA1])
-        case 56:  return HKValidation(normalizedHash: lower, candidates: [.sha224])
-        case 64:  return HKValidation(normalizedHash: lower, candidates: [.sha256, .doubleSHA256])
-        case 96:  return HKValidation(normalizedHash: lower, candidates: [.sha384])
-        case 128: return HKValidation(normalizedHash: lower, candidates: [.sha512])
-        default:  return nil
-        }
-    }
-
-    // Tek bir kelimeyi verilen algoritmayla hash'ler.
     static func hash(_ algo: HKAlgo, _ word: String) -> String {
         let data = Data(word.utf8)
         switch algo {
@@ -101,13 +65,23 @@ enum HKCrackEngine {
         }
     }
 
-    // Bir hash bulunan kelimeyle eşleşiyor mu?
+    /// Sadece LDAP {SSHA*}/{SHA}/{MD5} karşılaştırması için ham bayt çıktısı.
+    static func rawBytes(_ algo: HKAlgo, _ data: Data) -> [UInt8] {
+        switch algo {
+        case .md5: return Array(Insecure.MD5.hash(data: data))
+        case .sha1: return Array(Insecure.SHA1.hash(data: data))
+        case .sha256: return Array(SHA256.hash(data: data))
+        case .sha512: return Array(SHA512.hash(data: data))
+        default: return []
+        }
+    }
+
     static func matches(_ algo: HKAlgo, word: String, target: String) -> Bool {
         let h = hash(algo, word)
         return algo == .mysql5x ? (h == target) : (h.lowercased() == target)
     }
 
-    // MARK: Yardımcı hash hesaplamaları
+    // MARK: Yardımcı ilkel hesaplar
 
     private static func hexStr<S: Sequence>(_ s: S) -> String where S.Element == UInt8 {
         s.map { String(format: "%02x", $0) }.joined()
@@ -115,17 +89,13 @@ enum HKCrackEngine {
 
     private static func sha224Bytes(_ data: Data) -> [UInt8] {
         var d = [UInt8](repeating: 0, count: Int(CC_SHA224_DIGEST_LENGTH))
-        data.withUnsafeBytes { buf in
-            _ = CC_SHA224(buf.baseAddress, CC_LONG(data.count), &d)
-        }
+        data.withUnsafeBytes { buf in _ = CC_SHA224(buf.baseAddress, CC_LONG(data.count), &d) }
         return d
     }
 
     private static func md4Bytes(_ data: Data) -> [UInt8] {
         var d = [UInt8](repeating: 0, count: 16)
-        data.withUnsafeBytes { buf in
-            _ = CC_MD4(buf.baseAddress, CC_LONG(data.count), &d)
-        }
+        data.withUnsafeBytes { buf in _ = CC_MD4(buf.baseAddress, CC_LONG(data.count), &d) }
         return d
     }
 
@@ -159,7 +129,214 @@ enum HKCrackEngine {
     }
 }
 
-// MARK: - Eşzamanlı kırma görevi
+// MARK: - Tespit edilen biçim (saf hash / tuzlu / LDAP / PostgreSQL)
+
+enum HKFormat {
+    case plain(target: String, candidates: [HKAlgo])
+    case saltedColon(target: String, salt: String, candidates: [HKAlgo])
+    case postgresMD5(target: String)
+    case ldap(kind: String, algo: HKAlgo, digest: [UInt8], salt: [UInt8])
+}
+
+struct HKDetectionResult {
+    let label: String
+    let format: HKFormat
+    let needsExtra: Bool
+    let extraPrompt: String?
+}
+
+enum HKFormatDetector {
+
+    static func validate(_ rawInput: String) -> HKDetectionResult? {
+        let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+
+        // --- LDAP {SSHA*} / {SHA} / {MD5} (tuzlu veya tuzsuz base64) ---
+        let ldapPrefixes: [(name: String, digestLen: Int, algo: HKAlgo)] = [
+            ("SSHA512", 64, .sha512),
+            ("SSHA256", 32, .sha256),
+            ("SSHA", 20, .sha1),
+            ("SHA", 20, .sha1),
+            ("MD5", 16, .md5)
+        ]
+        for p in ldapPrefixes {
+            let marker = "{\(p.name)}"
+            if raw.count > marker.count, raw.uppercased().hasPrefix(marker) {
+                let body = String(raw.dropFirst(marker.count))
+                guard let bytes = b64Decode(body), bytes.count >= p.digestLen else { continue }
+                let digest = Array(bytes.prefix(p.digestLen))
+                let salt = Array(bytes.dropFirst(p.digestLen))
+                let label = salt.isEmpty ? "LDAP {\(p.name)} (tuzsuz)" : "LDAP {\(p.name)} (tuzlu, \(salt.count) bayt tuz)"
+                return HKDetectionResult(label: label,
+                                          format: .ldap(kind: p.name, algo: p.algo, digest: digest, salt: salt),
+                                          needsExtra: false, extraPrompt: nil)
+            }
+        }
+
+        // --- PostgreSQL: "md5" + 32 hex, kullanıcı adı gerektirir ---
+        if raw.lowercased().hasPrefix("md5"), raw.count == 35 {
+            let rest = String(raw.dropFirst(3))
+            if rest.range(of: "^[A-Fa-f0-9]{32}$", options: .regularExpression) != nil {
+                return HKDetectionResult(label: "PostgreSQL MD5",
+                                          format: .postgresMD5(target: rest.lowercased()),
+                                          needsExtra: true, extraPrompt: "Kullanıcı adı")
+            }
+        }
+
+        // --- MySQL 5.x: "*" + 40 hex ---
+        if raw.hasPrefix("*") {
+            let rest = String(raw.dropFirst())
+            if rest.count == 40, rest.range(of: "^[A-Fa-f0-9]{40}$", options: .regularExpression) != nil {
+                return HKDetectionResult(label: "MySQL 5.x",
+                                          format: .plain(target: "*" + rest.uppercased(), candidates: [.mysql5x]),
+                                          needsExtra: false, extraPrompt: nil)
+            }
+            return nil
+        }
+
+        // --- Tuzlu "hash:tuz" ya da "tuz:hash" ---
+        if raw.contains(":") {
+            let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2 {
+                func candidatesForLen(_ n: Int) -> [HKAlgo]? {
+                    switch n {
+                    case 32: return [.md5]
+                    case 40: return [.sha1]
+                    case 64: return [.sha256]
+                    case 128: return [.sha512]
+                    default: return nil
+                    }
+                }
+                let a = parts[0], b = parts[1]
+                let aIsHex = a.range(of: "^[A-Fa-f0-9]+$", options: .regularExpression) != nil
+                let bIsHex = b.range(of: "^[A-Fa-f0-9]+$", options: .regularExpression) != nil
+                if aIsHex, !b.isEmpty, let cands = candidatesForLen(a.count) {
+                    return HKDetectionResult(label: "\(cands[0].rawValue):tuz",
+                                              format: .saltedColon(target: a.lowercased(), salt: b, candidates: cands),
+                                              needsExtra: false, extraPrompt: nil)
+                }
+                if bIsHex, !a.isEmpty, let cands = candidatesForLen(b.count) {
+                    return HKDetectionResult(label: "\(cands[0].rawValue):tuz",
+                                              format: .saltedColon(target: b.lowercased(), salt: a, candidates: cands),
+                                              needsExtra: false, extraPrompt: nil)
+                }
+            }
+            return nil
+        }
+
+        // --- Saf hex aileleri ---
+        guard raw.range(of: "^[A-Fa-f0-9]+$", options: .regularExpression) != nil else { return nil }
+        let lower = raw.lowercased()
+        switch raw.count {
+        case 8:
+            return HKDetectionResult(label: "CRC32 / Adler-32", format: .plain(target: lower, candidates: [.crc32, .adler32]), needsExtra: false, extraPrompt: nil)
+        case 32:
+            return HKDetectionResult(label: "MD5 / MD4 / NTLM / Double MD5", format: .plain(target: lower, candidates: [.md5, .md4, .ntlm, .doubleMD5]), needsExtra: false, extraPrompt: nil)
+        case 40:
+            return HKDetectionResult(label: "SHA-1 / Double SHA-1", format: .plain(target: lower, candidates: [.sha1, .doubleSHA1]), needsExtra: false, extraPrompt: nil)
+        case 56:
+            return HKDetectionResult(label: "SHA-224", format: .plain(target: lower, candidates: [.sha224]), needsExtra: false, extraPrompt: nil)
+        case 64:
+            return HKDetectionResult(label: "SHA-256 / Double SHA-256", format: .plain(target: lower, candidates: [.sha256, .doubleSHA256]), needsExtra: false, extraPrompt: nil)
+        case 96:
+            return HKDetectionResult(label: "SHA-384", format: .plain(target: lower, candidates: [.sha384]), needsExtra: false, extraPrompt: nil)
+        case 128:
+            return HKDetectionResult(label: "SHA-512", format: .plain(target: lower, candidates: [.sha512]), needsExtra: false, extraPrompt: nil)
+        default:
+            return nil
+        }
+    }
+
+    private static func b64Decode(_ s: String) -> [UInt8]? {
+        var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return nil }
+        while t.count % 4 != 0 { t += "=" }
+        guard let d = Data(base64Encoded: t) else { return nil }
+        return [UInt8](d)
+    }
+}
+
+// MARK: - Bir kelimeyi tespit edilen biçime göre dener
+
+enum HKFormatTester {
+    static func attempt(_ format: HKFormat, word: String, extra: String) -> (matched: Bool, info: String) {
+        switch format {
+        case .plain(let target, let candidates):
+            for a in candidates where HKAlgoCompute.matches(a, word: word, target: target) {
+                return (true, a.rawValue)
+            }
+            return (false, "")
+
+        case .saltedColon(let target, let salt, let candidates):
+            for a in candidates {
+                if HKAlgoCompute.hash(a, word + salt).lowercased() == target {
+                    return (true, "\(a.rawValue) (kelime+tuz)")
+                }
+                if HKAlgoCompute.hash(a, salt + word).lowercased() == target {
+                    return (true, "\(a.rawValue) (tuz+kelime)")
+                }
+            }
+            return (false, "")
+
+        case .postgresMD5(let target):
+            guard !extra.isEmpty else { return (false, "") }
+            let h = HKAlgoCompute.hash(.md5, word + extra).lowercased()
+            return h == target ? (true, "PostgreSQL MD5 (kullanıcı: \(extra))") : (false, "")
+
+        case .ldap(let kindName, let algo, let digest, let salt):
+            let data = Data(word.utf8) + Data(salt)
+            let bytes = HKAlgoCompute.rawBytes(algo, data)
+            return bytes == digest ? (true, "LDAP {\(kindName)}") : (false, "")
+        }
+    }
+}
+
+// MARK: - Kural tabanlı mutasyon (hashcat benzeri, sade ve kesin)
+
+enum HKMutation {
+    private static let suffixes = ["1", "12", "123", "1234", "12345", "0", "00", "01", "007",
+                                    "!", "!!", "?", "2023", "2024", "2025", "2026"]
+    private static let leetMap: [Character: Character] = [
+        "a": "4", "A": "4", "e": "3", "E": "3", "i": "1", "I": "1",
+        "o": "0", "O": "0", "s": "5", "S": "5"
+    ]
+
+    private static func capitalizeFirst(_ s: String) -> String {
+        guard let f = s.first else { return s }
+        return String(f).uppercased() + s.dropFirst().lowercased()
+    }
+
+    private static func leet(_ s: String) -> String {
+        String(s.map { leetMap[$0] ?? $0 })
+    }
+
+    /// enabled=false ise sadece orijinal kelimeyi döner (mutasyonsuz, hızlı mod).
+    static func generate(_ base: String, enabled: Bool) -> [String] {
+        guard !base.isEmpty else { return [] }
+        guard enabled else { return [base] }
+
+        var seen = Set<String>()
+        var out: [String] = []
+        func add(_ s: String) {
+            guard !s.isEmpty, !seen.contains(s) else { return }
+            seen.insert(s)
+            out.append(s)
+        }
+
+        let bases = [base, base.lowercased(), base.uppercased(), capitalizeFirst(base)]
+        for b in bases {
+            add(b)
+            for suf in suffixes { add(b + suf) }
+        }
+        add(String(base.reversed()))
+        add(base + base)
+        add(leet(base))
+        add(leet(capitalizeFirst(base)))
+        return out
+    }
+}
+
+// MARK: - Eşzamanlı kırma görevi (biçimden bağımsız, closure tabanlı)
 
 final class HKCrackJob {
     private var cancelled = false
@@ -174,20 +351,16 @@ final class HKCrackJob {
         return cancelled
     }
 
-    /// speed: 1-5. onProgress yaklaşık deneme sayısını bildirir (denenen kelimeleri listelemez).
-    /// onFinish: bulunan kelime (yoksa nil), bulunan algoritma (yoksa nil), toplam kelime sayısı.
-    func start(target: String,
-               candidates: [HKAlgo],
-               words: [String],
+    /// speed: 1-5 (eşzamanlı iş parçacığı sayısını belirler).
+    /// test: her kelime için (eşleşti mi, bilgi metni) döner — denenen kelimeler listelenmez.
+    func start(words: [String],
                speed: Int,
+               test: @escaping (String) -> (matched: Bool, info: String),
                onProgress: @escaping (Int) -> Void,
-               onFinish: @escaping (String?, HKAlgo?, Int) -> Void) {
-        cancelled = false
+               onFinish: @escaping (String?, String?, Int) -> Void) {
+        lock.lock(); cancelled = false; lock.unlock()
         let total = words.count
-        guard total > 0 else {
-            onFinish(nil, nil, 0)
-            return
-        }
+        guard total > 0 else { onFinish(nil, nil, 0); return }
 
         let threadOptions = [1, 2, 3, 5, 8]
         let threads = threadOptions[max(0, min(4, speed - 1))]
@@ -203,13 +376,12 @@ final class HKCrackJob {
 
         let resultLock = NSLock()
         var foundWord: String?
-        var foundAlgo: HKAlgo?
+        var foundInfo: String?
 
         let progressLock = NSLock()
         var triedTotal = 0
 
         let group = DispatchGroup()
-
         for chunk in chunks {
             group.enter()
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -223,33 +395,28 @@ final class HKCrackJob {
                     resultLock.unlock()
                     if already { return }
 
-                    for algo in candidates {
-                        if HKCrackEngine.matches(algo, word: word, target: target) {
-                            resultLock.lock()
-                            if foundWord == nil {
-                                foundWord = word
-                                foundAlgo = algo
-                            }
-                            resultLock.unlock()
-                            self.cancel()
-                            break
-                        }
+                    let r = test(word)
+                    if r.matched {
+                        resultLock.lock()
+                        if foundWord == nil { foundWord = word; foundInfo = r.info }
+                        resultLock.unlock()
+                        self.cancel()
+                        break
                     }
 
                     localCount += 1
                     if localCount % 200 == 0 {
                         progressLock.lock()
                         triedTotal += 200
-                        let snapshot = triedTotal
+                        let snap = triedTotal
                         progressLock.unlock()
-                        onProgress(snapshot)
+                        onProgress(snap)
                     }
                 }
             }
         }
-
         group.notify(queue: .main) {
-            onFinish(foundWord, foundAlgo, total)
+            onFinish(foundWord, foundInfo, total)
         }
     }
 }
