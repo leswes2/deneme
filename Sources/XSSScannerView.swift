@@ -1,6 +1,12 @@
 // Sources/XSSScannerView.swift
 import SwiftUI
 
+private struct ManualHeaderEntry: Identifiable {
+    let id = UUID()
+    var key: String = ""
+    var value: String = ""
+}
+
 struct XSSScannerView: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @StateObject private var scanner = XSSScanner()
@@ -20,6 +26,14 @@ struct XSSScannerView: View {
     @State private var showOptions = false
     @State private var showShareSheet = false
     @State private var reportText = ""
+
+    // Yeni seçenekler
+    @State private var domTest = false
+    @State private var domVerifyLimit = 8
+    @State private var storedTest = false
+    @State private var storedCheckURL: String = ""
+    @State private var manualCookie: String = ""
+    @State private var manualHeaderEntries: [ManualHeaderEntry] = []
 
     var accent: Color { Color(hex: accentHex) }
 
@@ -60,6 +74,59 @@ struct XSSScannerView: View {
                                 Toggle("Gerçek tarayıcıda doğrula (WKWebView)", isOn: $verifyExecution).font(.caption2)
                                 Toggle("Self-signed sertifikaya güven", isOn: $trustSelfSigned).font(.caption2)
                                 Toggle("Yönlendirmeleri takip et", isOn: $followRedirects).font(.caption2)
+
+                                Divider()
+                                Toggle("DOM tabanlı XSS (URL fragment, sunucuya gitmez)", isOn: $domTest).font(.caption2)
+                                if domTest {
+                                    Stepper("DOM test limiti: \(domVerifyLimit)", value: $domVerifyLimit, in: 1...30)
+                                        .font(.caption2)
+                                    Text("Not: Payload URL fragment (#...) olarak eklenir; sayfanın JS'i location.hash'i güvensiz işliyorsa tetiklenir.")
+                                        .font(.caption2).foregroundColor(.gray)
+                                }
+
+                                Divider()
+                                Toggle("Stored XSS kontrolü", isOn: $storedTest).font(.caption2)
+                                if storedTest {
+                                    TextField("Kontrol URL'si (payload'ın göründüğü sayfa)", text: $storedCheckURL)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.caption2)
+                                        .autocapitalization(.none)
+                                        .disableAutocorrection(true)
+                                        .keyboardType(.URL)
+                                    Text("Not: Ana taramada bulunan ilk 5 farklı zafiyetli payload bu URL'de kalıcı olarak görünüyor mu kontrol edilir.")
+                                        .font(.caption2).foregroundColor(.gray)
+                                }
+
+                                Divider()
+                                TextField("Cookie (opsiyonel, authenticated tarama için)", text: $manualCookie)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption2)
+                                    .autocapitalization(.none)
+                                    .disableAutocorrection(true)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Özel Header'lar").font(.caption2.bold())
+                                    ForEach($manualHeaderEntries) { $entry in
+                                        HStack {
+                                            TextField("Header adı", text: $entry.key)
+                                                .textFieldStyle(.roundedBorder).font(.caption2)
+                                                .autocapitalization(.none).disableAutocorrection(true)
+                                            TextField("Değer", text: $entry.value)
+                                                .textFieldStyle(.roundedBorder).font(.caption2)
+                                                .autocapitalization(.none).disableAutocorrection(true)
+                                            Button {
+                                                manualHeaderEntries.removeAll { $0.id == entry.id }
+                                            } label: {
+                                                Image(systemName: "trash").font(.caption2)
+                                            }
+                                        }
+                                    }
+                                    Button {
+                                        manualHeaderEntries.append(ManualHeaderEntry())
+                                    } label: {
+                                        Label("Header Ekle", systemImage: "plus.circle").font(.caption2)
+                                    }
+                                }
                             }
                             .toggleStyle(.switch)
 
@@ -96,11 +163,20 @@ struct XSSScannerView: View {
                         HStack {
                             Button {
                                 Haptics.light()
+                                let headerDict = Dictionary(uniqueKeysWithValues: manualHeaderEntries
+                                    .filter { !$0.key.trimmingCharacters(in: .whitespaces).isEmpty }
+                                    .map { ($0.key, $0.value) })
                                 let opts = XSSScanOptions(testQuery: testQuery, testPath: testPath,
                                                            testHeaders: testHeaders, testPost: testPost,
                                                            verifyExecution: verifyExecution,
                                                            trustSelfSigned: trustSelfSigned,
-                                                           followRedirects: followRedirects)
+                                                           followRedirects: followRedirects,
+                                                           domTest: domTest,
+                                                           domVerifyLimit: domVerifyLimit,
+                                                           storedTest: storedTest,
+                                                           storedCheckURL: storedCheckURL,
+                                                           manualCookie: manualCookie,
+                                                           manualHeaders: headerDict)
                                 scanner.scan(rawInput: target, options: opts, customPayloads: customPayloads)
                             } label: {
                                 Label("Taramayı Başlat", systemImage: "bolt.fill")
