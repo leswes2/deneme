@@ -17,6 +17,8 @@ enum XSSInjectionPoint: String {
     case path = "Path"
     case header = "Header"
     case body = "Body(POST)"
+    case fragment = "DOM/Fragment"
+    case stored = "Stored Kontrol"
 }
 
 struct XSSPayloadTemplate {
@@ -63,6 +65,13 @@ struct XSSScanOptions {
     var followRedirects = false
     var maxConcurrent = 5
     var maxBodyBytes = 3_000_000
+    // Yeni seçenekler (sona eklendi, eski çağrılar bozulmaz):
+    var domTest = false
+    var domVerifyLimit = 8
+    var storedTest = false
+    var storedCheckURL: String = ""
+    var manualCookie: String = ""
+    var manualHeaders: [String: String] = [:]
 }
 
 // MARK: - Payload Kataloğu
@@ -125,14 +134,20 @@ final class XSSNetworkDelegate: NSObject, URLSessionDelegate, URLSessionTaskDele
 
 enum XSSRequester {
 
+    private static func sanitizeHeaderValue(_ v: String) -> String {
+        v.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+    }
+
     static func test(url: URL, point: XSSInjectionPoint, label: String, category: String,
                       payload: String, token: String, session: URLSession,
-                      extraHeaders: [String: String] = [:], maxBodyBytes: Int) async -> XSSFinding? {
+                      extraHeaders: [String: String] = [:], authHeaders: [String: String] = [:],
+                      maxBodyBytes: Int) async -> XSSFinding? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
         request.httpMethod = "GET"
         request.setValue("Mozilla/5.0 (DarkTools-XSS-Scanner)", forHTTPHeaderField: "User-Agent")
-        for (k, v) in extraHeaders { request.setValue(v, forHTTPHeaderField: k) }
+        for (k, v) in authHeaders { request.setValue(sanitizeHeaderValue(v), forHTTPHeaderField: k) }
+        for (k, v) in extraHeaders { request.setValue(sanitizeHeaderValue(v), forHTTPHeaderField: k) }
 
         do {
             let (data, response) = try await performRequest(request, session: session)
@@ -150,7 +165,8 @@ enum XSSRequester {
     }
 
     static func testPost(url: URL, allParams: [String], targetParam: String, payload: String,
-                          token: String, session: URLSession, maxBodyBytes: Int) async -> XSSFinding? {
+                          token: String, session: URLSession, authHeaders: [String: String] = [:],
+                          maxBodyBytes: Int) async -> XSSFinding? {
         var bodyItems: [String] = []
         for p in allParams {
             let v = (p == targetParam) ? payload : "test"
@@ -163,6 +179,7 @@ enum XSSRequester {
         request.timeoutInterval = 8
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("Mozilla/5.0 (DarkTools-XSS-Scanner)", forHTTPHeaderField: "User-Agent")
+        for (k, v) in authHeaders { request.setValue(sanitizeHeaderValue(v), forHTTPHeaderField: k) }
         request.httpBody = bodyItems.joined(separator: "&").data(using: .utf8)
 
         do {
@@ -221,7 +238,7 @@ enum XSSRequester {
          .replacingOccurrences(of: "'", with: "&#39;")
     }
 
-    private static func snippetAround(body: String, needle: String, context: Int = 40) -> String {
+    static func snippetAround(body: String, needle: String, context: Int = 40) -> String {
         guard let range = body.range(of: needle) else { return "" }
         let s = body.index(range.lowerBound, offsetBy: -context, limitedBy: body.startIndex) ?? body.startIndex
         let e = body.index(range.upperBound, offsetBy: context, limitedBy: body.endIndex) ?? body.endIndex
@@ -336,9 +353,10 @@ final class XSSScanner: ObservableObject {
         return XSSHeaderReport(items: items, serverHeader: val("Server"), cspValue: csp)
     }
 
-    private func fetchBaseline(url: URL, session: URLSession) async -> [AnyHashable: Any]? {
+    private func fetchBaseline(url: URL, session: URLSession, headers: [String: String]) async -> [AnyHashable: Any]? {
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
+        for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
         do {
             let (_, response) = try await session.data(for: request)
             return (response as? HTTPURLResponse)?.allHeaderFields
@@ -348,17 +366,87 @@ final class XSSScanner: ObservableObject {
     }
 
     private func detectWaf() -> String? {
-        let total = results.count
-        guard total > 0 else { return nil }
+        let totalCount = results.count
+        guard totalCount > 0 else { return nil }
         let blocked = results.filter { [403, 406, 429, 503].contains($0.httpStatus ?? 0) }.count
         let keywords = ["access denied", "blocked", "mod_security", "modsecurity", "waf",
                          "cloudflare", "incapsula", "sucuri", "request rejected", "forbidden"]
         let keywordHit = results.contains { f in keywords.contains { f.snippet.lowercased().contains($0) } }
-        let ratio = Double(blocked) / Double(total)
+        let ratio = Double(blocked) / Double(totalCount)
         if ratio > 0.3 || keywordHit {
-            return "WAF/filtre şüphesi: \(blocked)/\(total) istek engellendi gibi görünüyor." + (keywordHit ? " (anahtar kelime eşleşmesi bulundu)" : "")
+            return "WAF/filtre şüphesi: \(blocked)/\(totalCount) istek engellendi gibi görünüyor." + (keywordHit ? " (anahtar kelime eşleşmesi bulundu)" : "")
         }
         return nil
+    }
+
+    /// DOM-tabanlı XSS: payload sunucuya hiç gitmez, URL fragment (#...) olarak
+    /// doğrudan WKWebView'da açılır. Sayfanın JS'i location.hash'i güvensiz şekilde
+    /// DOM'a yazıyorsa (innerHTML/document.write vb.) alert tetiklenir ve yakalanır.
+    private func runDomTest(baseURL: URL, limit: Int, token: String) async {
+        guard !Task.isCancelled, limit > 0 else { return }
+        statusText = "DOM tabanlı XSS test ediliyor..."
+        let domTemplates = Array(XSSPayloadCatalog.templates().prefix(limit))
+        for t in domTemplates {
+            if Task.isCancelled { break }
+            let payload = t.template.replacingOccurrences(of: "{TOKEN}", with: token)
+            guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { continue }
+            comps.fragment = payload
+            guard let url = comps.url else { continue }
+            let verifier = XSSWebViewVerifier()
+            let executed = await verifier.verifyExecution(url: url)
+            let finding = XSSFinding(testedURL: url.absoluteString, point: .fragment, parameter: "(fragment)",
+                                      category: t.category, payload: payload,
+                                      status: executed ? .vulnerable : .clean,
+                                      snippet: "", httpStatus: nil, method: "GET",
+                                      confirmedExecuted: executed)
+            results.append(finding)
+            completed += 1
+            total += 1
+        }
+    }
+
+    /// Basit stored-XSS kontrolü: ana taramada payload gönderilen query/POST
+    /// noktalarından birkaçını alıp, kullanıcının verdiği "görüntüleme" URL'sinde
+    /// o payload'ın kalıcı olarak göründüğünü kontrol eder.
+    private func runStoredTest(checkURLString: String, session: URLSession,
+                                authHeaders: [String: String], maxBodyBytes: Int) async {
+        guard !Task.isCancelled else { return }
+        guard let checkURL = normalizedURL(from: checkURLString) else { return }
+        statusText = "Stored XSS kontrol ediliyor..."
+        let candidates = results.filter {
+            ($0.status == .vulnerable || $0.status == .partial) && ($0.point == .query || $0.point == .body)
+        }
+        var seenPayloads = Set<String>()
+        var unique: [XSSFinding] = []
+        for c in candidates {
+            if seenPayloads.contains(c.payload) { continue }
+            seenPayloads.insert(c.payload)
+            unique.append(c)
+            if unique.count >= 5 { break }
+        }
+        for c in unique {
+            if Task.isCancelled { break }
+            var request = URLRequest(url: checkURL)
+            request.timeoutInterval = 8
+            for (k, v) in authHeaders { request.setValue(v, forHTTPHeaderField: k) }
+            do {
+                let (data, response) = try await session.data(for: request)
+                if data.count > maxBodyBytes { continue }
+                let httpStatus = (response as? HTTPURLResponse)?.statusCode
+                let body = String(data: data, encoding: .utf8) ?? ""
+                let found = body.contains(c.payload)
+                let snippet = found ? XSSRequester.snippetAround(body: body, needle: c.payload) : ""
+                let finding = XSSFinding(testedURL: checkURL.absoluteString, point: .stored, parameter: c.parameter,
+                                          category: c.category, payload: c.payload,
+                                          status: found ? .vulnerable : .clean,
+                                          snippet: snippet, httpStatus: httpStatus, method: "GET")
+                results.append(finding)
+                completed += 1
+                total += 1
+            } catch {
+                continue
+            }
+        }
     }
 
     private func runScan(rawInput: String, options: XSSScanOptions, customPayloads: [String]) async {
@@ -375,10 +463,15 @@ final class XSSScanner: ObservableObject {
             templates.append(.init(category: "Özel Payload", template: cp.replacingOccurrences(of: "TOKEN", with: "{TOKEN}")))
         }
 
+        var authHeaders: [String: String] = options.manualHeaders
+        if !options.manualCookie.trimmingCharacters(in: .whitespaces).isEmpty {
+            authHeaders["Cookie"] = options.manualCookie
+        }
+
         let delegate = XSSNetworkDelegate(trustSelfSigned: options.trustSelfSigned, followRedirects: options.followRedirects)
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
 
-        if let headers = await fetchBaseline(url: baseURL, session: session) {
+        if let headers = await fetchBaseline(url: baseURL, session: session, headers: authHeaders) {
             headerReport = analyzeHeaders(headers)
         }
 
@@ -405,7 +498,7 @@ final class XSSScanner: ObservableObject {
             let slice = Array(jobs[idx..<min(idx + options.maxConcurrent, jobs.count)])
             await withTaskGroup(of: XSSFinding?.self) { group in
                 for job in slice {
-                    group.addTask { [components, queryParams] in
+                    group.addTask { [components, queryParams, authHeaders] in
                         let payload = job.tmpl.template.replacingOccurrences(of: "{TOKEN}", with: token)
                         switch job.kind {
                         case .query(let param):
@@ -420,26 +513,33 @@ final class XSSScanner: ObservableObject {
                             guard let url = comps.url else { return nil }
                             return await XSSRequester.test(url: url, point: .query, label: param,
                                                             category: job.tmpl.category, payload: payload,
-                                                            token: token, session: session, maxBodyBytes: options.maxBodyBytes)
+                                                            token: token, session: session,
+                                                            authHeaders: authHeaders, maxBodyBytes: options.maxBodyBytes)
                         case .post(let param):
                             guard let url = components.url else { return nil }
                             return await XSSRequester.testPost(url: url, allParams: queryParams, targetParam: param,
                                                                 payload: payload, token: token, session: session,
-                                                                maxBodyBytes: options.maxBodyBytes)
+                                                                authHeaders: authHeaders, maxBodyBytes: options.maxBodyBytes)
                         case .path:
                             var comps = components
-                            let base = comps.path.hasSuffix("/") ? comps.path : comps.path + "/"
-                            comps.path = base + payload
+                            var allowed = CharacterSet.urlPathAllowed
+                            allowed.insert(charactersIn: "%")
+                            let encodedPayload = payload.addingPercentEncoding(withAllowedCharacters: allowed) ?? payload
+                            let currentEncoded = comps.percentEncodedPath
+                            let baseEncoded = currentEncoded.hasSuffix("/") ? currentEncoded : currentEncoded + "/"
+                            comps.percentEncodedPath = baseEncoded + encodedPayload
                             guard let url = comps.url else { return nil }
                             return await XSSRequester.test(url: url, point: .path, label: "(path)",
                                                             category: job.tmpl.category, payload: payload,
-                                                            token: token, session: session, maxBodyBytes: options.maxBodyBytes)
+                                                            token: token, session: session,
+                                                            authHeaders: authHeaders, maxBodyBytes: options.maxBodyBytes)
                         case .header(let name):
                             guard let url = components.url else { return nil }
                             return await XSSRequester.test(url: url, point: .header, label: name,
                                                             category: job.tmpl.category, payload: payload,
                                                             token: token, session: session,
-                                                            extraHeaders: [name: payload], maxBodyBytes: options.maxBodyBytes)
+                                                            extraHeaders: [name: payload], authHeaders: authHeaders,
+                                                            maxBodyBytes: options.maxBodyBytes)
                         }
                     }
                 }
@@ -470,7 +570,25 @@ final class XSSScanner: ObservableObject {
             }
         }
 
+        if options.domTest && !Task.isCancelled {
+            await runDomTest(baseURL: baseURL, limit: options.domVerifyLimit, token: token)
+        }
+
+        if options.storedTest && !options.storedCheckURL.trimmingCharacters(in: .whitespaces).isEmpty && !Task.isCancelled {
+            await runStoredTest(checkURLString: options.storedCheckURL, session: session,
+                                 authHeaders: authHeaders, maxBodyBytes: options.maxBodyBytes)
+        }
+
         isScanning = false
         statusText = Task.isCancelled ? "İptal edildi" : "Tamamlandı: \(results.count) sonuç"
+
+        if !Task.isCancelled {
+            let vulnCount = results.filter { $0.status == .vulnerable }.count
+            let encCount = results.filter { $0.status == .encoded }.count
+            let partCount = results.filter { $0.status == .partial }.count
+            let confCount = results.filter { $0.confirmedExecuted }.count
+            XSSHistoryStore.shared.add(target: rawInput, vulnerableCount: vulnCount, encodedCount: encCount,
+                                        partialCount: partCount, confirmedCount: confCount, reportText: buildReport())
+        }
     }
 }
