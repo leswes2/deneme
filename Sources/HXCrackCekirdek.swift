@@ -65,7 +65,7 @@ enum HKAlgoCompute {
         }
     }
 
-    /// Sadece LDAP {SSHA*}/{SHA}/{MD5} karşılaştırması için ham bayt çıktısı.
+    /// LDAP {SSHA*}/{SHA}/{MD5} karşılaştırması için ham bayt çıktısı.
     static func rawBytes(_ algo: HKAlgo, _ data: Data) -> [UInt8] {
         switch algo {
         case .md5: return Array(Insecure.MD5.hash(data: data))
@@ -80,8 +80,6 @@ enum HKAlgoCompute {
         let h = hash(algo, word)
         return algo == .mysql5x ? (h == target) : (h.lowercased() == target)
     }
-
-    // MARK: Yardımcı ilkel hesaplar
 
     private static func hexStr<S: Sequence>(_ s: S) -> String where S.Element == UInt8 {
         s.map { String(format: "%02x", $0) }.joined()
@@ -151,7 +149,6 @@ enum HKFormatDetector {
         let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
 
-        // --- LDAP {SSHA*} / {SHA} / {MD5} (tuzlu veya tuzsuz base64) ---
         let ldapPrefixes: [(name: String, digestLen: Int, algo: HKAlgo)] = [
             ("SSHA512", 64, .sha512),
             ("SSHA256", 32, .sha256),
@@ -173,7 +170,6 @@ enum HKFormatDetector {
             }
         }
 
-        // --- PostgreSQL: "md5" + 32 hex, kullanıcı adı gerektirir ---
         if raw.lowercased().hasPrefix("md5"), raw.count == 35 {
             let rest = String(raw.dropFirst(3))
             if rest.range(of: "^[A-Fa-f0-9]{32}$", options: .regularExpression) != nil {
@@ -183,7 +179,6 @@ enum HKFormatDetector {
             }
         }
 
-        // --- MySQL 5.x: "*" + 40 hex ---
         if raw.hasPrefix("*") {
             let rest = String(raw.dropFirst())
             if rest.count == 40, rest.range(of: "^[A-Fa-f0-9]{40}$", options: .regularExpression) != nil {
@@ -194,7 +189,6 @@ enum HKFormatDetector {
             return nil
         }
 
-        // --- Tuzlu "hash:tuz" ya da "tuz:hash" ---
         if raw.contains(":") {
             let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             if parts.count == 2 {
@@ -224,7 +218,6 @@ enum HKFormatDetector {
             return nil
         }
 
-        // --- Saf hex aileleri ---
         guard raw.range(of: "^[A-Fa-f0-9]+$", options: .regularExpression) != nil else { return nil }
         let lower = raw.lowercased()
         switch raw.count {
@@ -291,11 +284,11 @@ enum HKFormatTester {
     }
 }
 
-// MARK: - Kural tabanlı mutasyon (hashcat benzeri, sade ve kesin)
+// MARK: - Kural tabanlı mutasyon
 
 enum HKMutation {
-    private static let suffixes = ["1", "12", "123", "1234", "12345", "0", "00", "01", "007",
-                                    "!", "!!", "?", "2023", "2024", "2025", "2026"]
+    private static let builtinSuffixes = ["1", "12", "123", "1234", "12345", "0", "00", "01", "007",
+                                           "!", "!!", "?", "2023", "2024", "2025", "2026"]
     private static let leetMap: [Character: Character] = [
         "a": "4", "A": "4", "e": "3", "E": "3", "i": "1", "I": "1",
         "o": "0", "O": "0", "s": "5", "S": "5"
@@ -306,12 +299,10 @@ enum HKMutation {
         return String(f).uppercased() + s.dropFirst().lowercased()
     }
 
-    private static func leet(_ s: String) -> String {
-        String(s.map { leetMap[$0] ?? $0 })
-    }
+    private static func leet(_ s: String) -> String { String(s.map { leetMap[$0] ?? $0 }) }
 
-    /// enabled=false ise sadece orijinal kelimeyi döner (mutasyonsuz, hızlı mod).
-    static func generate(_ base: String, enabled: Bool) -> [String] {
+    static func generate(_ base: String, enabled: Bool,
+                          customSuffixes: [String] = [], customPrefixes: [String] = []) -> [String] {
         guard !base.isEmpty else { return [] }
         guard enabled else { return [base] }
 
@@ -324,9 +315,11 @@ enum HKMutation {
         }
 
         let bases = [base, base.lowercased(), base.uppercased(), capitalizeFirst(base)]
+        let allSuffixes = builtinSuffixes + customSuffixes
         for b in bases {
             add(b)
-            for suf in suffixes { add(b + suf) }
+            for suf in allSuffixes { add(b + suf) }
+            for pre in customPrefixes { add(pre + b) }
         }
         add(String(base.reversed()))
         add(base + base)
@@ -336,31 +329,162 @@ enum HKMutation {
     }
 }
 
-// MARK: - Eşzamanlı kırma görevi (biçimden bağımsız, closure tabanlı)
+// MARK: - Maske saldırısı (?l ?u ?d ?s ?a)
+
+enum HKMaskGenerator {
+    private static let lowers = Array("abcdefghijklmnopqrstuvwxyz")
+    private static let uppers = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    private static let digits = Array("0123456789")
+    private static let symbols = Array("!@#$%^&*_-.")
+
+    private static func charset(for token: Character) -> [Character]? {
+        switch token {
+        case "l": return lowers
+        case "u": return uppers
+        case "d": return digits
+        case "s": return symbols
+        case "a": return lowers + uppers + digits + symbols
+        default: return nil
+        }
+    }
+
+    static func parse(_ mask: String) -> [[Character]]? {
+        var sets: [[Character]] = []
+        let chars = Array(mask)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "?" {
+                guard i + 1 < chars.count, let set = charset(for: chars[i + 1]) else { return nil }
+                sets.append(set)
+                i += 2
+            } else {
+                sets.append([chars[i]])
+                i += 1
+            }
+        }
+        return sets.isEmpty ? nil : sets
+    }
+
+    static func estimatedCount(_ mask: String) -> Int? {
+        guard let sets = parse(mask) else { return nil }
+        var total = 1
+        for s in sets {
+            if total > 100_000_000 { return total }
+            let (r, overflow) = total.multipliedReportingOverflow(by: s.count)
+            if overflow { return Int.max }
+            total = r
+        }
+        return total
+    }
+
+    /// total cap üstündeyse nil döner (çok büyük, üretilmez).
+    static func generate(_ mask: String, cap: Int) -> [String]? {
+        guard let sets = parse(mask) else { return nil }
+        var total = 1
+        for s in sets {
+            let (r, overflow) = total.multipliedReportingOverflow(by: s.count)
+            if overflow || r > cap { return nil }
+            total = r
+        }
+        guard total > 0 else { return nil }
+        var result = [""]
+        result.reserveCapacity(total)
+        for set in sets {
+            var next: [String] = []
+            next.reserveCapacity(result.count * set.count)
+            for prefix in result {
+                for c in set { next.append(prefix + String(c)) }
+            }
+            result = next
+        }
+        return result
+    }
+}
+
+// MARK: - Kombinasyon saldırısı (liste1 + ayraç + liste2)
+
+enum HKCombinationGenerator {
+    static func combine(_ listA: [String], _ listB: [String], separator: String, cap: Int) -> [String]? {
+        guard !listA.isEmpty, !listB.isEmpty else { return nil }
+        let (total, overflow) = listA.count.multipliedReportingOverflow(by: listB.count)
+        guard !overflow, total > 0, total <= cap else { return nil }
+        var out: [String] = []
+        out.reserveCapacity(total)
+        for a in listA {
+            for b in listB {
+                out.append(a + separator + b)
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - Çoklu hedef (aynı anda birden fazla hash)
+
+struct HKMultiTarget {
+    let id: UUID
+    let rawLabel: String
+    let detection: HKDetectionResult
+    let extra: String
+}
+
+struct HKMultiMatch {
+    let targetId: UUID
+    let word: String
+    let info: String
+}
+
+// MARK: - Eşzamanlı kırma görevi (NSCondition ile gerçek duraklat/devam, çoklu hedef)
 
 final class HKCrackJob {
     private var cancelled = false
-    private let lock = NSLock()
+    private var paused = false
+    private let cond = NSCondition()
 
     func cancel() {
-        lock.lock(); cancelled = true; lock.unlock()
+        cond.lock()
+        cancelled = true
+        paused = false
+        cond.broadcast()
+        cond.unlock()
+    }
+
+    func pause() {
+        cond.lock()
+        paused = true
+        cond.unlock()
+    }
+
+    func resume() {
+        cond.lock()
+        paused = false
+        cond.broadcast()
+        cond.unlock()
     }
 
     private func isCancelled() -> Bool {
-        lock.lock(); defer { lock.unlock() }
+        cond.lock(); defer { cond.unlock() }
         return cancelled
     }
 
-    /// speed: 1-5 (eşzamanlı iş parçacığı sayısını belirler).
-    /// test: her kelime için (eşleşti mi, bilgi metni) döner — denenen kelimeler listelenmez.
+    /// Duraklatılmışsa gerçekten uyur (CPU harcamaz), Devam Et / Durdur ile anında uyanır.
+    private func waitIfPaused() {
+        cond.lock()
+        while paused && !cancelled {
+            cond.wait()
+        }
+        cond.unlock()
+    }
+
     func start(words: [String],
+               targets: [HKMultiTarget],
                speed: Int,
-               test: @escaping (String) -> (matched: Bool, info: String),
+               onMatch: @escaping (HKMultiMatch) -> Void,
                onProgress: @escaping (Int) -> Void,
-               onFinish: @escaping (String?, String?, Int) -> Void) {
-        lock.lock(); cancelled = false; lock.unlock()
+               onFinish: @escaping (Int) -> Void) {
+        cond.lock(); cancelled = false; paused = false; cond.unlock()
         let total = words.count
-        guard total > 0 else { onFinish(nil, nil, 0); return }
+        guard total > 0, !targets.isEmpty else { onFinish(0); return }
 
         let threadOptions = [1, 2, 3, 5, 8]
         let threads = threadOptions[max(0, min(4, speed - 1))]
@@ -374,9 +498,8 @@ final class HKCrackJob {
             idx = end
         }
 
-        let resultLock = NSLock()
-        var foundWord: String?
-        var foundInfo: String?
+        let resolvedLock = NSLock()
+        var resolvedIds = Set<UUID>()
 
         let progressLock = NSLock()
         var triedTotal = 0
@@ -387,36 +510,91 @@ final class HKCrackJob {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 defer { group.leave() }
                 guard let self = self else { return }
-                var localCount = 0
-                for word in chunk {
-                    if self.isCancelled() { return }
-                    resultLock.lock()
-                    let already = foundWord != nil
-                    resultLock.unlock()
-                    if already { return }
+                var sinceReport = 0
 
-                    let r = test(word)
-                    if r.matched {
-                        resultLock.lock()
-                        if foundWord == nil { foundWord = word; foundInfo = r.info }
-                        resultLock.unlock()
-                        self.cancel()
-                        break
+                wordLoop: for word in chunk {
+                    self.waitIfPaused()
+                    if self.isCancelled() { break wordLoop }
+
+                    resolvedLock.lock()
+                    let remaining = targets.filter { !resolvedIds.contains($0.id) }
+                    resolvedLock.unlock()
+                    if remaining.isEmpty { break wordLoop }
+
+                    for t in remaining {
+                        let r = HKFormatTester.attempt(t.detection.format, word: word, extra: t.extra)
+                        if r.matched {
+                            resolvedLock.lock()
+                            let already = resolvedIds.contains(t.id)
+                            if !already { resolvedIds.insert(t.id) }
+                            resolvedLock.unlock()
+                            if !already {
+                                onMatch(HKMultiMatch(targetId: t.id, word: word, info: r.info))
+                            }
+                        }
                     }
 
-                    localCount += 1
-                    if localCount % 200 == 0 {
+                    sinceReport += 1
+                    if sinceReport >= 200 {
                         progressLock.lock()
-                        triedTotal += 200
+                        triedTotal += sinceReport
                         let snap = triedTotal
                         progressLock.unlock()
                         onProgress(snap)
+                        sinceReport = 0
                     }
+
+                    resolvedLock.lock()
+                    let allDone = resolvedIds.count == targets.count
+                    resolvedLock.unlock()
+                    if allDone { self.cancel(); break wordLoop }
+                }
+
+                if sinceReport > 0 {
+                    progressLock.lock()
+                    triedTotal += sinceReport
+                    let snap = triedTotal
+                    progressLock.unlock()
+                    onProgress(snap)
                 }
             }
         }
         group.notify(queue: .main) {
-            onFinish(foundWord, foundInfo, total)
+            onFinish(total)
         }
+    }
+}
+
+// MARK: - Sonuç geçmişi
+
+struct HKHistoryEntry: Codable, Identifiable {
+    let id: UUID
+    let hash: String
+    let word: String
+    let info: String
+    let date: Date
+}
+
+enum HKHistory {
+    private static let key = "hk_crack_history_v1"
+    private static let maxEntries = 50
+
+    static func load() -> [HKHistoryEntry] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let list = try? JSONDecoder().decode([HKHistoryEntry].self, from: data) else { return [] }
+        return list
+    }
+
+    static func add(hash: String, word: String, info: String) {
+        var list = load()
+        list.insert(HKHistoryEntry(id: UUID(), hash: hash, word: word, info: info, date: Date()), at: 0)
+        if list.count > maxEntries { list = Array(list.prefix(maxEntries)) }
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
     }
 }
