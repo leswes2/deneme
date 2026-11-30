@@ -1,3 +1,4 @@
+// Sources/Araclar.swift
 import SwiftUI
 
 // Ortak kart / satır bileşenleri (uygulamanın mevcut stiline uygun)
@@ -37,7 +38,7 @@ struct ATRow: View {
     }
 }
 
-// "Araçlar" sekmesi: Hash / Wi-Fi / Karekod / Brute / Video
+// "Araçlar" sekmesi: Hash / Kırıcı / Wi-Fi / Karekod / Brute / Video
 struct ATAraclarView: View {
     var active: Bool
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
@@ -49,17 +50,19 @@ struct ATAraclarView: View {
             Text("Araçlar").font(.headline).foregroundColor(accent)
             Picker("", selection: $sel) {
                 Text("Hash").tag(0)
-                Text("Wi-Fi").tag(1)
-                Text("Karekod").tag(2)
-                Text("Brute").tag(3)
-                Text("Video").tag(4)
+                Text("Kırıcı").tag(1)
+                Text("Wi-Fi").tag(2)
+                Text("Karekod").tag(3)
+                Text("Brute").tag(4)
+                Text("Video").tag(5)
             }.pickerStyle(.segmented)
             Group {
                 switch sel {
                 case 0: HXHashView()
-                case 1: WFWifiView()
-                case 2: KQQRView(active: active)
-                case 3: BruteView()
+                case 1: HXCrackView()
+                case 2: WFWifiView()
+                case 3: KQQRView(active: active)
+                case 4: BruteView()
                 default: VIVideoView()
                 }
             }
