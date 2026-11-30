@@ -57,6 +57,8 @@ targets:
           - UIInterfaceOrientationPortrait
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSBonjourServices:
+          - _darklink._tcp
         NSLocalNetworkUsageDescription: Yerel ağdaki cihazları ve portları taramak için yerel ağ erişimi gerekir.
         NSPhotoLibraryUsageDescription: Fotoğrafın metadata ve kitaplık kayıtlarını analiz etmek için kitaplık erişimi gerekir.
         NSPhotoLibraryAddUsageDescription: İndirilen videoyu galeriye kaydetmek için izin gerekir.
