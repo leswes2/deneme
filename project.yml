@@ -1,4 +1,3 @@
-# project.yml
 name: DarkTools
 options:
   bundleIdPrefix: com.dark
@@ -13,6 +12,9 @@ packages:
   Citadel:
     url: https://github.com/orlandos-nl/Citadel
     from: "0.7.0"
+  YouTubeKit:
+    url: https://github.com/alexeichhorn/YouTubeKit
+    from: "0.4.10"
 targets:
   DarkTools:
     type: application
@@ -26,6 +28,7 @@ targets:
       - path: Shared
     dependencies:
       - package: Citadel
+      - package: YouTubeKit
       - target: KlavyeKeyboard
       - target: KlavyeSMS
       - target: KlavyeCall
@@ -56,6 +59,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: Yerel ağdaki cihazları ve portları taramak için yerel ağ erişimi gerekir.
         NSPhotoLibraryUsageDescription: Fotoğrafın metadata ve kitaplık kayıtlarını analiz etmek için kitaplık erişimi gerekir.
+        NSPhotoLibraryAddUsageDescription: İndirilen videoyu galeriye kaydetmek için izin gerekir.
         NSFaceIDUsageDescription: Uygulama kilidini Face ID ile açmak için kullanılır.
         NSCameraUsageDescription: Karekod taramak için kamera erişimi gerekir.
         NSLocationWhenInUseUsageDescription: Bağlı Wi-Fi ağının adını okumak için konum izni gerekir.
