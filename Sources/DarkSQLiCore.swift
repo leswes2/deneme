@@ -463,7 +463,10 @@ actor DarkSQLiEngine {
             ilerleme("Proxy doğrulanıyor (\(index + 1)/\(girisler.count)): \(giris.host):\(giris.port)")
             let oturum = oturumGetir(giris)
             var istek = URLRequest(url: url)
-            istek.httpMethod = "HEAD"
+            // DÜZELTME: HEAD yerine GET kullanılıyor. Birçok test hedefi (ör. TryHackMe
+            // lab'ları) HEAD metoduna düzgün yanıt vermiyor / bağlantıyı reddediyor; bu
+            // yüzden gerçekte çalışan proxy'ler bile "çalışmıyor" sayılıp eleniyordu.
+            istek.httpMethod = "GET"
             istek.timeoutInterval = 8
             do {
                 let (_, yanit) = try await oturum.data(for: istek)
