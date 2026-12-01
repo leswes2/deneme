@@ -1,0 +1,218 @@
+import SwiftUI
+
+struct DarkSQLiView: View {
+    @State private var hedefURL: String = ""
+    @State private var yontem: String = "GET"
+    @State private var siddet: SQLiSiddet = .orta
+    @State private var gecikmeMs: Double = 250
+
+    @State private var postMetni: String = ""
+    @State private var jsonMetni: String = ""
+    @State private var xmlMetni: String = ""
+    @State private var cookieMetni: String = ""
+    @State private var headerMetni: String = ""
+    @State private var multipartMetni: String = ""
+
+    @State private var gelismisAcik: Bool = false
+    @State private var taraniyor: Bool = false
+    @State private var sonuclar: [SQLiFinding] = []
+    @State private var durumMesaji: String = ""
+
+    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
+
+    private let motor = DarkSQLiEngine()
+
+    var body: some View {
+        let accent = Color(hex: accentHex)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+
+                Text("Sadece izinli hedefler ve kendi test ortamların için kullan.")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+
+                ATCard(title: "Hedef", accent: accent) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("Hedef URL (örn: https://site.com/urun?id=1)", text: $hedefURL)
+                            .textFieldStyle(.roundedBorder)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .keyboardType(.URL)
+
+                        Picker("Şiddet", selection: $siddet) {
+                            ForEach(SQLiSiddet.allCases) { s in Text(s.rawValue).tag(s) }
+                        }
+                        .pickerStyle(.segmented)
+
+                        Text(siddetAciklamasi)
+                            .font(.caption2)
+                            .foregroundColor(.gray)
+                    }
+                }
+
+                DisclosureGroup(isExpanded: $gelismisAcik) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        gelismisAlan(baslik: "POST Form (anahtar=deger, satır satır)", metin: $postMetni)
+                        gelismisAlan(baslik: "Cookie (anahtar=deger, satır satır)", metin: $cookieMetni)
+                        gelismisAlan(baslik: "HTTP Header (anahtar=deger, satır satır)", metin: $headerMetni)
+                        gelismisAlan(baslik: "Multipart Form (anahtar=deger, satır satır)", metin: $multipartMetni)
+                        gelismisAlan(baslik: "JSON Gövdesi (tam JSON)", metin: $jsonMetni)
+                        gelismisAlan(baslik: "XML Gövdesi (tam XML)", metin: $xmlMetni)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("İstekler arası gecikme: \(Int(gecikmeMs)) ms")
+                                .font(.caption2).foregroundColor(.gray)
+                            Slider(value: $gecikmeMs, in: 0...2000, step: 50)
+                        }
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Text("Gelişmiş (POST / JSON / XML / Cookie / Header / Multipart)")
+                        .font(.subheadline.bold())
+                        .foregroundColor(accent)
+                }
+                .padding(12)
+                .background(Color.gray.opacity(0.08))
+                .cornerRadius(12)
+
+                Button(action: { Task { await taramayiBaslat() } }) {
+                    HStack {
+                        if taraniyor { ProgressView() }
+                        Text(taraniyor ? "Taranıyor..." : "Taramayı Başlat").bold()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(taraniyor || hedefURL.isEmpty)
+
+                if !durumMesaji.isEmpty {
+                    Text(durumMesaji).font(.footnote).foregroundColor(.secondary)
+                }
+
+                if !sonuclar.isEmpty {
+                    HStack {
+                        Text("Bulgular (\(sonuclar.count))").font(.headline).foregroundColor(accent)
+                        Spacer()
+                        Menu {
+                            Button("JSON kopyala") { UIPasteboard.general.string = jsonDisaAktar(); Haptics.light() }
+                            Button("CSV kopyala") { UIPasteboard.general.string = csvDisaAktar(); Haptics.light() }
+                        } label: {
+                            Label("Dışa Aktar", systemImage: "square.and.arrow.up")
+                                .font(.caption)
+                        }
+                    }
+
+                    ForEach(sonuclar) { bulgu in
+                        ATCard(title: "\(bulgu.parametre) · \(bulgu.konum)", accent: renkRisk(bulgu.risk)) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(bulgu.tip).font(.subheadline.bold())
+                                Text(bulgu.detay).font(.caption).foregroundColor(.secondary)
+                                if let dbms = bulgu.dbms {
+                                    Text("DBMS: \(dbms)").font(.caption2).foregroundColor(.gray)
+                                }
+                                Text("Payload: \(bulgu.payload)")
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundColor(.gray)
+                                Text("Risk: \(bulgu.risk)")
+                                    .font(.caption2.bold())
+                                    .foregroundColor(renkRisk(bulgu.risk))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(12)
+        }
+        .navigationTitle("SQLi Test")
+    }
+
+    private var siddetAciklamasi: String {
+        switch siddet {
+        case .hafif: return "Sadece Error-based, Time-based, Boolean-based testler."
+        case .orta: return "Hafif + UNION-based test."
+        case .agresif: return "Orta + Stacked Queries + DBMS Fingerprinting."
+        }
+    }
+
+    private func gelismisAlan(baslik: String, metin: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(baslik).font(.caption2).foregroundColor(.gray)
+            TextEditor(text: metin)
+                .frame(height: 60)
+                .font(.system(.footnote, design: .monospaced))
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .padding(4)
+                .background(Color.gray.opacity(0.1))
+                .cornerRadius(6)
+        }
+    }
+
+    private func renkRisk(_ risk: String) -> Color {
+        switch risk {
+        case "Yüksek": return .red
+        case "Orta": return .orange
+        default: return .yellow
+        }
+    }
+
+    private func satirlariSozlugeCevir(_ metin: String) -> [String: String] {
+        var sozluk: [String: String] = [:]
+        for satir in metin.split(separator: "\n") {
+            let parcalar = satir.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parcalar.count == 2 else { continue }
+            sozluk[parcalar[0].trimmingCharacters(in: .whitespaces)] = parcalar[1].trimmingCharacters(in: .whitespaces)
+        }
+        return sozluk
+    }
+
+    private func taramayiBaslat() async {
+        sonuclar = []
+        taraniyor = true
+        durumMesaji = "Hedef analiz ediliyor..."
+        defer { taraniyor = false }
+
+        let yapilandirma = SQLiHedefYapilandirma(
+            urlMetni: hedefURL,
+            yontem: yontem,
+            postAlanlari: satirlariSozlugeCevir(postMetni),
+            jsonGovdesi: jsonMetni,
+            xmlGovdesi: xmlMetni,
+            cookieler: satirlariSozlugeCevir(cookieMetni),
+            ekBasliklar: satirlariSozlugeCevir(headerMetni),
+            multipartAlanlari: satirlariSozlugeCevir(multipartMetni),
+            siddet: siddet,
+            istekArasiGecikmeMs: UInt64(gecikmeMs)
+        )
+
+        let bulgular = await motor.taramayiBaslat(yapilandirma: yapilandirma) { mesaj in
+            Task { @MainActor in self.durumMesaji = mesaj }
+        }
+
+        await MainActor.run {
+            sonuclar = bulgular
+            durumMesaji = bulgular.isEmpty
+                ? "veri yok (test edilecek nokta bulunamadı ya da zafiyet tespit edilmedi)"
+                : "Tarama tamamlandı: \(bulgular.count) bulgu."
+        }
+    }
+
+    private func jsonDisaAktar() -> String {
+        let liste = sonuclar.map { b in
+            """
+            {"parametre":"\(b.parametre)","konum":"\(b.konum)","tip":"\(b.tip)","detay":"\(b.detay.replacingOccurrences(of: "\"", with: "'"))","risk":"\(b.risk)","dbms":"\(b.dbms ?? "")","payload":"\(b.payload.replacingOccurrences(of: "\"", with: "'"))"}
+            """
+        }
+        return "[\n" + liste.joined(separator: ",\n") + "\n]"
+    }
+
+    private func csvDisaAktar() -> String {
+        var satirlar = ["parametre,konum,tip,detay,risk,dbms,payload"]
+        for b in sonuclar {
+            let detay = b.detay.replacingOccurrences(of: ",", with: ";")
+            let payload = b.payload.replacingOccurrences(of: ",", with: ";")
+            satirlar.append("\(b.parametre),\(b.konum),\(b.tip),\(detay),\(b.risk),\(b.dbms ?? ""),\(payload)")
+        }
+        return satirlar.joined(separator: "\n")
+    }
+}
