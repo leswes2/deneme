@@ -76,7 +76,7 @@ struct MainTabs: View {
         let onCapsule = selected && barStyle == 4
         Button { select(i) } label: {
             VStack(spacing: 2) {
-                if barStyle == 0 {
+                if barStyle == 0 || barStyle == 5 || barStyle == 8 {
                     Capsule()
                         .fill(selected ? grad : Theme.gradient("00000000", nil))
                         .frame(width: 16, height: 3)
@@ -92,6 +92,12 @@ struct MainTabs: View {
                     }
                     if selected && barStyle == 3 {
                         Circle().fill(accent.opacity(0.55)).frame(width: 30, height: 30).blur(radius: 10)
+                    }
+                    if selected && barStyle == 6 {
+                        Rectangle().fill(accent.opacity(0.18)).frame(width: 36, height: 28)
+                    }
+                    if selected && barStyle == 7 {
+                        Capsule().fill(accent.opacity(0.25)).frame(width: 42, height: 28)
                     }
                     if onCapsule {
                         Capsule().fill(grad).frame(width: 36, height: 28)
@@ -111,7 +117,8 @@ struct MainTabs: View {
                     .frame(height: 11)
                     .foregroundColor(selected ? accent : .gray)
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: barStyle == 8 ? 58 : nil)
+            .frame(maxWidth: barStyle == 8 ? nil : CGFloat.infinity)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -160,6 +167,44 @@ struct MainTabs: View {
                 .shadow(color: Color.black.opacity(0.25), radius: 10, y: 4)
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
+        case 5:
+            barRow
+                .padding(.horizontal, 2)
+                .background(.ultraThinMaterial)
+                .overlay(
+                    LinearGradient(gradient: Gradient(colors: [accent.opacity(0), accent, accent.opacity(0)]),
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(height: 2),
+                    alignment: .top)
+        case 6:
+            barRow
+                .padding(.horizontal, 2)
+                .background(Color.black.opacity(0.7))
+                .background(.ultraThinMaterial)
+                .overlay(Rectangle().stroke(accent.opacity(0.6), lineWidth: 1))
+        case 7:
+            barRow
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().stroke(accent.opacity(0.5), lineWidth: 1))
+                .shadow(color: accent.opacity(0.35), radius: 12, y: 4)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
+        case 8:
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(0..<items.count, id: \.self) { i in barItem(i).id(i) }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .onChange(of: tab) { v in
+                    withAnimation(Theme.spring) { proxy.scrollTo(v, anchor: .center) }
+                }
+            }
+            .background(.ultraThinMaterial)
+            .overlay(Divider(), alignment: .top)
         default:
             barRow
                 .padding(.horizontal, 2)
