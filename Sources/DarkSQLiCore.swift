@@ -363,6 +363,14 @@ actor DarkSQLiEngine {
         return yeniOturum
     }
 
+    /// DÜZELTME: Bu fonksiyon artık sadece noktadan noktaya geçişte bir kez çağrılmalı.
+    /// Eskiden her istekte (taban ölçümü, zaman payload'ı, boolean doğru/yanlış vb.) ayrı ayrı
+    /// çağrılıyordu; rotasyon açıkken bu, AYNI nokta testinin farklı adımlarının farklı
+    /// proxy'lerden gitmesine yol açıyordu. Farklı proxy'lerin gecikmesi/coğrafi konumu farklı
+    /// olduğundan, zaman tabanlı testte ölçülen fark SQL enjeksiyonundan değil sadece o anki
+    /// proxy'nin yavaşlığından kaynaklanabiliyordu (yanlış pozitif), ve boolean/UNION testlerinde
+    /// taban ile karşılaştırma yanlış çıkabiliyordu. Artık her nokta testi başında BİR proxy
+    /// seçilip o noktanın tüm istekleri boyunca aynı oturum kullanılıyor.
     private func secilenOturum(_ proxy: SQLiProxyYapilandirma) -> URLSession? {
         guard proxy.etkin else { return .shared }
         guard !dogrulanmisProxyler.isEmpty else { return nil }
@@ -674,10 +682,11 @@ actor DarkSQLiEngine {
         guard !noktalar.isEmpty else { return bulgular }
 
         if let ilkNokta = noktalar.first,
+           let ilkOturum = secilenOturum(yapilandirma.proxy),
            let ilkIstek = istekUretVeDoldur(nokta: ilkNokta, yeniDeger: ilkNokta.orijinalDeger,
                                              temelBilesenler: URLComponents(string: ilkNokta.kaynakSayfa.isEmpty ? yapilandirma.urlMetni : ilkNokta.kaynakSayfa) ?? temelBilesenler,
                                              yapilandirma: yapilandirma),
-           let sonuc = await istekGonderDetayli(ilkIstek, yapilandirma: yapilandirma) {
+           let sonuc = await istekGonderDetayli(ilkIstek, oturum: ilkOturum) {
             if let waf = wafImzasiVarMi(basliklar: sonuc.basliklar, govde: sonuc.govde) {
                 bulgular.append(SQLiFinding(parametre: "-", konum: "Genel", tip: "WAF Tespiti",
                                              detay: "\(waf) algılandı, sonuçlar filtrelenmiş/engellenmiş olabilir",
@@ -789,12 +798,12 @@ actor DarkSQLiEngine {
                                      yapilandirma: SQLiHedefYapilandirma) async -> SQLiFinding? {
         guard let takipURL = URL(string: yapilandirma.takipURL) else { return nil }
         let marker = "dtm\(Int.random(in: 100000...999999))"
+        guard let oturum = secilenOturum(yapilandirma.proxy) else { return nil }
 
         guard let istek = istekUretVeDoldur(nokta: nokta, yeniDeger: nokta.orijinalDeger + marker,
                                              temelBilesenler: temelBilesenler, yapilandirma: yapilandirma) else { return nil }
-        _ = await istekGonderDetayli(istek, yapilandirma: yapilandirma)
+        _ = await istekGonderDetayli(istek, oturum: oturum)
 
-        guard let oturum = secilenOturum(yapilandirma.proxy) else { return nil }
         var takipIstegi = URLRequest(url: takipURL)
         takipIstegi.timeoutInterval = 10
         guard let (veri, _) = try? await oturum.data(for: takipIstegi),
@@ -811,14 +820,16 @@ actor DarkSQLiEngine {
 
     // MARK: - Hata tabanlı testler (paralel)
 
+    /// DÜZELTME: oturum artık dışarıdan (noktayiTestEt tarafından bir kez seçilmiş olarak) alınıyor,
+    /// böylece aynı nokta için denenen tüm payload'lar AYNI proxy üzerinden gidiyor.
     private func hataTabanliTestEt(nokta: SQLiEnjeksiyonNoktasi, temelBilesenler: URLComponents,
-                                    yapilandirma: SQLiHedefYapilandirma) async -> SQLiFinding? {
+                                    yapilandirma: SQLiHedefYapilandirma, oturum: URLSession) async -> SQLiFinding? {
         await withTaskGroup(of: SQLiFinding?.self) { grup -> SQLiFinding? in
             for payload in hataPayloadlari {
                 grup.addTask {
                     guard let istek = await self.istekUretVeDoldur(nokta: nokta, yeniDeger: nokta.orijinalDeger + payload,
                                                                     temelBilesenler: temelBilesenler, yapilandirma: yapilandirma) else { return nil }
-                    guard let sonuc = await self.istekGonderDetayli(istek, yapilandirma: yapilandirma) else { return nil }
+                    guard let sonuc = await self.istekGonderDetayli(istek, oturum: oturum) else { return nil }
                     await self.durumKoduIzle(sonuc.durumKodu)
                     if let eslesme = await self.hataImzasiVarMi(sonuc.govde) {
                         let surum = await self.surumBilgisiCikar(govde: sonuc.govde, dbmsAnahtarKelime: eslesme.imza)
@@ -829,10 +840,14 @@ actor DarkSQLiEngine {
                                             risk: "Yüksek", dbms: eslesme.dbms, payload: payload)
                     }
                     if sonuc.durumKodu == 500 {
+                        // DÜZELTME: HTTP 500 tek başına kanıt değil (WAF, genel sunucu hatası,
+                        // tamamen SQL dışı bir hata da 500 döndürebilir). Artık "Orta" yerine
+                        // "Düşük" risk ile ve WAF ihtimali belirtilerek raporlanıyor; imza eşleşmesi
+                        // olmadan "Yüksek"/"Orta" denmiyor.
                         return SQLiFinding(parametre: nokta.ad, konum: nokta.tur.rawValue,
-                                            tip: "Olası Error-based SQL Injection",
-                                            detay: "Payload sunucu hatasına (HTTP 500) yol açtı, imza net değil",
-                                            risk: "Orta", dbms: nil, payload: payload)
+                                            tip: "Doğrulanmamış Sunucu Hatası (HTTP 500)",
+                                            detay: "Payload sunucu hatasına (HTTP 500) yol açtı ama SQL hata imzası bulunamadı; WAF/genel hata olabilir, elle doğrula",
+                                            risk: "Düşük", dbms: nil, payload: payload)
                     }
                     return nil
                 }
@@ -865,34 +880,48 @@ actor DarkSQLiEngine {
     private func noktayiTestEt(nokta: SQLiEnjeksiyonNoktasi, temelBilesenler: URLComponents,
                                 yapilandirma: SQLiHedefYapilandirma) async -> SQLiFinding? {
 
+        // DÜZELTME (ana hata): Bu noktanın TÜM istekleri (taban ölçümü, zaman payload'ları,
+        // boolean doğru/yanlış, UNION, stacked, fingerprint, NoSQL) artık AYNI seçilmiş proxy
+        // oturumunu kullanıyor. Eskiden her alt-çağrı kendi secilenOturum() çağrısını yaptığı için
+        // rotasyon açıkken aynı nokta testinin adımları farklı proxy'lerden gidebiliyordu; bu da
+        // zaman/boolean/UNION karşılaştırmalarını güvenilmez kılıp yanlış pozitif üretiyordu.
+        guard let sabitOturum = secilenOturum(yapilandirma.proxy) else { return nil }
+
         func istekUret(_ deger: String) -> URLRequest? {
             istekUretVeDoldur(nokta: nokta, yeniDeger: deger, temelBilesenler: temelBilesenler, yapilandirma: yapilandirma)
         }
         func gonder(_ istek: URLRequest?) async -> (govde: String, durumKodu: Int)? {
-            guard let sonuc = await istekGonderDetayli(istek, yapilandirma: yapilandirma) else { return nil }
+            guard let sonuc = await istekGonderDetayli(istek, oturum: sabitOturum) else { return nil }
             durumKoduIzle(sonuc.durumKodu)
             return (sonuc.govde, sonuc.durumKodu)
         }
 
-        if let bulgu = await hataTabanliTestEt(nokta: nokta, temelBilesenler: temelBilesenler, yapilandirma: yapilandirma) {
+        if let bulgu = await hataTabanliTestEt(nokta: nokta, temelBilesenler: temelBilesenler, yapilandirma: yapilandirma, oturum: sabitOturum) {
             var b = bulgu; b.nokta = nokta; return b
         }
         if Task.isCancelled { return nil }
 
         // TEK bir "taban" isteği: hem gövde karşılaştırması (boolean/UNION) hem de zaman ölçümü
         // için temel değer olarak kullanılır — eskiden ayrı ayrı 3 istek atılıyordu.
-        guard let temel = await temelOlcumYap(istekUret(nokta.orijinalDeger), yapilandirma: yapilandirma) else { return nil }
+        guard let temel = await temelOlcumYap(istekUret(nokta.orijinalDeger), oturum: sabitOturum) else { return nil }
         durumKoduIzle(temel.durumKodu)
         let taban = (govde: temel.govde, durumKodu: temel.durumKodu)
 
         for zp in zamanPayloadlari {
             if Task.isCancelled { return nil }
             guard let istek = istekUret(nokta.orijinalDeger + zp.payload) else { continue }
-            let sure = await yanitSuresi(istek, yapilandirma: yapilandirma) ?? 0
+            let sure = await yanitSuresi(istek, oturum: sabitOturum) ?? 0
             if sure - temel.sure >= zamanEsigiSaniye {
+                // DÜZELTME: Tek ölçüm yeterli kanıt sayılmıyor artık — ağ gecikmesi/geçici yavaşlık
+                // tek seferlik yanlış pozitif üretebilir. Aynı payload aynı oturumla bir kez daha
+                // denenip eşik İKİNCİ kez de aşılırsa bulgu raporlanıyor.
+                guard let dogrulamaIstek = istekUret(nokta.orijinalDeger + zp.payload) else { continue }
+                let dogrulamaSure = await yanitSuresi(dogrulamaIstek, oturum: sabitOturum) ?? 0
+                guard dogrulamaSure - temel.sure >= zamanEsigiSaniye else { continue }
+
                 var b = SQLiFinding(parametre: nokta.ad, konum: nokta.tur.rawValue,
                                      tip: "Time-based kör SQL Injection",
-                                     detay: "Gecikme: \(String(format: "%.1f", sure))sn (temel: \(String(format: "%.1f", temel.sure))sn)",
+                                     detay: "Gecikme: \(String(format: "%.1f", sure))sn / doğrulama: \(String(format: "%.1f", dogrulamaSure))sn (temel: \(String(format: "%.1f", temel.sure))sn)",
                                      risk: "Yüksek", dbms: zp.dbms, payload: zp.payload)
                 b.nokta = nokta
                 return b
@@ -980,7 +1009,7 @@ actor DarkSQLiEngine {
         }
 
         if nokta.tur == .json {
-            if var bulgu = await noSqlTestEt(nokta: nokta, temelBilesenler: temelBilesenler, yapilandirma: yapilandirma) {
+            if var bulgu = await noSqlTestEt(nokta: nokta, temelBilesenler: temelBilesenler, yapilandirma: yapilandirma, oturum: sabitOturum) {
                 bulgu.nokta = nokta
                 return bulgu
             }
@@ -1030,11 +1059,11 @@ actor DarkSQLiEngine {
     // MARK: - NoSQL injection testi (JSON alanları için)
 
     private func noSqlTestEt(nokta: SQLiEnjeksiyonNoktasi, temelBilesenler: URLComponents,
-                              yapilandirma: SQLiHedefYapilandirma) async -> SQLiFinding? {
+                              yapilandirma: SQLiHedefYapilandirma, oturum: URLSession) async -> SQLiFinding? {
         guard !yapilandirma.jsonGovdesi.isEmpty else { return nil }
         guard let tabanIstek = istekUretVeDoldur(nokta: nokta, yeniDeger: nokta.orijinalDeger,
                                                   temelBilesenler: temelBilesenler, yapilandirma: yapilandirma),
-              let taban = await istekGonderDetayli(tabanIstek, yapilandirma: yapilandirma) else { return nil }
+              let taban = await istekGonderDetayli(tabanIstek, oturum: oturum) else { return nil }
 
         for aday in noSqlPayloadlari {
             if Task.isCancelled { return nil }
@@ -1043,7 +1072,7 @@ actor DarkSQLiEngine {
             yeniYapilandirma.jsonGovdesi = govde
             guard let istek = istekUretVeDoldur(nokta: nokta, yeniDeger: nokta.orijinalDeger,
                                                  temelBilesenler: temelBilesenler, yapilandirma: yeniYapilandirma) else { continue }
-            guard let sonuc = await istekGonderDetayli(istek, yapilandirma: yeniYapilandirma) else { continue }
+            guard let sonuc = await istekGonderDetayli(istek, oturum: oturum) else { continue }
             durumKoduIzle(sonuc.durumKodu)
 
             let tabanBasarisiz = taban.durumKodu == 401 || taban.durumKodu == 403 || taban.durumKodu >= 400
@@ -1186,10 +1215,10 @@ actor DarkSQLiEngine {
     }
 
     /// Hem gövde (karşılaştırma için) hem de yanıt süresini (zaman tabanlı test için temel
-    /// olarak) TEK istekte ölçer. Eskiden bu üçü için 3 ayrı istek atılıyordu.
-    private func temelOlcumYap(_ istek: URLRequest?, yapilandirma: SQLiHedefYapilandirma) async -> SQLiTemelOlcum? {
+    /// olarak) TEK istekte ölçer. DÜZELTME: artık yapilandirma.proxy'den tekrar oturum seçmek
+    /// yerine, çağıranın (noktayiTestEt) bir kez seçtiği oturumu parametre olarak alıyor.
+    private func temelOlcumYap(_ istek: URLRequest?, oturum: URLSession) async -> SQLiTemelOlcum? {
         guard let istek else { return nil }
-        guard let oturum = secilenOturum(yapilandirma.proxy) else { return nil }
         let basla = Date()
         guard let (veri, yanit) = try? await oturum.data(for: istek),
               let httpYanit = yanit as? HTTPURLResponse else { return nil }
@@ -1199,10 +1228,10 @@ actor DarkSQLiEngine {
         return SQLiTemelOlcum(govde: govdeMetni, durumKodu: httpYanit.statusCode, sure: sure)
     }
 
-    private func istekGonderDetayli(_ istek: URLRequest?, yapilandirma: SQLiHedefYapilandirma,
+    /// DÜZELTME: proxy seçimi parametre olarak dışarıdan geliyor (bkz. temelOlcumYap).
+    private func istekGonderDetayli(_ istek: URLRequest?, oturum: URLSession,
                                      denemeSayisi: Int = 1) async -> (govde: String, durumKodu: Int, basliklar: [String: String])? {
         guard let istek else { return nil }
-        guard let oturum = secilenOturum(yapilandirma.proxy) else { return nil }
 
         for deneme in 0..<max(1, denemeSayisi) {
             do {
@@ -1224,9 +1253,9 @@ actor DarkSQLiEngine {
         return nil
     }
 
-    private func yanitSuresi(_ istek: URLRequest?, yapilandirma: SQLiHedefYapilandirma) async -> TimeInterval? {
+    /// DÜZELTME: proxy seçimi parametre olarak dışarıdan geliyor (bkz. temelOlcumYap).
+    private func yanitSuresi(_ istek: URLRequest?, oturum: URLSession) async -> TimeInterval? {
         guard let istek else { return nil }
-        guard let oturum = secilenOturum(yapilandirma.proxy) else { return nil }
         let basla = Date()
         guard (try? await oturum.data(for: istek)) != nil else { return nil }
         return Date().timeIntervalSince(basla)
