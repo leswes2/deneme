@@ -37,6 +37,7 @@ struct GXGmailSarmal: View {
 
 struct MainTabs: View {
     @State private var tab = 0
+    @State private var loaded: Set<Int> = [0]
     @State private var kbShown = false
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @AppStorage("accent2On") private var accent2On = false
@@ -59,14 +60,18 @@ struct MainTabs: View {
         ("E-posta", "at"),
         ("Ayarlar", "gearshape")]
 
+    // Sayfa ilk açıldığında oluşturulur, sonra durumunu korumak için canlı kalır.
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
-        c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
+        if loaded.contains(i) {
+            c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
+        }
     }
     private func select(_ i: Int) {
         if tab == i { return }
         Haptics.light()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        withAnimation(Theme.spring) { tab = i }
+        loaded.insert(i)
+        tab = i
     }
 
     @ViewBuilder private func barItem(_ i: Int) -> some View {
@@ -217,7 +222,7 @@ struct MainTabs: View {
         ZStack {
             page(0) { DIContentView() }
             page(1) { PSContentView() }
-            page(2) { ExifView() }
+            page(2) { ExifSarmal() }
             page(3) { QXQueryView() }
             page(4) { OBNotesRoot() }
             page(5) { VXVaultView() }
@@ -236,7 +241,7 @@ struct MainTabs: View {
             page(18) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !kbShown { bar }
+            if !kbShown { bar.animation(Theme.spring, value: tab) }
         }
         .animation(Theme.spring, value: barStyle)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in kbShown = true }
