@@ -72,6 +72,38 @@ struct HistoryView: View {
     }
 }
 
+// MARK: - Profil logosu ve ek renkler
+
+enum ProfilLogo {
+    static let resim: UIImage? = {
+        let adlar = ["leswes2logo", "3B0DF9F2-4263-42F1-948D-A810F6C7B9C9"]
+        for ad in adlar {
+            if let i = UIImage(named: ad) { return i }
+            if let p = Bundle.main.path(forResource: ad, ofType: "png"),
+               let i = UIImage(contentsOfFile: p) { return i }
+        }
+        return nil
+    }()
+}
+
+private struct EkRenk: Identifiable {
+    let id = UUID()
+    let ad: String
+    let hex1: String
+    let hex2: String
+}
+
+private let ekRenkler: [EkRenk] = [
+    EkRenk(ad: "Leswes", hex1: "E10600", hex2: "C8C8C8"),
+    EkRenk(ad: "Kan", hex1: "B00020", hex2: "FF3B3B"),
+    EkRenk(ad: "Buz", hex1: "7DF9FF", hex2: "FFFFFF"),
+    EkRenk(ad: "Altın", hex1: "FFC300", hex2: "FF8C00"),
+    EkRenk(ad: "Gül", hex1: "FF4D8D", hex2: "FFB3D1"),
+    EkRenk(ad: "Matrix", hex1: "00FF41", hex2: "008F11"),
+    EkRenk(ad: "Mor Gece", hex1: "8E2DE2", hex2: "4A00E0"),
+    EkRenk(ad: "Çelik", hex1: "9AA5B1", hex2: "5C6B7A")
+]
+
 struct SettingsView: View {
     @EnvironmentObject private var lock: AppLock
     @ObservedObject private var history = ScanHistory.shared
@@ -95,6 +127,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                profileSection
                 lockSection
                 welcomeSection
                 appearanceSection
@@ -128,6 +161,45 @@ struct SettingsView: View {
     }
     private var customColor2: Binding<Color> {
         Binding(get: { Color(hex: accent2Hex) }, set: { accent2Hex = $0.hexString })
+    }
+
+    // MARK: Profil
+
+    @ViewBuilder private var profilLogo: some View {
+        if let img = ProfilLogo.resim {
+            Image(uiImage: img)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 64, height: 64)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(Color(hex: accentHex), lineWidth: 2))
+                .neonGlow(Color(hex: accentHex), on: glowOn, level: glowLevel)
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .frame(width: 64, height: 64)
+                .foregroundColor(Color(hex: accentHex))
+        }
+    }
+
+    private var profileSection: some View {
+        Section {
+            HStack(spacing: 14) {
+                profilLogo
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(userName.isEmpty ? "leswes2" : userName)
+                        .font(.headline)
+                    Text("leswes2 · Dark Tools")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    Text("Sürüm 1.1.9 alpha")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 6)
+        }
     }
 
     private var lockSection: some View {
@@ -207,6 +279,24 @@ struct SettingsView: View {
         }
     }
 
+    private var ekRenkRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                ForEach(ekRenkler) { n in
+                    VStack(spacing: 4) {
+                        Circle().fill(Theme.gradient(n.hex1, n.hex2)).frame(width: 34, height: 34)
+                            .neonGlow(Color(hex: n.hex1), on: true, level: 6)
+                        Text(n.ad).font(.caption2).foregroundColor(.secondary)
+                    }
+                    .onTapGesture {
+                        withAnimation(Theme.spring) { accentHex = n.hex1; accent2Hex = n.hex2; accent2On = true }
+                        Haptics.light()
+                    }
+                }
+            }.padding(.vertical, 8).padding(.horizontal, 6)
+        }
+    }
+
     private var appearanceSection: some View {
         Section(header: Label("Görünüm", systemImage: "paintpalette.fill")) {
             Picker("Tema", selection: $themeMode) {
@@ -224,6 +314,8 @@ struct SettingsView: View {
             }
             Text("Neon çiftler").font(.footnote).foregroundColor(.secondary)
             neonPairRow
+            Text("Leswes renkleri").font(.footnote).foregroundColor(.secondary)
+            ekRenkRow
             Toggle("Neon parlama", isOn: $glowOn)
             if glowOn {
                 HStack {
@@ -249,6 +341,10 @@ struct SettingsView: View {
                 Text("Cam").tag(2)
                 Text("Parlayan sekme").tag(3)
                 Text("Kapsül vurgu").tag(4)
+                Text("İnce çizgi").tag(5)
+                Text("Keskin köşeli").tag(6)
+                Text("Hap cam").tag(7)
+                Text("Kaydırmalı").tag(8)
             }
         }
     }
