@@ -57,7 +57,6 @@ struct MainTabs: View {
         ("Saber", "sparkles"),
         ("BLE", "antenna.radiowaves.left.and.right"),
         ("Klavye", "keyboard"),
-        ("E-posta", "at"),
         ("Ayarlar", "gearshape")]
 
     // Sayfa ilk açıldığında oluşturulur, sonra durumunu korumak için canlı kalır.
@@ -237,8 +236,7 @@ struct MainTabs: View {
             page(14) { SBView() }
             page(15) { BLEView(active: tab == 15) }
             page(16) { AnaEkranView() }
-            page(17) { EpostaView() }
-            page(18) { SettingsView() }
+            page(17) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar.animation(Theme.spring, value: tab) }
