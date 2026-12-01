@@ -38,25 +38,41 @@ struct ATRow: View {
     }
 }
 
-// "Araçlar" sekmesi: Hash / Kırıcı / Wi-Fi / Karekod / Brute / Video / XSS
+// "Araçlar" sekmesi: Hash / Kırıcı / Wi-Fi / Karekod / Brute / Video / XSS / E-posta
 struct ATAraclarView: View {
     var active: Bool
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @State private var sel = 0
 
+    private let sekmeler = ["Hash", "Kırıcı", "Wi-Fi", "Karekod", "Brute", "Video", "XSS", "E-posta"]
+
+    private func sekmeSatiri(_ accent: Color) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(0..<sekmeler.count, id: \.self) { i in
+                    Button {
+                        if sel != i { Haptics.light(); sel = i }
+                    } label: {
+                        Text(sekmeler[i])
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(sel == i ? accent.opacity(0.25) : Color.gray.opacity(0.15))
+                            .foregroundColor(sel == i ? accent : Color.primary)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
     var body: some View {
         let accent = Color(hex: accentHex)
         VStack(spacing: 10) {
             Text("Araçlar").font(.headline).foregroundColor(accent)
-            Picker("", selection: $sel) {
-                Text("Hash").tag(0)
-                Text("Kırıcı").tag(1)
-                Text("Wi-Fi").tag(2)
-                Text("Karekod").tag(3)
-                Text("Brute").tag(4)
-                Text("Video").tag(5)
-                Text("XSS").tag(6)
-            }.pickerStyle(.segmented)
+            sekmeSatiri(accent)
             Group {
                 switch sel {
                 case 0: HXHashView()
@@ -65,7 +81,8 @@ struct ATAraclarView: View {
                 case 3: KQQRView(active: active)
                 case 4: BruteView()
                 case 5: VIVideoView()
-                default: XSSScannerView()
+                case 6: XSSScannerView()
+                default: EpostaView()
                 }
             }
         }
