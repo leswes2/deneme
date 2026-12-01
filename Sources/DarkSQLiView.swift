@@ -13,10 +13,15 @@ struct DarkSQLiView: View {
     @State private var headerMetni: String = ""
     @State private var multipartMetni: String = ""
 
+    @State private var proxyEtkin: Bool = false
+    @State private var proxyListeMetni: String = ""
+    @State private var proxyRotasyon: Bool = true
+
     @State private var gelismisAcik: Bool = false
     @State private var taraniyor: Bool = false
     @State private var sonuclar: [SQLiFinding] = []
     @State private var durumMesaji: String = ""
+    @State private var aktifGorev: Task<Void, Never>? = nil
 
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
 
@@ -50,6 +55,36 @@ struct DarkSQLiView: View {
                     }
                 }
 
+                ATCard(title: "Proxy (opsiyonel)", accent: accent) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Proxy kullan (gerçek IP sızdırmaz)", isOn: $proxyEtkin)
+                            .font(.caption)
+
+                        if proxyEtkin {
+                            Text("Proxy listesi (her satır: host:port veya host:port:kullanici:parola veya http(s)://[kullanici:parola@]host:port)")
+                                .font(.caption2)
+                                .foregroundColor(.gray)
+
+                            TextEditor(text: $proxyListeMetni)
+                                .frame(height: 90)
+                                .font(.system(.footnote, design: .monospaced))
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                                .padding(4)
+                                .background(Color.gray.opacity(0.1))
+                                .cornerRadius(6)
+
+                            Toggle("Her istekte rastgele proxy seç (rotasyon)", isOn: $proxyRotasyon)
+                                .font(.caption2)
+
+                            let ayrisan = SQLiProxyAyristirici.listedenAyristir(proxyListeMetni)
+                            Text("\(ayrisan.count) proxy ayrıştırıldı.")
+                                .font(.caption2)
+                                .foregroundColor(ayrisan.isEmpty ? .red : .green)
+                        }
+                    }
+                }
+
                 DisclosureGroup(isExpanded: $gelismisAcik) {
                     VStack(alignment: .leading, spacing: 12) {
                         gelismisAlan(baslik: "POST Form (anahtar=deger, satır satır)", metin: $postMetni)
@@ -75,15 +110,26 @@ struct DarkSQLiView: View {
                 .background(Color.gray.opacity(0.08))
                 .cornerRadius(12)
 
-                Button(action: { Task { await taramayiBaslat() } }) {
-                    HStack {
-                        if taraniyor { ProgressView() }
-                        Text(taraniyor ? "Taranıyor..." : "Taramayı Başlat").bold()
+                HStack(spacing: 10) {
+                    Button(action: { baslatButonu() }) {
+                        HStack {
+                            if taraniyor { ProgressView() }
+                            Text(taraniyor ? "Taranıyor..." : "Taramayı Başlat").bold()
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(taraniyor || hedefURL.isEmpty || (proxyEtkin && SQLiProxyAyristirici.listedenAyristir(proxyListeMetni).isEmpty))
+
+                    if taraniyor {
+                        Button(role: .destructive) {
+                            aktifGorev?.cancel()
+                        } label: {
+                            Image(systemName: "stop.fill")
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(taraniyor || hedefURL.isEmpty)
 
                 if !durumMesaji.isEmpty {
                     Text(durumMesaji).font(.footnote).foregroundColor(.secondary)
@@ -152,6 +198,7 @@ struct DarkSQLiView: View {
         switch risk {
         case "Yüksek": return .red
         case "Orta": return .orange
+        case "Bilgi": return .blue
         default: return .yellow
         }
     }
@@ -166,11 +213,18 @@ struct DarkSQLiView: View {
         return sozluk
     }
 
+    private func baslatButonu() {
+        aktifGorev = Task { await taramayiBaslat() }
+    }
+
     private func taramayiBaslat() async {
         sonuclar = []
         taraniyor = true
         durumMesaji = "Hedef analiz ediliyor..."
         defer { taraniyor = false }
+
+        let proxyGirisleri = SQLiProxyAyristirici.listedenAyristir(proxyListeMetni)
+        let proxyYapilandirma = SQLiProxyYapilandirma(etkin: proxyEtkin, girisler: proxyGirisleri, rotasyonModu: proxyRotasyon)
 
         let yapilandirma = SQLiHedefYapilandirma(
             urlMetni: hedefURL,
@@ -182,7 +236,8 @@ struct DarkSQLiView: View {
             ekBasliklar: satirlariSozlugeCevir(headerMetni),
             multipartAlanlari: satirlariSozlugeCevir(multipartMetni),
             siddet: siddet,
-            istekArasiGecikmeMs: UInt64(gecikmeMs)
+            istekArasiGecikmeMs: UInt64(gecikmeMs),
+            proxy: proxyYapilandirma
         )
 
         let bulgular = await motor.taramayiBaslat(yapilandirma: yapilandirma) { mesaj in
@@ -191,9 +246,13 @@ struct DarkSQLiView: View {
 
         await MainActor.run {
             sonuclar = bulgular
-            durumMesaji = bulgular.isEmpty
-                ? "veri yok (test edilecek nokta bulunamadı ya da zafiyet tespit edilmedi)"
-                : "Tarama tamamlandı: \(bulgular.count) bulgu."
+            if bulgular.isEmpty && durumMesaji.hasPrefix("veri yok") {
+                // motor zaten açıklayıcı mesaj bıraktı (ör. proxy başarısız), değiştirme
+            } else {
+                durumMesaji = bulgular.isEmpty
+                    ? "veri yok (test edilecek nokta bulunamadı ya da zafiyet tespit edilmedi)"
+                    : "Tarama tamamlandı: \(bulgular.count) bulgu."
+            }
         }
     }
 
