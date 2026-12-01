@@ -21,7 +21,6 @@ struct DarkSQLiView: View {
     @State private var eszamanlilik: Double = 3
     @State private var otoCerezYakalaAcik: Bool = true
 
-    // Yeni: crawl ve second-order ayarları
     @State private var crawlAcik: Bool = false
     @State private var azamiCrawlSayfa: Double = 15
     @State private var takipURL: String = ""
@@ -31,6 +30,9 @@ struct DarkSQLiView: View {
     @State private var sonuclar: [SQLiFinding] = []
     @State private var durumMesaji: String = ""
     @State private var aktifGorev: Task<Void, Never>? = nil
+    // Yarış durumu düzeltmesi: her yeni tarama/tarama bitişinde artar, gecikmeli gelen eski
+    // ilerleme mesajlarının son durum mesajının üzerine yazmasını engeller.
+    @State private var taramaSurumu: Int = 0
 
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
 
@@ -71,7 +73,7 @@ struct DarkSQLiView: View {
 
                 ATCard(title: "Site Tarama (Crawl)", accent: accent) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Toggle("Aynı sitedeki linkleri tara, parametreli sayfaları da test et", isOn: $crawlAcik)
+                        Toggle("Aynı sitedeki linkleri ve formları tara, parametreli sayfaları da test et", isOn: $crawlAcik)
                             .font(.caption)
                         if crawlAcik {
                             Text("Azami sayfa: \(Int(azamiCrawlSayfa))")
@@ -308,15 +310,21 @@ struct DarkSQLiView: View {
         sonuclar = []
         taraniyor = true
         durumMesaji = "Hedef analiz ediliyor..."
+        taramaSurumu += 1
+        let buTaramaSurumu = taramaSurumu
         defer { taraniyor = false }
 
         let yapilandirma = gecerliYapilandirma()
 
         let bulgular = await motor.taramayiBaslat(yapilandirma: yapilandirma) { mesaj in
-            Task { @MainActor in self.durumMesaji = mesaj }
+            Task { @MainActor in
+                guard self.taramaSurumu == buTaramaSurumu else { return } // eski/gecikmeli mesaj, yoksay
+                self.durumMesaji = mesaj
+            }
         }
 
         await MainActor.run {
+            taramaSurumu += 1 // bundan sonra gelecek gecikmeli ilerleme mesajlarını geçersiz kıl
             sonuclar = bulgular
             if bulgular.isEmpty && durumMesaji.hasPrefix("veri yok") {
                 // motor zaten açıklayıcı mesaj bıraktı (ör. proxy başarısız), değiştirme
