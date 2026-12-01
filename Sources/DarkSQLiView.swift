@@ -34,6 +34,11 @@ struct DarkSQLiView: View {
     // ilerleme mesajlarının son durum mesajının üzerine yazmasını engeller.
     @State private var taramaSurumu: Int = 0
 
+    // YENİ: Tüm proxy'ler ölünce tarama duraklar, bu state'ler devam için kullanılır.
+    @State private var proxyGerekliGoster: Bool = false
+    @State private var kalanNoktalar: [SQLiEnjeksiyonNoktasi] = []
+    @State private var yeniProxyMetni: String = ""
+
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
 
     private let motor = DarkSQLiEngine()
@@ -121,6 +126,10 @@ struct DarkSQLiView: View {
                             Text("\(ayrisan.count) proxy ayrıştırıldı.")
                                 .font(.caption2)
                                 .foregroundColor(ayrisan.isEmpty ? .red : .green)
+
+                            Text("Bir proxy tarama sırasında ölürse otomatik olarak listedeki başka bir proxy'ye geçilir. Tüm proxy'ler ölürse tarama duraklatılır ve burada yeni bir liste istenir.")
+                                .font(.caption2)
+                                .foregroundColor(.gray)
                         }
                     }
                 }
@@ -185,6 +194,40 @@ struct DarkSQLiView: View {
 
                 if !durumMesaji.isEmpty {
                     Text(durumMesaji).font(.footnote).foregroundColor(.secondary)
+                }
+
+                // YENİ: Tüm proxy'ler ölünce gösterilen "devam et" kartı.
+                if proxyGerekliGoster {
+                    ATCard(title: "⚠️ Proxy Gerekli", accent: .red) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Tüm proxyler yanıt vermemeye başladı. \(kalanNoktalar.count) nokta henüz test edilmedi. Devam etmek için yeni bir proxy listesi gir.")
+                                .font(.caption)
+
+                            TextEditor(text: $yeniProxyMetni)
+                                .frame(height: 90)
+                                .font(.system(.footnote, design: .monospaced))
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                                .padding(4)
+                                .background(Color.gray.opacity(0.1))
+                                .cornerRadius(6)
+
+                            let yeniAyrisan = SQLiProxyAyristirici.listedenAyristir(yeniProxyMetni)
+                            Text("\(yeniAyrisan.count) proxy ayrıştırıldı.")
+                                .font(.caption2)
+                                .foregroundColor(yeniAyrisan.isEmpty ? .red : .green)
+
+                            Button(action: { proxyIleDevamEt() }) {
+                                HStack {
+                                    if taraniyor { ProgressView() }
+                                    Text(taraniyor ? "Devam ediliyor..." : "Taramaya Devam Et").bold()
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(taraniyor || yeniAyrisan.isEmpty)
+                        }
+                    }
                 }
 
                 if !sonuclar.isEmpty {
@@ -303,6 +346,9 @@ struct DarkSQLiView: View {
     }
 
     private func baslatButonu() {
+        proxyGerekliGoster = false
+        kalanNoktalar = []
+        yeniProxyMetni = ""
         aktifGorev = Task { await taramayiBaslat() }
     }
 
@@ -316,7 +362,7 @@ struct DarkSQLiView: View {
 
         let yapilandirma = gecerliYapilandirma()
 
-        let bulgular = await motor.taramayiBaslat(yapilandirma: yapilandirma) { mesaj in
+        let sonuc = await motor.taramayiBaslat(yapilandirma: yapilandirma) { mesaj in
             Task { @MainActor in
                 guard self.taramaSurumu == buTaramaSurumu else { return } // eski/gecikmeli mesaj, yoksay
                 self.durumMesaji = mesaj
@@ -325,7 +371,50 @@ struct DarkSQLiView: View {
 
         await MainActor.run {
             taramaSurumu += 1 // bundan sonra gelecek gecikmeli ilerleme mesajlarını geçersiz kıl
+            isleTaramaSonucu(sonuc)
+        }
+    }
+
+    /// YENİ: Tüm proxy'ler ölünce kullanıcının girdiği yeni listeyle kaldığı yerden devam eder.
+    private func proxyIleDevamEt() {
+        aktifGorev = Task {
+            taraniyor = true
+            taramaSurumu += 1
+            let buTaramaSurumu = taramaSurumu
+            defer { taraniyor = false }
+
+            let yapilandirma = gecerliYapilandirma()
+            let suAnkiBulgular = sonuclar
+            let suAnkiKalan = kalanNoktalar
+            let yeniListe = yeniProxyMetni
+
+            let sonuc = await motor.taramayaDevamEt(
+                yeniProxyListesi: yeniListe,
+                kalanNoktalar: suAnkiKalan,
+                mevcutBulgular: suAnkiBulgular,
+                yapilandirma: yapilandirma
+            ) { mesaj in
+                Task { @MainActor in
+                    guard self.taramaSurumu == buTaramaSurumu else { return }
+                    self.durumMesaji = mesaj
+                }
+            }
+
+            await MainActor.run {
+                taramaSurumu += 1
+                isleTaramaSonucu(sonuc)
+            }
+        }
+    }
+
+    @MainActor
+    private func isleTaramaSonucu(_ sonuc: SQLiTaramaSonucu) {
+        switch sonuc {
+        case .tamamlandi(let bulgular):
             sonuclar = bulgular
+            proxyGerekliGoster = false
+            kalanNoktalar = []
+            yeniProxyMetni = ""
             if bulgular.isEmpty && durumMesaji.hasPrefix("veri yok") {
                 // motor zaten açıklayıcı mesaj bıraktı (ör. proxy başarısız), değiştirme
             } else {
@@ -333,6 +422,11 @@ struct DarkSQLiView: View {
                     ? "veri yok (test edilecek nokta bulunamadı ya da zafiyet tespit edilmedi)"
                     : "Tarama tamamlandı: \(bulgular.count) bulgu."
             }
+        case .proxyGerekli(let suAnaKadarkiBulgular, let kalan):
+            sonuclar = suAnaKadarkiBulgular
+            kalanNoktalar = kalan
+            proxyGerekliGoster = true
+            durumMesaji = "⚠️ Tüm proxyler öldü. \(suAnaKadarkiBulgular.count) bulgu ile duraklatıldı, \(kalan.count) nokta kaldı. Yeni proxy listesi gir."
         }
     }
 
