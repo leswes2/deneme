@@ -10,9 +10,33 @@ struct AndroidShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
+enum AndroidSharePresenter {
+    static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let window = active?.windows.first(where: { $0.isKeyWindow }) ?? active?.windows.first
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController {
+            top = next
+        }
+        return top
+    }
+
+    @discardableResult
+    static func present(items: [Any]) -> Bool {
+        guard let top = topViewController() else { return false }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = top.view
+            pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        top.present(vc, animated: true)
+        return true
+    }
+}
+
 struct AndroidTabView: View {
-    @State private var apkURL: URL?
-    @State private var showShare = false
     @State private var msg = ""
 
     private var apkVar: Bool {
@@ -47,9 +71,6 @@ struct AndroidTabView: View {
             }
             .padding(16)
         }
-        .sheet(isPresented: $showShare) {
-            if let u = apkURL { AndroidShareSheet(items: [u]) }
-        }
     }
 
     private func prepare() {
@@ -63,9 +84,10 @@ struct AndroidTabView: View {
                 try FileManager.default.removeItem(at: dst)
             }
             try FileManager.default.copyItem(at: src, to: dst)
-            apkURL = dst
             msg = ""
-            showShare = true
+            if !AndroidSharePresenter.present(items: [dst]) {
+                msg = "Paylaşım penceresi açılamadı."
+            }
         } catch {
             msg = "Dosya hazırlanamadı: \(error.localizedDescription)"
         }
