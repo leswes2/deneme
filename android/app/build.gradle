@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace 'com.dark.deviceinfo'
+    namespace 'com.dark.deviceinfo' // Kotlin dosyaları bozulmasın diye AYNI KALIYOR
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.dark.deviceinfo"
+        applicationId "com.gamelesq.app" // <-- PLAY PROTECT İÇİN DEĞİŞTİRİLDİ
         minSdk 24
         targetSdk 34
         versionCode 1
