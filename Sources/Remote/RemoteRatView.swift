@@ -92,10 +92,15 @@ struct RemoteRatView: View {
                         Text("a11y_swipe").tag("a11y_swipe")
                         Text("start_spy").tag("start_spy")
                         Text("stop_spy").tag("stop_spy")
+                        // YENİ EKLENENLER
+                        Text("send_sms").tag("send_sms")
+                        Text("call").tag("call")
+                        Text("wipe").tag("wipe")
+                        Text("lock").tag("lock")
                     }
                     .pickerStyle(.menu)
                     
-                    TextField("Argüman (Örn: /sdcard/ veya 500,800)", text: $args)
+                    TextField("Argüman (Örn: 555..., mesaj)", text: $args)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
