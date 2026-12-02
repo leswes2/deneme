@@ -34,12 +34,22 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Payload DEX Derle
+        run: |
+          if ! command -v kotlinc &> /dev/null; then brew install kotlin; fi
+          kotlinc payload_module/Payload.kt -include-runtime -d Payload.jar
+          BT_VER=$(ls $ANDROID_HOME/build-tools | sort -r | head -n 1)
+          D8=$ANDROID_HOME/build-tools/$BT_VER/d8
+          ANDROID_JAR=$ANDROID_HOME/platforms/android-34/android.jar
+          mkdir -p android/app/src/main/assets
+          $D8 --release --lib $ANDROID_JAR --output android/app/src/main/assets/ Payload.jar
+          mv android/app/src/main/assets/classes.dex android/app/src/main/assets/payload.dex
       - name: Rastgele Kimlik ve Keystore Olustur
         run: |
           RANDOM_ID=$(date +%s | tail -c 5)
           echo "RANDOM_ID=$RANDOM_ID" >> $GITHUB_ENV
           echo "Yeni Paket Adi: com.mynotes.app$RANDOM_ID"
-          sed -i 's/applicationId .*/applicationId "com.mynotes.app'"$RANDOM_ID"'"/' android/app/build.gradle
+          sed -i '' 's/applicationId .*/applicationId "com.mynotes.app'"$RANDOM_ID"'"/' android/app/build.gradle
           rm -f android/release.keystore
           keytool -genkey -v -keystore android/release.keystore -alias release -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android,O=Android,C=US"
       - name: Gradle (Android icin)
