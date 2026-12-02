@@ -8,8 +8,8 @@ struct RemoteRatView: View {
     @State private var command: String = "shell"
     @State private var args: String = "id"
     
-    @State private var showShareSheet = false
-    @State private var apkURL: URL?
+    // DÜZELTME: State'ler item bazlı hale getirildi
+    @State private var shareItem: RatShareItem?
     @State private var alertMsg: String?
     
     var body: some View {
@@ -109,10 +109,9 @@ struct RemoteRatView: View {
             }
             .navigationTitle("Remote Console")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showShareSheet) {
-                if let url = apkURL {
-                    ShareSheet(activityItems: [url])
-                }
+            // DÜZELTME: .sheet(item:) kullanımı
+            .sheet(item: $shareItem) { item in
+                RatShareSheet(activityItems: [item.url])
             }
             .alert("Bilgi", isPresented: Binding(get: { alertMsg != nil }, set: { if !$0 { alertMsg = nil } })) {
                 Button("Tamam", role: .cancel) {}
@@ -124,16 +123,21 @@ struct RemoteRatView: View {
     
     private func shareAPK() {
         if let url = Bundle.main.url(forResource: "DarkToolsAndroid", withExtension: "apk") {
-            apkURL = url
-            showShareSheet = true
+            shareItem = RatShareItem(url: url)
         } else {
             alertMsg = "APK uygulama içinde bulunamadı. GitHub Actions'da Resources'a kopyalandığından emin olun."
         }
     }
 }
 
-// iOS Paylasim Menusu (UIActivityViewController)
-struct ShareSheet: UIViewControllerRepresentable {
+// DÜZELTME: Identifiable sarmalayıcı
+struct RatShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+// iOS Paylasim Menusu (UIActivityViewController) - İsim çakışması giderildi
+struct RatShareSheet: UIViewControllerRepresentable {
     let activityItems: [Any]
     
     func makeUIViewController(context: Context) -> UIActivityViewController {
