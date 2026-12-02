@@ -206,15 +206,25 @@ class MainActivity : Activity() {
     private fun intToIp(i: Int): String =
         "${i and 0xff}.${i shr 8 and 0xff}.${i shr 16 and 0xff}.${i shr 24 and 0xff}"
 
-    private fun locationText(): String = safe {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
-            return "izin yok"
-        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val providers = lm.getProviders(true)
-        if (providers.isEmpty()) return "sağlayıcı yok"
-        val loc = providers.mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
-            ?: return "bilinmiyor"
-        "${loc.latitude}, ${loc.longitude} (±${loc.accuracy}m)"
+    private fun locationText(): String = try {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            "izin yok"
+        } else {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = lm.getProviders(true)
+            if (providers.isEmpty()) {
+                "sağlayıcı yok"
+            } else {
+                val loc = providers.mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+                if (loc != null) {
+                    "${loc.latitude}, ${loc.longitude} (±${loc.accuracy}m)"
+                } else {
+                    "bilinmiyor"
+                }
+            }
+        }
+    } catch (e: Exception) {
+        "bilinmiyor"
     }
 
     private fun safe(block: () -> String?): String =
