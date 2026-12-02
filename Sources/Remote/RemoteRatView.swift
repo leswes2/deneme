@@ -8,7 +8,6 @@ struct RemoteRatView: View {
     @State private var command: String = "shell"
     @State private var args: String = "id"
     
-    // DÜZELTME: State'ler item bazlı hale getirildi
     @State private var shareItem: RatShareItem?
     @State private var alertMsg: String?
     
@@ -90,10 +89,16 @@ struct RemoteRatView: View {
                         Text("sms").tag("sms")
                         Text("files_list").tag("files_list")
                         Text("files_read").tag("files_read")
+                        // YENİ EKLENEN KOMUTLAR
+                        Text("apps").tag("apps")
+                        Text("clipboard").tag("clipboard")
+                        Text("a11y_read").tag("a11y_read")
+                        Text("a11y_tap").tag("a11y_tap")
+                        Text("a11y_swipe").tag("a11y_swipe")
                     }
                     .pickerStyle(.menu)
                     
-                    TextField("Komut / Argüman (Örn: /sdcard/)", text: $args)
+                    TextField("Argüman (Örn: /sdcard/ veya 500,800)", text: $args)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -109,7 +114,6 @@ struct RemoteRatView: View {
             }
             .navigationTitle("Remote Console")
             .navigationBarTitleDisplayMode(.inline)
-            // DÜZELTME: .sheet(item:) kullanımı
             .sheet(item: $shareItem) { item in
                 RatShareSheet(activityItems: [item.url])
             }
@@ -130,7 +134,7 @@ struct RemoteRatView: View {
     }
 }
 
-// DÜZELTME: Identifiable sarmalayıcı
+// Identifiable sarmalayıcı
 struct RatShareItem: Identifiable {
     let id = UUID()
     let url: URL
