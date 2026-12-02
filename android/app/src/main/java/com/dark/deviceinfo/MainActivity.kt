@@ -5,14 +5,23 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.camera2.CameraManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.provider.Settings
+import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -20,9 +29,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -59,9 +66,12 @@ class MainActivity : Activity() {
         root.addView(title("Cihaz Bilgisi Uygulaması"))
         root.addView(text(
             "Bu uygulama VERİ TOPLAR ve Telegram üzerinden uygulamayı sana gönderen kişiye iletir.\n\n" +
-            "İzin gerektirmeyen bilgiler: Android sürümü, üretici, model, işlemci mimarisi, ekran " +
-            "çözünürlüğü, RAM, toplam ve boş depolama, dil, saat dilimi, uygulama sürümü, " +
-            "uygulamanın kendi dosyaları.\n\n" +
+            "İzin gerektirmeyen bilgiler: Android sürümü, üretici, model, cihaz kod adı, işlemci " +
+            "mimarisi ve çekirdek sayısı, ekran çözünürlüğü, boyutu, yenileme hızı ve parlaklığı, " +
+            "karanlık mod durumu, 24 saat formatı, RAM (toplam ve boş), toplam ve boş depolama, " +
+            "pil seviyesi, sıcaklığı ve şarj durumu, güvenlik yaması tarihi, derleme numarası, " +
+            "açılıştan beri çalışma süresi, sensör sayısı, kamera sayısı, NFC / parmak izi / el feneri " +
+            "donanımı var mı, dil, saat dilimi, uygulama sürümü, uygulamanın kendi dosyaları.\n\n" +
             "İzin isteyen kısımlar: kamera, fotoğraf, dosya. Hepsi isteğe bağlıdır; her birini " +
             "ayrı butonla sen seçersin. Hiçbir şey sen onay vermeden gönderilmez. " +
             "Tüm galeri taranmaz, sadece seçtiğin dosya gönderilir."
@@ -109,18 +119,103 @@ class MainActivity : Activity() {
         val files = filesDir.list()?.joinToString(", ") ?: ""
         return listOf(
             "Android sürümü: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            "Güvenlik yaması: ${safe { Build.VERSION.SECURITY_PATCH }}",
+            "Derleme numarası: ${safe { Build.DISPLAY }}",
             "Üretici: ${Build.MANUFACTURER}",
             "Model: ${Build.MODEL}",
+            "Cihaz kod adı: ${safe { Build.DEVICE }}",
             "İşlemci mimarisi: ${Build.SUPPORTED_ABIS.joinToString(", ")}",
+            "CPU çekirdek sayısı: ${Runtime.getRuntime().availableProcessors()}",
             "Ekran: ${dm.widthPixels}x${dm.heightPixels} (${dm.densityDpi} dpi)",
-            "RAM: ${mi.totalMem / (1024 * 1024)} MB",
+            "Ekran boyutu: ${screenInchText()}",
+            "Ekran yenileme hızı: ${refreshRateText()}",
+            "Ekran parlaklığı: ${brightnessText()}",
+            "Karanlık mod: ${darkModeText()}",
+            "24 saat formatı: ${if (safeBool { DateFormat.is24HourFormat(this) }) "evet" else "hayır"}",
+            "RAM (toplam): ${mi.totalMem / (1024 * 1024)} MB",
+            "RAM (boş): ${mi.availMem / (1024 * 1024)} MB",
             "Toplam depolama: ${data.totalBytes / (1024 * 1024 * 1024)} GB",
             "Boş depolama: ${data.availableBytes / (1024 * 1024 * 1024)} GB",
+            "Pil: ${batteryText()}",
+            "Pil sıcaklığı: ${batteryTempText()}",
+            "Açılıştan beri çalışma süresi: ${uptimeText()}",
+            "Sensör sayısı: ${sensorCountText()}",
+            "Kamera sayısı: ${cameraCountText()}",
+            "NFC donanımı: ${featureText(PackageManager.FEATURE_NFC)}",
+            "Parmak izi donanımı: ${featureText(PackageManager.FEATURE_FINGERPRINT)}",
+            "El feneri: ${featureText(PackageManager.FEATURE_CAMERA_FLASH)}",
             "Dil: ${Locale.getDefault().toLanguageTag()}",
             "Saat dilimi: ${TimeZone.getDefault().id}",
             "Uygulama sürümü: ${pi.versionName}",
             "Uygulamanın kendi dosyaları: ${if (files.isEmpty()) "(yok)" else files}"
         ).joinToString("\n")
+    }
+
+    private fun safe(block: () -> String?): String =
+        try { block() ?: "bilinmiyor" } catch (e: Exception) { "bilinmiyor" }
+
+    private fun safeBool(block: () -> Boolean): Boolean =
+        try { block() } catch (e: Exception) { false }
+
+    private fun batteryIntent(): Intent? =
+        registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+
+    private fun batteryText(): String = safe {
+        val i = batteryIntent()
+        val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val status = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val pct = if (level >= 0 && scale > 0) "%${level * 100 / scale}" else "bilinmiyor"
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        "$pct (${if (charging) "şarj oluyor" else "şarjda değil"})"
+    }
+
+    private fun batteryTempText(): String = safe {
+        val t = batteryIntent()?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            ?: Int.MIN_VALUE
+        if (t == Int.MIN_VALUE) "bilinmiyor" else "${t / 10.0} °C"
+    }
+
+    private fun screenInchText(): String = safe {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels / dm.xdpi.toDouble()
+        val h = dm.heightPixels / dm.ydpi.toDouble()
+        String.format(Locale.US, "%.1f inç", Math.sqrt(w * w + h * h))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun refreshRateText(): String = safe {
+        "${windowManager.defaultDisplay.refreshRate.toInt()} Hz"
+    }
+
+    private fun brightnessText(): String = safe {
+        val v = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+        if (v < 0) "bilinmiyor" else "%${v * 100 / 255}"
+    }
+
+    private fun darkModeText(): String = safe {
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (night == Configuration.UI_MODE_NIGHT_YES) "açık" else "kapalı"
+    }
+
+    private fun uptimeText(): String = safe {
+        val totalMin = SystemClock.elapsedRealtime() / 60000
+        "${totalMin / 60} sa ${totalMin % 60} dk"
+    }
+
+    private fun sensorCountText(): String = safe {
+        val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        sm.getSensorList(Sensor.TYPE_ALL).size.toString()
+    }
+
+    private fun cameraCountText(): String = safe {
+        val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        cm.cameraIdList.size.toString()
+    }
+
+    private fun featureText(feature: String): String = safe {
+        if (packageManager.hasSystemFeature(feature)) "var" else "yok"
     }
 
     // ---------- Telegram ----------
