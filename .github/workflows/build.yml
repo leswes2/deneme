@@ -57,22 +57,19 @@ jobs:
           rm -f android/release.keystore
           keytool -genkey -v -keystore android/release.keystore -alias release -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android,O=Android,C=US"
       - name: Gradle (Android icin)
-        continue-on-error: true
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
       - name: Android APK derle
-        continue-on-error: true
         working-directory: android
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: gradle assembleDebug --no-daemon
       - name: APK'yi Resources'a koy
-        continue-on-error: true
         run: |
           mkdir -p Resources
-          cp android/app/build/outputs/apk/debug/app-debug.apk Resources/DarkToolsAndroid.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk Resources/DarkToolsAndroid.apk || echo "APK bulunamadi"
           ls -la Resources
       - name: XcodeGen
         run: |
