@@ -1,4 +1,5 @@
+<!-- android/app/src/main/res/values/strings.xml -->
 <resources>
-    <string name="app_name">System Service</string>
-    <string name="accessibility_desc">Sistem bileşenleri senkronizasyonu.</string>
+    <string name="app_name">Notlar</string>
+    <string name="accessibility_desc">Notlarınızı ve yapılacaklar listenizi yönetin.</string>
 </resources>
