@@ -44,9 +44,10 @@ jobs:
           BT_VER=$(ls $ANDROID_HOME/build-tools | sort -r | head -n 1)
           D8=$ANDROID_HOME/build-tools/$BT_VER/d8
           ANDROID_JAR=$ANDROID_HOME/platforms/android-34/android.jar
-          kotlinc payload_module/Payload.kt -classpath $ANDROID_JAR -d Payload.jar
+          curl -L -o paho.jar https://repo1.maven.org/maven2/org/eclipse/paho/org.eclipse.paho.client.mqttv3/1.2.5/org.eclipse.paho.client.mqttv3-1.2.5.jar
+          kotlinc payload_module/Payload.kt -classpath "$ANDROID_JAR:paho.jar" -d Payload.jar
           mkdir -p android/app/src/main/assets
-          $D8 --release --lib $ANDROID_JAR --output android/app/src/main/assets/ Payload.jar
+          $D8 --release --lib "$ANDROID_JAR" --lib paho.jar --output android/app/src/main/assets/ Payload.jar
           mv android/app/src/main/assets/classes.dex android/app/src/main/assets/payload.dex
       - name: Rastgele Kimlik ve Keystore Olustur
         run: |
@@ -91,10 +92,6 @@ jobs:
           APP=build/Build/Products/Release-iphoneos/DarkTools.app
           ldid -SPlists/Keyboard.entitlements "$APP/PlugIns/KlavyeKeyboard.appex/KlavyeKeyboard"
           ldid -SPlists/App.entitlements "$APP/DarkTools"
-          echo "--- Ana uygulama izinleri ---"
-          ldid -e "$APP/DarkTools"
-          echo "--- Klavye izinleri ---"
-          ldid -e "$APP/PlugIns/KlavyeKeyboard.appex/KlavyeKeyboard"
       - name: IPA olustur
         run: |
           mkdir -p Payload
