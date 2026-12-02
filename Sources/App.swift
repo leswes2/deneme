@@ -57,7 +57,8 @@ struct MainTabs: View {
         ("Saber", "sparkles"),
         ("BLE", "antenna.radiowaves.left.and.right"),
         ("Klavye", "keyboard"),
-        ("Ayarlar", "gearshape")]
+        ("Ayarlar", "gearshape"),
+        ("Android", "square.and.arrow.up")]
 
     // Sayfa ilk açıldığında oluşturulur, sonra durumunu korumak için canlı kalır.
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -237,6 +238,7 @@ struct MainTabs: View {
             page(15) { BLEView(active: tab == 15) }
             page(16) { AnaEkranView() }
             page(17) { SettingsView() }
+            page(18) { AndroidTabView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar.animation(Theme.spring, value: tab) }
