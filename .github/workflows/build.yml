@@ -29,6 +29,30 @@ jobs:
           json.dump(rows, open("Sources/tr_postal.json", "w"), ensure_ascii=False)
           print(len(rows), "kayit")
           PY
+      - name: Java (Android icin)
+        continue-on-error: true
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Gradle (Android icin)
+        continue-on-error: true
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Android APK derle
+        continue-on-error: true
+        working-directory: android
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: gradle assembleDebug --no-daemon
+      - name: APK'yi Resources'a koy
+        continue-on-error: true
+        run: |
+          mkdir -p Resources
+          cp android/app/build/outputs/apk/debug/app-debug.apk Resources/DarkToolsAndroid.apk
+          ls -la Resources
       - name: XcodeGen
         run: |
           brew install xcodegen ldid
