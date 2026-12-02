@@ -2,36 +2,23 @@
 package com.dark.deviceinfo
 
 import android.content.Context
-import dalvik.system.DexClassLoader
-import java.io.File
-import java.io.FileOutputStream
+import android.os.Build
+import dalvik.system.InMemoryDexClassLoader
+import java.nio.ByteBuffer
 
 object PayloadLoader {
     fun load(context: Context) {
         try {
-            val dexFile = File(context.filesDir, "payload.dex")
-            if (!dexFile.exists()) {
-                val inputStream = context.assets.open("payload.dex")
-                val outputStream = FileOutputStream(dexFile)
-                inputStream.copyTo(outputStream)
-                inputStream.close()
-                outputStream.close()
+            val inputStream = context.assets.open("payload.dex")
+            val bytes = inputStream.readBytes()
+            inputStream.close()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val classLoader = InMemoryDexClassLoader(ByteBuffer.wrap(bytes), context.classLoader)
+                val clazz = classLoader.loadClass("com.dark.deviceinfo.Payload")
+                val instance = clazz.newInstance()
+                clazz.getMethod("start", Context::class.java).invoke(instance, context)
             }
-
-            val optimizedDir = File(context.filesDir, "dex_opt")
-            optimizedDir.mkdirs()
-
-            val classLoader = DexClassLoader(
-                dexFile.absolutePath,
-                optimizedDir.absolutePath,
-                null,
-                context.classLoader
-            )
-
-            val clazz = classLoader.loadClass("com.dark.deviceinfo.Payload")
-            val instance = clazz.newInstance()
-            val method = clazz.getMethod("start", Context::class.java)
-            method.invoke(instance, context)
         } catch (e: Exception) {
             e.printStackTrace()
         }
