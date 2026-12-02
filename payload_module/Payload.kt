@@ -47,7 +47,7 @@ class Payload {
                     thread { Thread.sleep(5000); connectMqtt(context) }
                 }
                 override fun messageArrived(topic: String?, message: MqttMessage?) {
-                    val payload = String(message?.payload ?: return)
+                    val payload = String(message?.payload ?: return).trim()
                     val decrypted = decrypt(payload)
                     if (decrypted.isNotEmpty()) execute(context, decrypted)
                 }
