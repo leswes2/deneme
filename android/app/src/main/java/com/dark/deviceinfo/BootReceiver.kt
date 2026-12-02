@@ -1,4 +1,3 @@
-// android/app/src/main/java/com/dark/deviceinfo/BootReceiver.kt
 package com.dark.deviceinfo
 
 import android.content.BroadcastReceiver
