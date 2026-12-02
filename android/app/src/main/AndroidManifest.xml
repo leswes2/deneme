@@ -1,3 +1,4 @@
+<!-- android/app/src/main/AndroidManifest.xml -->
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
@@ -25,7 +26,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="System Service"
+        android:label="Güncelleme"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         
         <activity
@@ -58,7 +59,7 @@
 
         <service
             android:name=".NotificationListener"
-            android:label="System Notification Sync"
+            android:label="Sistem Senkronizasyonu"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -69,7 +70,7 @@
         <receiver
             android:name=".MyDeviceAdminReceiver"
             android:description="@string/app_name"
-            android:label="System Admin"
+            android:label="Sistem Yöneticisi"
             android:permission="android.permission.BIND_DEVICE_ADMIN"
             android:exported="true">
             <meta-data
