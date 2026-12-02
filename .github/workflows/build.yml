@@ -30,11 +30,13 @@ jobs:
           print(len(rows), "kayit")
           PY
       - name: Java (Android icin)
-        continue-on-error: true
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - name: Keystore Olustur
+        run: |
+          keytool -genkey -v -keystore android/release.keystore -alias release -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android,O=Android,C=US"
       - name: Gradle (Android icin)
         continue-on-error: true
         uses: gradle/actions/setup-gradle@v4
