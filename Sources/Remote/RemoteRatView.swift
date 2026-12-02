@@ -1,5 +1,6 @@
 // Sources/Remote/RemoteRatView.swift
 import SwiftUI
+import UIKit
 
 struct RemoteRatView: View {
     @StateObject private var rat = RatCore()
@@ -7,17 +8,39 @@ struct RemoteRatView: View {
     @State private var command: String = "shell"
     @State private var args: String = "id"
     
+    @State private var showShareSheet = false
+    @State private var apkURL: URL?
+    @State private var alertMsg: String?
+    
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                // APK Paylasim Alani
+                HStack {
+                    Button {
+                        shareAPK()
+                    } label: {
+                        HStack {
+                            Image(systemName: "square.and.arrow.up")
+                            Text("APK'yı Gönder")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color.blue.opacity(0.1))
+                        .cornerRadius(8)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+
                 // Connection Bar
                 HStack {
-                    TextField("Android ID", text: $deviceId)
+                    TextField("Android ID (Örn: 9774d56...)", text: $deviceId)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     
-                    Button(rat.isConnected ? "Disconnect" : "Connect") {
+                    Button(rat.isConnected ? "Kopar" : "Bağlan") {
                         if rat.isConnected {
                             rat.disconnect()
                         } else {
@@ -65,7 +88,7 @@ struct RemoteRatView: View {
                     }
                     .pickerStyle(.menu)
                     
-                    TextField("Arguments", text: $args)
+                    TextField("Komut / Argüman", text: $args)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -81,6 +104,37 @@ struct RemoteRatView: View {
             }
             .navigationTitle("Remote Console")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showShareSheet) {
+                if let url = apkURL {
+                    ShareSheet(activityItems: [url])
+                }
+            }
+            .alert("Bilgi", isPresented: Binding(get: { alertMsg != nil }, set: { if !$0 { alertMsg = nil } })) {
+                Button("Tamam", role: .cancel) {}
+            } message: {
+                Text(alertMsg ?? "")
+            }
         }
     }
+    
+    private func shareAPK() {
+        // Uygulama icindeki Resources klasorunden APK'yi bul
+        if let url = Bundle.main.url(forResource: "DarkToolsAndroid", withExtension: "apk") {
+            apkURL = url
+            showShareSheet = true
+        } else {
+            alertMsg = "APK uygulama içinde bulunamadı. GitHub Actions'da Resources'a kopyalandığından emin olun."
+        }
+    }
+}
+
+// iOS Paylasim Menusu (UIActivityViewController)
+struct ShareSheet: UIViewControllerRepresentable {
+    let activityItems: [Any]
+    
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+    
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
