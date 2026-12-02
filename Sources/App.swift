@@ -1,5 +1,5 @@
 // Sources/App.swift
-// Site sekmesi kaldirildi
+// DDoS sekmesi eklendi
 import SwiftUI
 
 @main
@@ -57,10 +57,10 @@ struct MainTabs: View {
         ("Saber", "sparkles"),
         ("BLE", "antenna.radiowaves.left.and.right"),
         ("Klavye", "keyboard"),
+        ("DDoS", "bolt.horizontal.fill"),
         ("Ayarlar", "gearshape"),
         ("Android", "square.and.arrow.up")]
 
-    // Sayfa ilk açıldığında oluşturulur, sonra durumunu korumak için canlı kalır.
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
         if loaded.contains(i) {
             c().opacity(tab == i ? 1 : 0).allowsHitTesting(tab == i).accessibilityHidden(tab != i)
@@ -237,49 +237,12 @@ struct MainTabs: View {
             page(14) { SBView() }
             page(15) { BLEView(active: tab == 15) }
             page(16) { AnaEkranView() }
-            page(17) { SettingsView() }
-            page(18) { AndroidTabView() }
+            page(17) { ProxDDoSView() }
+            page(18) { SettingsView() }
+            page(19) { AndroidTabView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar.animation(Theme.spring, value: tab) }
         }
         .animation(Theme.spring, value: barStyle)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in kbShown = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in kbShown = false }
-    }
-}
-
-struct RootView: View {
-    @EnvironmentObject private var lock: AppLock
-    @Environment(\.scenePhase) private var phase
-    @AppStorage("themeMode") private var themeMode = 0
-    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
-
-    private var scheme: ColorScheme? { themeMode == 1 ? .light : (themeMode == 2 ? .dark : nil) }
-
-    var body: some View {
-        let accent = Color(hex: accentHex)
-        ZStack {
-            if lock.isSetup {
-                MainTabs()
-                    .id(lock.sessionID)
-                    .allowsHitTesting(!lock.locked)
-                    .accessibilityHidden(lock.locked)
-            }
-            if !lock.isSetup {
-                SetupView().transition(.opacity)
-            } else if lock.locked {
-                LockView().transition(.opacity)
-            } else if lock.cover {
-                PrivacyCover()
-            }
-        }
-        .animation(Theme.spring, value: lock.locked)
-        .animation(Theme.spring, value: lock.isSetup)
-        .background(TouchCatcher { lock.touch() })
-        .onChange(of: phase) { p in lock.phaseChanged(p) }
-        .preferredColorScheme(scheme)
-        .accentColor(accent)
-        .tint(accent)
-    }
-}
+        .onReceive(NotificationCenter.default.publisher(for:
