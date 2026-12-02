@@ -1,5 +1,4 @@
 // Sources/App.swift
-// DDoS sekmesi ile tam sürüm
 import SwiftUI
 
 @main
@@ -59,7 +58,7 @@ struct MainTabs: View {
         ("Klavye", "keyboard"),
         ("DDoS", "bolt.horizontal.fill"),
         ("Ayarlar", "gearshape"),
-        ("Android", "square.and.arrow.up")]
+        ("RAT", "terminal.fill")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
         if loaded.contains(i) {
@@ -239,7 +238,7 @@ struct MainTabs: View {
             page(16) { AnaEkranView() }
             page(17) { ProxDDoSView() }
             page(18) { SettingsView() }
-            page(19) { AndroidTabView() }
+            page(19) { RemoteRatView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar.animation(Theme.spring, value: tab) }
