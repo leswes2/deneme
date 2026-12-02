@@ -1,15 +1,14 @@
-// android/app/src/main/java/com/dark/deviceinfo/MediaCapture.kt
 package com.dark.deviceinfo
 
 import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.camera2.*
+import android.media.ImageReader // <-- EKSİK OLAN KÜTÜPHANE EKLENDİ
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
-import android.view.Surface
 import java.io.File
 import java.io.FileOutputStream
 
