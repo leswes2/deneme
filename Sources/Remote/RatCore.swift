@@ -71,6 +71,9 @@ class RatCore: NSObject, ObservableObject, CocoaMQTTDelegate {
         }
     }
     
+    func mqtt(_ mqtt: CocoaMQTT, didPublishMessage message: CocoaMQTTMessage, id: UInt16) {}
+    func mqtt(_ mqtt: CocoaMQTT, didPublishAck id: UInt16) {}
+    
     func mqtt(_ mqtt: CocoaMQTT, didReceiveMessage message: CocoaMQTTMessage, id: UInt16) {
         let payload = message.string ?? ""
         let decrypted = decryptECB(payload)
@@ -79,16 +82,15 @@ class RatCore: NSObject, ObservableObject, CocoaMQTTDelegate {
         }
     }
     
-    func mqtt(_ mqtt: CocoaMQTT, didDisconnectWithError err: Error?) {
-        isConnected = false
-        appendLog("Disconnected.", outgoing: false)
-    }
-    
     func mqtt(_ mqtt: CocoaMQTT, didSubscribeTopics success: NSDictionary, failed: [String]) {}
     func mqtt(_ mqtt: CocoaMQTT, didUnsubscribeTopics topics: [String]) {}
     func mqttDidPing(_ mqtt: CocoaMQTT) {}
     func mqttDidReceivePong(_ mqtt: CocoaMQTT) {}
-    func mqttDidDisconnect(_ mqtt: CocoaMQTT, withError err: Error?) { didDisconnectWithError(err: err) }
+    
+    func mqttDidDisconnect(_ mqtt: CocoaMQTT, withError err: Error?) {
+        isConnected = false
+        appendLog("Disconnected.", outgoing: false)
+    }
     
     // MARK: - AES-256 ECB Crypto
     
