@@ -26,6 +26,8 @@ targets:
         excludes:
           - KlavyeApp.swift
       - path: Shared
+      - path: Resources
+        optional: true
     dependencies:
       - package: Citadel
       - package: YouTubeKit
