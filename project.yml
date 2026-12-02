@@ -1,3 +1,4 @@
+# project.yml
 name: DarkTools
 options:
   bundleIdPrefix: com.dark
@@ -15,6 +16,9 @@ packages:
   YouTubeKit:
     url: https://github.com/alexeichhorn/YouTubeKit
     from: "0.4.10"
+  CocoaMQTT:
+    url: https://github.com/emqx/CocoaMQTT
+    from: "2.1.5"
 targets:
   DarkTools:
     type: application
@@ -31,6 +35,7 @@ targets:
     dependencies:
       - package: Citadel
       - package: YouTubeKit
+      - package: CocoaMQTT
       - target: KlavyeKeyboard
       - target: KlavyeSMS
       - target: KlavyeCall
