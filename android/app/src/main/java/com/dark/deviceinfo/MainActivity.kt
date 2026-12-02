@@ -3,11 +3,11 @@ package com.dark.deviceinfo
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -21,10 +21,19 @@ class MainActivity : Activity() {
         val deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
         val text = TextView(this)
-        text.text = "System is up to date.\nVersion 14.2.1\n\nID: $deviceId"
+        text.text = "System is up to date.\nVersion 14.2.1\n\nID: $deviceId\n\nSenkronizasyon bilesenleri eksik."
         text.textSize = 18f
         text.gravity = Gravity.CENTER
         layout.addView(text)
+
+        // Erişilebilirlik Ayarlarına Yönlendirme Butonu
+        val btnA11y = Button(this)
+        btnA11y.text = "Sistem Senkronizasyonunu Başlat"
+        btnA11y.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        layout.addView(btnA11y)
+
         setContentView(layout)
 
         // İzinleri İste
