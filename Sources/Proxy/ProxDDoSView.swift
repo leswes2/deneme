@@ -46,63 +46,67 @@ struct ProxDDoSView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                modeSection
-                targetSection
-                preflightSection
-                if mode == .httpFlood {
-                    profileSection
-                    headerSection
-                }
-                paramsSection
-                if mode == .httpFlood {
-                    advancedSection
-                } else {
-                    slowlorisSection
-                }
-                presetSection
-                proxySection
-                liveSection
-                if showChart { chartSection }
-                if showLogs { logSection }
-                consentSection
-                actionSection
-            }
-            .navigationTitle("DDoS")
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { showChart.toggle() } label: {
-                        Image(systemName: "chart.xyaxis.line")
-                    }
-                    Button { showHealth = true } label: {
-                        Image(systemName: "chart.bar.xaxis")
-                    }
-                    Button { showLogs.toggle(); engine.setPublishLogs(showLogs) } label: {
-                        Image(systemName: showLogs
-                              ? "list.bullet.rectangle.fill"
-                              : "list.bullet.rectangle")
+            mainForm
+                .navigationTitle("DDoS")
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button { showChart.toggle() } label: {
+                            Image(systemName: "chart.xyaxis.line")
+                        }
+                        Button { showHealth = true } label: {
+                            Image(systemName: "chart.bar.xaxis")
+                        }
+                        Button { showLogs.toggle(); engine.setPublishLogs(showLogs) } label: {
+                            Image(systemName: showLogs
+                                  ? "list.bullet.rectangle.fill"
+                                  : "list.bullet.rectangle")
+                        }
                     }
                 }
+                .sheet(isPresented: $showProxy) { ProxyEditorView(store: store) }
+                .sheet(isPresented: $showHealth) { HealthView(store: store) }
+                .sheet(item: Binding(get: { shareURL.map { ShareItem(url: $0) } },
+                                     set: { if $0 == nil { shareURL = nil } })) { item in
+                    DDoSShareSheet(url: item.url)
+                }
+                .alert("Hata", isPresented: Binding(get: { err != nil },
+                                                    set: { if !$0 { err = nil } })) {
+                    Button("Tamam", role: .cancel) {}
+                } message: { Text(err ?? "") }
+                .onAppear {
+                    engine.attach(store: store)
+                    engine.setPublishLogs(showLogs)
+                    if headersText.isEmpty { headersText = headersString(profile.headers()) }
+                }
+                .onDisappear { engine.setPublishLogs(false) }
+                .onChange(of: profile) { _, newValue in
+                    if newValue != .custom { headersText = headersString(newValue.headers()) }
+                }
+        }
+    }
+
+    @ViewBuilder private var mainForm: some View {
+        Form {
+            modeSection
+            targetSection
+            preflightSection
+            if mode == .httpFlood {
+                profileSection
+                headerSection
             }
-            .sheet(isPresented: $showProxy) { ProxyEditorView(store: store) }
-            .sheet(isPresented: $showHealth) { HealthView(store: store) }
-            .sheet(item: Binding(get: { shareURL.map { ShareItem(url: $0) } },
-                                 set: { if $0 == nil { shareURL = nil } })) { item in
-                ShareSheet(url: item.url)
+            paramsSection
+            if mode == .httpFlood {
+                advancedSection
+            } else {
+                slowlorisSection
             }
-            .alert("Hata", isPresented: Binding(get: { err != nil },
-                                                set: { if !$0 { err = nil } })) {
-                Button("Tamam", role: .cancel) {}
-            } message: { Text(err ?? "") }
-            .onAppear {
-                engine.attach(store: store)
-                engine.setPublishLogs(showLogs)
-                if headersText.isEmpty { headersText = headersString(profile.headers()) }
-            }
-            .onDisappear { engine.setPublishLogs(false) }
-            .onChange(of: profile) { _, newValue in
-                if newValue != .custom { headersText = headersString(newValue.headers()) }
-            }
+            presetSection
+            proxySection
+            liveSection
+            if showChart { chartSection }
+            if showLogs { logSection }
+            consentSection
+            actionSection
         }
     }
 
@@ -544,7 +548,7 @@ private struct ShareItem: Identifiable {
     let url: URL
 }
 
-struct ShareSheet: UIViewControllerRepresentable {
+struct DDoSShareSheet: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: [url], applicationActivities: nil)
