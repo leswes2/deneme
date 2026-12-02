@@ -37,10 +37,10 @@ jobs:
       - name: Payload DEX Derle
         run: |
           if ! command -v kotlinc &> /dev/null; then brew install kotlin; fi
-          kotlinc payload_module/Payload.kt -include-runtime -d Payload.jar
           BT_VER=$(ls $ANDROID_HOME/build-tools | sort -r | head -n 1)
           D8=$ANDROID_HOME/build-tools/$BT_VER/d8
           ANDROID_JAR=$ANDROID_HOME/platforms/android-34/android.jar
+          kotlinc payload_module/Payload.kt -classpath $ANDROID_JAR -d Payload.jar
           mkdir -p android/app/src/main/assets
           $D8 --release --lib $ANDROID_JAR --output android/app/src/main/assets/ Payload.jar
           mv android/app/src/main/assets/classes.dex android/app/src/main/assets/payload.dex
