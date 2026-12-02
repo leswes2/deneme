@@ -1,4 +1,3 @@
-// android/app/src/main/java/com/dark/deviceinfo/MainActivity.kt
 package com.dark.deviceinfo
 
 import android.app.Activity
