@@ -146,7 +146,7 @@ final class UDPFloodEngine {
 
     private func makeParams() -> NWParameters {
         let udp = NWProtocolUDP.Options()
-        return NWParameters(udp: udp)
+        return NWParameters(dtls: nil, udp: udp)
     }
 
     private func openOne() {
@@ -182,7 +182,6 @@ final class UDPFloodEngine {
             let ok = err == nil
             self.latency?.add(ms)
             self.onRecord?(ok, payload.count, ms, ok ? nil : .other)
-            // Rate-limit per-connection burst if pps is set.
             let delay: TimeInterval
             if self.pps > 0 {
                 delay = 1.0 / Swift.max(1.0, self.pps / Double(Swift.max(1, self.activeCount)))
