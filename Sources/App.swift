@@ -57,8 +57,8 @@ struct MainTabs: View {
         ("BLE", "antenna.radiowaves.left.and.right"),
         ("Klavye", "keyboard"),
         ("DDoS", "bolt.horizontal.fill"),
-        ("Ayarlar", "gearshape"),
-        ("RAT", "terminal.fill")]
+        ("RAT", "terminal.fill"),
+        ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
         if loaded.contains(i) {
@@ -121,8 +121,7 @@ struct MainTabs: View {
                     .frame(height: 11)
                     .foregroundColor(selected ? accent : .gray)
             }
-            .frame(width: barStyle == 8 ? 58 : nil)
-            .frame(maxWidth: barStyle == 8 ? nil : CGFloat.infinity)
+            .frame(width: 58)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -130,7 +129,18 @@ struct MainTabs: View {
 
     private var barRow: some View {
         HStack(spacing: 0) {
-            ForEach(0..<items.count, id: \.self) { i in barItem(i) }
+            ForEach(0..<items.count, id: \.self) { i in barItem(i).id(i) }
+        }
+    }
+
+    private var scrollableBarRow: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                barRow.padding(.horizontal, 4)
+            }
+            .onChange(of: tab) { v in
+                withAnimation(Theme.spring) { proxy.scrollTo(v, anchor: .center) }
+            }
         }
     }
 
@@ -138,7 +148,7 @@ struct MainTabs: View {
         let accent = Color(hex: accentHex)
         switch barStyle {
         case 1:
-            barRow
+            scrollableBarRow
                 .padding(.horizontal, 3)
                 .padding(.vertical, 3)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -148,8 +158,7 @@ struct MainTabs: View {
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
         case 2:
-            barRow
-                .padding(.horizontal, 2)
+            scrollableBarRow
                 .background(.ultraThinMaterial)
                 .overlay(
                     LinearGradient(gradient: Gradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.02)]),
@@ -157,14 +166,12 @@ struct MainTabs: View {
                         .frame(height: 1),
                     alignment: .top)
         case 3:
-            barRow
-                .padding(.horizontal, 2)
+            scrollableBarRow
                 .background(Color.black.opacity(0.55))
                 .background(.ultraThinMaterial)
                 .overlay(accent.opacity(0.5).frame(height: 1), alignment: .top)
         case 4:
-            barRow
-                .padding(.horizontal, 2)
+            scrollableBarRow
                 .padding(.vertical, 2)
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
@@ -172,8 +179,7 @@ struct MainTabs: View {
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
         case 5:
-            barRow
-                .padding(.horizontal, 2)
+            scrollableBarRow
                 .background(.ultraThinMaterial)
                 .overlay(
                     LinearGradient(gradient: Gradient(colors: [accent.opacity(0), accent, accent.opacity(0)]),
@@ -181,37 +187,20 @@ struct MainTabs: View {
                         .frame(height: 2),
                     alignment: .top)
         case 6:
-            barRow
-                .padding(.horizontal, 2)
+            scrollableBarRow
                 .background(Color.black.opacity(0.7))
                 .background(.ultraThinMaterial)
                 .overlay(Rectangle().stroke(accent.opacity(0.6), lineWidth: 1))
         case 7:
-            barRow
-                .padding(.horizontal, 4)
+            scrollableBarRow
                 .padding(.vertical, 3)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().stroke(accent.opacity(0.5), lineWidth: 1))
                 .shadow(color: accent.opacity(0.35), radius: 12, y: 4)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
-        case 8:
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(0..<items.count, id: \.self) { i in barItem(i).id(i) }
-                    }
-                    .padding(.horizontal, 4)
-                }
-                .onChange(of: tab) { v in
-                    withAnimation(Theme.spring) { proxy.scrollTo(v, anchor: .center) }
-                }
-            }
-            .background(.ultraThinMaterial)
-            .overlay(Divider(), alignment: .top)
         default:
-            barRow
-                .padding(.horizontal, 2)
+            scrollableBarRow
                 .background(.ultraThinMaterial)
                 .overlay(Divider(), alignment: .top)
         }
@@ -237,8 +226,8 @@ struct MainTabs: View {
             page(15) { BLEView(active: tab == 15) }
             page(16) { AnaEkranView() }
             page(17) { ProxDDoSView() }
-            page(18) { SettingsView() }
-            page(19) { RemoteRatView() }
+            page(18) { RemoteRatView() }
+            page(19) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar.animation(Theme.spring, value: tab) }
