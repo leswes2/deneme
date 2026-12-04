@@ -117,7 +117,25 @@ enum ProxXKaynaklar {
         k(gh + "ALIILAPRO/Proxy/main/socks5.txt"),
         k(gh + "zloi-user/hideip.me/main/socks5.txt"),
         k("https://api.proxyscrape.com/?request=displayproxies&proxytype=socks5"),
-        k("https://proxyspace.pro/socks5.txt")
+        k("https://proxyspace.pro/socks5.txt"),
+        // Yeni kaynaklar
+        k(gh + "vakhov/fresh-proxy-list/master/socks5.txt"),
+        k(cdn + "vakhov/fresh-proxy-list@master/socks5.txt"),
+        k(gh + "officialputuid/KangProxy/KangProxy/socks5/socks5.txt"),
+        k(gh + "MuRongPIG/Proxy-Master/main/socks5.txt"),
+        k(gh + "Anonym0usWork1221/Free-Proxies/main/proxy_files/socks5_proxies.txt"),
+        k(gh + "fyvri/fresh-proxy-list/archive/txt/socks5.txt"),
+        k(gh + "gfpcom/free-proxy-list/main/list/socks5.txt"),
+        k(gh + "vmheaven/VMHeaven-Free-Proxy-Updated/main/socks5.txt"),
+        k(gh + "proxy4parsing/proxy-list/main/socks5.txt"),
+        k(gh + "r00tee/Proxy-List/main/Socks5.txt"),
+        k(gh + "Vann-Dev/proxy-list/main/proxies/socks5.txt"),
+        k(gh + "ClearProxy/checked-proxy-list/main/socks5/raw/all.txt"),
+        k(gh + "Skillter/ProxyGather/master/proxies/working-proxies-socks5.txt"),
+        k(gh + "dpangestuw/Free-Proxy/main/socks5_proxies.txt"),
+        k(gh + "sunny9577/proxy-scraper/master/generated/socks5_proxies.txt"),
+        k(gh + "TheSpeedX/PROXY-List/master/socks5.txt"),
+        k(cdn + "TheSpeedX/PROXY-List@master/socks5.txt")
     ]
 
     private static let httpBulk: [ProxXKaynak] = [
@@ -138,7 +156,23 @@ enum ProxXKaynaklar {
         k(gh + "zevtyardt/proxy-list/main/http.txt"),
         k(gh + "ShiftyTR/Proxy-List/master/http.txt"),
         k("https://api.proxyscrape.com/?request=displayproxies&proxytype=http"),
-        k("https://proxyspace.pro/http.txt")
+        k("https://proxyspace.pro/http.txt"),
+        // Yeni kaynaklar
+        k(gh + "vakhov/fresh-proxy-list/master/http.txt"),
+        k(cdn + "vakhov/fresh-proxy-list@master/http.txt"),
+        k(gh + "officialputuid/KangProxy/KangProxy/http/http.txt"),
+        k(gh + "MuRongPIG/Proxy-Master/main/http.txt"),
+        k(gh + "Anonym0usWork1221/Free-Proxies/main/proxy_files/http_proxies.txt"),
+        k(gh + "fyvri/fresh-proxy-list/archive/txt/http.txt"),
+        k(gh + "gfpcom/free-proxy-list/main/list/http.txt"),
+        k(gh + "vmheaven/VMHeaven-Free-Proxy-Updated/main/http.txt"),
+        k(gh + "proxy4parsing/proxy-list/main/http.txt"),
+        k(gh + "Vann-Dev/proxy-list/main/proxies/http.txt"),
+        k(gh + "ClearProxy/checked-proxy-list/main/http/raw/all.txt"),
+        k(gh + "dpangestuw/Free-Proxy/main/http_proxies.txt"),
+        k(gh + "TheSpeedX/PROXY-List/master/http.txt"),
+        k(gh + "Zaeem20/FREE_PROXIES_LIST/master/http.txt"),
+        k(gh + "databay-labs/free-proxy-list/master/http.txt")
     ]
 
     private static let http: [ProxXKaynak] = [
@@ -163,7 +197,16 @@ enum ProxXKaynaklar {
         k(gh + "roosterkid/openproxylist/main/HTTPS_RAW.txt", onc: true),
         k(gh + "iplocate/free-proxy-list/main/protocols/http.txt"),
         k(cdn + "proxifly/free-proxy-list@main/proxies/protocols/http/data.txt"),
-        k(gh + "monosans/proxy-list/main/proxies/http.txt")
+        k(gh + "monosans/proxy-list/main/proxies/http.txt"),
+        // Yeni kaynaklar
+        k(gh + "vakhov/fresh-proxy-list/master/https.txt"),
+        k(gh + "officialputuid/KangProxy/KangProxy/https/https.txt"),
+        k(gh + "MuRongPIG/Proxy-Master/main/https.txt"),
+        k(gh + "Anonym0usWork1221/Free-Proxies/main/proxy_files/https_proxies.txt"),
+        k(gh + "fyvri/fresh-proxy-list/archive/txt/https.txt"),
+        k(gh + "gfpcom/free-proxy-list/main/list/https.txt"),
+        k(gh + "r00tee/Proxy-List/main/Https.txt"),
+        k(gh + "Vann-Dev/proxy-list/main/proxies/https.txt")
     ] + httpBulk
 }
 
@@ -724,6 +767,11 @@ final class ProxXSekme: ObservableObject, Identifiable {
     private var gozlemciler: [NSObjectProtocol] = []
     private var benimIPOnbellek: (ip: String, tarih: Date)? = nil
 
+    /// Kaynak listesi çekimi için aynı anda en fazla bu kadar bağlantı açılır.
+    private static let kaynakEsZamanli = 12
+    /// Testten önce sıralanıp test edilecek en fazla aday sayısı.
+    private static let adayUstSiniri = 20000
+
     private struct Kayit: Codable {
         let tarih: Date
         let sonuclar: [ProxXSonuc]
@@ -923,6 +971,8 @@ final class ProxXSekme: ObservableObject, Identifiable {
             for i in idxler { p = max(p, kaynakDeposu.kalite(url: calismaKaynaklari[i].url)) }
             if r.oncelikli.contains(adres) { p += 0.25 }
             if let g = gecmisDeposu.kayit(adres), g.canli > 0 { p += 0.2 + 0.6 * g.oran }
+            // Birden çok kaynakta görünen aday daha taze/güvenilir sayılır
+            p += min(0.15, 0.03 * Double(idxler.count - 1))
             p += Double.random(in: 0...0.08)
             puanli.append((adres, p))
         }
@@ -931,7 +981,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
             puanli.append((g.adres, 0.9 + Double.random(in: 0...0.08)))
         }
         puanli.sort { $0.1 > $1.1 }
-        let adaylar = puanli.prefix(6000).map { $0.0 }
+        let adaylar = puanli.prefix(ProxXSekme.adayUstSiniri).map { $0.0 }
 
         if adaylar.isEmpty {
             durumMesaji = "Hiç proxy alınamadı (\(r.ok)/\(r.toplam) kaynak yanıt verdi). İnterneti kontrol et."
@@ -1113,6 +1163,19 @@ final class ProxXSekme: ObservableObject, Identifiable {
 
     // MARK: Ağ yardımcıları
 
+    /// Tek kaynağı indirir ve ayrıştırır. Başarısızsa liste nil döner.
+    private static func kaynakIndir(indeks: Int, kaynak: ProxXKaynak, tur: ProxXTur, oturum: URLSession) async -> (Int, [String]?) {
+        guard let u = URL(string: kaynak.url) else { return (indeks, nil) }
+        do {
+            let (v, y) = try await oturum.data(from: u)
+            guard let h = y as? HTTPURLResponse, h.statusCode == 200 else { return (indeks, nil) }
+            let m = String(decoding: v, as: UTF8.self)
+            return (indeks, ProxXAyir.ayristir(m, tur: tur, semaSart: kaynak.semaSart))
+        } catch {
+            return (indeks, nil)
+        }
+    }
+
     @MainActor private func kaynaklariCek() async -> CekimSonucu {
         let kaynaklar = ProxXKaynaklar.liste(tur)
         calismaKaynaklari = kaynaklar
@@ -1125,23 +1188,26 @@ final class ProxXSekme: ObservableObject, Identifiable {
         }
         let tur = self.tur
         let oturum = self.oturum
+        let sira: [Int] = kaynaklar.indices.filter { !atla[$0] }
+        let es = ProxXSekme.kaynakEsZamanli
         var sonuc = CekimSonucu()
 
         await withTaskGroup(of: (Int, [String]?).self) { g in
-            for (i, k) in kaynaklar.enumerated() where !atla[i] {
-                g.addTask {
-                    guard let u = URL(string: k.url) else { return (i, nil) }
-                    do {
-                        let (v, y) = try await oturum.data(from: u)
-                        guard let h = y as? HTTPURLResponse, h.statusCode == 200 else { return (i, nil) }
-                        let m = String(decoding: v, as: UTF8.self)
-                        return (i, ProxXAyir.ayristir(m, tur: tur, semaSart: k.semaSart))
-                    } catch {
-                        return (i, nil)
-                    }
-                }
+            var n = 0
+            while n < sira.count && n < es {
+                let i = sira[n]
+                let k = kaynaklar[i]
+                g.addTask { await ProxXSekme.kaynakIndir(indeks: i, kaynak: k, tur: tur, oturum: oturum) }
+                n += 1
             }
-            for await (i, liste) in g {
+            while let (i, liste) = await g.next() {
+                // Sıradaki kaynağı hemen başlat (aynı anda en fazla `es` bağlantı)
+                if n < sira.count {
+                    let j = sira[n]
+                    let k = kaynaklar[j]
+                    g.addTask { await ProxXSekme.kaynakIndir(indeks: j, kaynak: k, tur: tur, oturum: oturum) }
+                    n += 1
+                }
                 sonuc.toplam += 1
                 kaynakDeposu.cekimSonucu(url: kaynaklar[i].url, ok: liste != nil)
                 guard let ham = liste else {
