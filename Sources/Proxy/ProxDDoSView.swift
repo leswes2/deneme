@@ -1,4 +1,3 @@
-// Sources/Proxy/ProxDDoSView.swift
 import SwiftUI
 import Charts
 import UIKit
@@ -30,13 +29,11 @@ struct ProxDDoSView: View {
     @State private var wordlistText = ""
     @State private var slowCount: Double = 200
     @State private var slowKeepAlive: Double = 10
-    // TCP / UDP
     @State private var tcpPort: Double = 80
     @State private var tcpPayloadSize: Double = 64
     @State private var udpPort: Double = 53
     @State private var udpPayloadSize: Double = 512
     @State private var udpPPS: Double = 0
-    // UI
     @State private var showProxy = false
     @State private var showHealth = false
     @State private var showLogs = false
@@ -45,6 +42,7 @@ struct ProxDDoSView: View {
     @State private var err: String?
     @State private var preflight: PreflightInfo?
     @State private var preflighting = false
+    @State private var discovering = false
     @State private var consent = false
     @State private var presets: [AttackPreset] = PresetStore.load()
     @State private var presetName = ""
@@ -104,8 +102,8 @@ struct ProxDDoSView: View {
             paramsSection
             if mode == .httpFlood {
                 advancedSection
-            } else if mode == .slowloris {
-                slowlorisSection
+            } else if mode == .slowloris || mode == .rudy || mode == .slowRead {
+                slowSection
             } else if mode == .tcpFlood {
                 tcpSection
             } else if mode == .udpFlood {
@@ -125,13 +123,13 @@ struct ProxDDoSView: View {
         Section("Mod") {
             Picker("Mod", selection: $mode) {
                 ForEach(AttackMode.allCases) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.menu)
         }
     }
 
     @ViewBuilder private var targetSection: some View {
         Section("Hedef") {
-            TextField(mode.needsProxy
+            TextField(mode.needsURLParsing
                       ? "https://ornek.com — virgülle çoklu"
                       : "ornek.com",
                       text: $target, axis: .vertical)
@@ -220,7 +218,7 @@ struct ProxDDoSView: View {
             Toggle("Yanıt gövdesini atla (sadece header)", isOn: $skipBody)
             Toggle("Cache bypass (rastgele query)", isOn: $randomizePath)
             Toggle("Method rotasyonu", isOn: $methodRotation)
-            Toggle("Header realizmi (XFF/X-Real-IP/Cookie/Referer)", isOn: $headerRealism)
+            Toggle("Header realizmi (XFF/CH/Sec-Fetch/Cookie/Referer)", isOn: $headerRealism)
             HStack { Text("Retry (429/503)"); Spacer(); Text("\(Int(retryMax))").monospacedDigit() }
             Slider(value: $retryMax, in: 0...5, step: 1)
             Toggle("Rate limit", isOn: $rateLimitOn)
@@ -241,12 +239,21 @@ struct ProxDDoSView: View {
                     .font(.system(.footnote, design: .monospaced))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                Button {
+                    runDiscovery()
+                } label: {
+                    HStack {
+                        if discovering { ProgressView().controlSize(.small) }
+                        Text(discovering ? "Deneniyor..." : "Kelimeleri dene (200/301 bul)")
+                    }
+                }
+                .disabled(discovering || wordlistText.isEmpty)
             }
         }
     }
 
-    @ViewBuilder private var slowlorisSection: some View {
-        Section("Slowloris") {
+    @ViewBuilder private var slowSection: some View {
+        Section(mode.rawValue) {
             HStack { Text("Bağlantı sayısı"); Spacer(); Text("\(Int(slowCount))").monospacedDigit() }
             Slider(value: $slowCount, in: 10...2000, step: 10)
             HStack { Text("Keep-alive"); Spacer(); Text("\(Int(slowKeepAlive)) sn").monospacedDigit() }
@@ -262,7 +269,7 @@ struct ProxDDoSView: View {
             Slider(value: $tcpPort, in: 1...65535, step: 1)
             HStack { Text("Payload boyutu (byte)"); Spacer(); Text("\(Int(tcpPayloadSize))").monospacedDigit() }
             Slider(value: $tcpPayloadSize, in: 1...65535, step: 1)
-            Text("Her bağlantı açılır, payload gönderilir, kapatılır. Proxy kullanılmaz.")
+            Text("POSIX connect + send + linger. Proxy kullanılmaz.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -275,7 +282,7 @@ struct ProxDDoSView: View {
             Slider(value: $udpPayloadSize, in: 1...65000, step: 1)
             HStack { Text("PPS (0 = sınırsız)"); Spacer(); Text("\(Int(udpPPS))").monospacedDigit() }
             Slider(value: $udpPPS, in: 0...50000, step: 100)
-            Text("Fire-and-forget UDP datagramları. Proxy kullanılmaz.")
+            Text("POSIX sendto. Proxy kullanılmaz.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -341,7 +348,9 @@ struct ProxDDoSView: View {
             row("Eşzamanlılık", "\(engine.stats.currentConcurrency)")
             row("p50 / p95 / p99",
                 "\(engine.stats.p50) / \(engine.stats.p95) / \(engine.stats.p99) ms")
-            if mode == .slowloris { row("Aktif bağlantı", "\(engine.slowlorisActive)") }
+            if mode == .slowloris || mode == .rudy || mode == .slowRead {
+                row("Aktif bağlantı", "\(engine.slowlorisActive)")
+            }
             if mode == .tcpFlood || mode == .udpFlood {
                 row("Aktif bağlantı", "\(engine.activeConnections)")
             }
@@ -460,14 +469,40 @@ struct ProxDDoSView: View {
         }
     }
 
+    private func runDiscovery() {
+        let parts = target.split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard let first = parts.first else { err = "Hedef gir."; return }
+        let raw = mode.needsProxy ? first : "http://\(first)"
+        guard let url = URL(string: raw), url.host != nil else { err = "Geçersiz URL"; return }
+        let words = wordlistText.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !words.isEmpty else { return }
+        discovering = true
+        Task {
+            let hits = await PathDiscovery.discover(base: url, wordlist: words)
+            await MainActor.run {
+                discovering = false
+                if hits.isEmpty {
+                    err = "Geçerli path bulunamadı."
+                } else {
+                    wordlistText = hits.joined(separator: "\n")
+                }
+            }
+        }
+    }
+
     private func start() {
         let parts = target.split(whereSeparator: { $0 == "," || $0 == "\n" })
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         var urls: [URL] = []
         for p in parts {
-            let raw = mode.needsProxy ? p : "http://\(p)"
-            guard let comps = URLComponents(string: raw),
+            let raw = mode.needsURLParsing ? p : "http://\(p)"
+            let withScheme = raw.contains("://") ? raw : "http://\(raw)"
+            guard let comps = URLComponents(string: withScheme),
                   let scheme = comps.scheme?.lowercased(),
                   scheme == "http" || scheme == "https",
                   let host = comps.host, !host.isEmpty,
@@ -514,35 +549,18 @@ struct ProxDDoSView: View {
         let trimmed = presetName.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         let p = AttackPreset(
-            name: trimmed,
-            mode: mode.rawValue,
-            target: target,
-            method: method,
-            profile: profile.rawValue,
-            headersText: headersText,
-            bodyText: bodyText,
-            concurrency: concurrency,
-            duration: duration,
-            warmupSeconds: warmupSeconds,
-            randomizePath: randomizePath,
-            adaptive: adaptive,
-            skipBody: skipBody,
-            rateLimitOn: rateLimitOn,
-            rateLimitRPS: rateLimitRPS,
-            autoStopOn: autoStopOn,
-            autoStopFailures: autoStopFailures,
-            methodRotation: methodRotation,
-            headerRealism: headerRealism,
-            retryMax: retryMax,
-            wordlist: wordlistText,
-            slowCount: slowCount,
-            slowKeepAlive: slowKeepAlive,
+            name: trimmed, mode: mode.rawValue, target: target, method: method,
+            profile: profile.rawValue, headersText: headersText, bodyText: bodyText,
+            concurrency: concurrency, duration: duration, warmupSeconds: warmupSeconds,
+            randomizePath: randomizePath, adaptive: adaptive, skipBody: skipBody,
+            rateLimitOn: rateLimitOn, rateLimitRPS: rateLimitRPS,
+            autoStopOn: autoStopOn, autoStopFailures: autoStopFailures,
+            methodRotation: methodRotation, headerRealism: headerRealism,
+            retryMax: retryMax, wordlist: wordlistText,
+            slowCount: slowCount, slowKeepAlive: slowKeepAlive,
             autoRecoveryOn: autoRecoveryOn,
-            tcpPort: tcpPort,
-            tcpPayloadSize: tcpPayloadSize,
-            udpPort: udpPort,
-            udpPayloadSize: udpPayloadSize,
-            udpPPS: udpPPS)
+            tcpPort: tcpPort, tcpPayloadSize: tcpPayloadSize,
+            udpPort: udpPort, udpPayloadSize: udpPayloadSize, udpPPS: udpPPS)
         presets.append(p)
         PresetStore.save(presets)
         presetName = ""
@@ -660,7 +678,7 @@ struct HealthView: View {
                 ForEach(store.healthList, id: \.0.id) { (p, h) in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(p.display).font(.system(.caption, design: .monospaced))
+                            Text(p.maskedDisplay).font(.system(.caption, design: .monospaced))
                                 .lineLimit(1)
                             Spacer()
                             Text(String(format: "%.0f%%", h.okEWMA * 100))
