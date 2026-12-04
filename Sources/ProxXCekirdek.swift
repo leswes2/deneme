@@ -299,10 +299,13 @@ enum ProxXHedef {
 
 enum ProxXTest {
     static let testHttps = URL(string: "https://api.iplocate.io/ip")!
-    static let sureSn: TimeInterval = 5
+    /// Tam test (HTTPS isteği) için zaman aşımı.
+    static let sureSn: TimeInterval = 4
+    /// Ucuz ön eleme (sadece TCP bağlantısı) için zaman aşımı.
+    static let tcpSn: TimeInterval = 3
 
-    /// Tam test: birinci hedef (gerekirse tekrar), ikinci hedefle kararlılık ölçümü,
-    /// HTTP için tünel (CONNECT + TLS) ve başlık sızıntısı kontrolü.
+    /// Tam test: önce ucuz TCP kontrolü, sonra birinci hedef (gerekirse tekrar),
+    /// ikinci hedefle kararlılık ölçümü, HTTP için tünel (CONNECT + TLS) ve başlık sızıntısı kontrolü.
     static func dene(adres: String, tur: ProxXTur, benimIP: String?, denemeSayisi: Int = 1) async -> ProxXSonuc? {
         let p = adres.split(separator: ":")
         guard p.count == 2, let port = Int(p[1]) else { return nil }
@@ -310,6 +313,9 @@ enum ProxXTest {
 
         var ilk: (ip: String, ms: Int)? = nil
         for _ in 0..<max(1, denemeSayisi) {
+            if Task.isCancelled { return nil }
+            // Ölü proxy'lerin çoğu burada ucuza elenir (pahalı HTTPS isteği yapılmaz)
+            if !(await tcpAcik(host: host, port: port)) { continue }
             if Task.isCancelled { return nil }
             if let r = await olc(host: host, port: port, tur: tur, hedef: .birinci, tunel: false) {
                 ilk = r
@@ -345,6 +351,39 @@ enum ProxXTest {
         }
         return ProxXSonuc(adres: adres, gecikmeMs: ms, cikisIP: a.ip, ulke: nil,
                           anonimlik: anonim, kararlilik: kar, tunel: tunel)
+    }
+
+    /// Ucuz ön eleme: proxy'nin portuna TCP bağlantısı kurulabiliyor mu?
+    static func tcpAcik(host: String, port: Int) async -> Bool {
+        if Task.isCancelled { return false }
+        guard port > 0, port < 65536, let p = NWEndpoint.Port(rawValue: UInt16(port)) else { return false }
+        let baglanti = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
+        let kuyruk = DispatchQueue(label: "proxx.tcp")
+        let tek = ProxXTek()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (devam: CheckedContinuation<Bool, Never>) in
+                let bitir: (Bool) -> Void = { ok in
+                    if tek.ilk() {
+                        baglanti.cancel()
+                        devam.resume(returning: ok)
+                    }
+                }
+                baglanti.stateUpdateHandler = { durum in
+                    switch durum {
+                    case .ready:
+                        bitir(true)
+                    case .waiting, .failed, .cancelled:
+                        bitir(false)
+                    default:
+                        break
+                    }
+                }
+                baglanti.start(queue: kuyruk)
+                kuyruk.asyncAfter(deadline: .now() + tcpSn) { bitir(false) }
+            }
+        } onCancel: {
+            baglanti.cancel()
+        }
     }
 
     /// Tek ölçüm: (çıkış IP, ms). tunel true ise HTTP proxy'de bile HTTPS CONNECT tüneli denenir.
@@ -771,6 +810,8 @@ final class ProxXSekme: ObservableObject, Identifiable {
     private static let kaynakEsZamanli = 12
     /// Testten önce sıralanıp test edilecek en fazla aday sayısı.
     private static let adayUstSiniri = 20000
+    /// Aynı anda test edilen aday sayısı (iPhone soket sınırının ~256 altında kalsın).
+    private static let testEsZamanli = 150
 
     private struct Kayit: Codable {
         let tarih: Date
@@ -818,6 +859,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
     // MARK: Dış komutlar
 
     /// Kaynaklardan baştan çek, test et, en hızlı `hedef` kadarını göster.
+    /// hedef <= 0: "liste bitene kadar" (aday üst sınırına kadar hepsini dene, canlı olanların hepsini göster).
     @MainActor func cekVeTest(hedef: Int) {
         guard !calisiyor else { return }
         gorev = Task { await self.akisCek(hedef: hedef) }
@@ -1012,11 +1054,16 @@ final class ProxXSekme: ObservableObject, Identifiable {
         var kaynakDenenen: [Int: Int] = [:]
         var kaynakCanli: [Int: Int] = [:]
         let baslangic = Date()
-        let esZamanli = 40
+        let sinirsiz = hepsi || hedef <= 0
+        let esZamanli = ProxXSekme.testEsZamanli
         let deneme = hepsi ? 2 : 1
-        let zamanSiniri: TimeInterval = hepsi ? 900 : 150
-        let durmaAdedi = hepsi ? Int.max : max(hedef * 2, hedef + 10)
+        let zamanSiniri: TimeInterval = hepsi ? 900 : (sinirsiz ? 1500 : 180)
+        let durmaAdedi = sinirsiz ? Int.max : max(hedef * 2, hedef + 10)
         var iptalEdildi = false
+        var zamanDoldu = false
+        var say = 0
+        var sonUI = Date.distantPast
+        var degisti = false
 
         await withTaskGroup(of: (String, ProxXSonuc?).self) { g in
             var i = 0
@@ -1029,8 +1076,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
             }
             while let (adres, s) = await g.next() {
                 aktif -= 1
-                denenen += 1
-                ilerleme = Double(denenen) / Double(max(adaylar.count, 1))
+                say += 1
                 if let idxler = harita[adres] {
                     for k in idxler {
                         kaynakDenenen[k, default: 0] += 1
@@ -1039,18 +1085,36 @@ final class ProxXSekme: ObservableObject, Identifiable {
                 }
                 if let sonuc = s {
                     bulunan.append(sonuc)
-                    let sirali = bulunan.sorted { $0.gecikmeMs < $1.gecikmeMs }
-                    sonuclar = hepsi ? sirali : Array(sirali.prefix(hedef))
-                    durumMesaji = "Test ediliyor… \(bulunan.count) çalışan bulundu (\(denenen)/\(adaylar.count))"
+                    degisti = true
                 } else {
                     oluler.append(adres)
                 }
+
+                // Arayüzü saniyede ~3 kez güncelle (binlerce sonuçta takılmasın)
+                let simdi = Date()
+                if simdi.timeIntervalSince(sonUI) > 0.3 {
+                    sonUI = simdi
+                    denenen = say
+                    ilerleme = Double(say) / Double(max(adaylar.count, 1))
+                    if degisti {
+                        degisti = false
+                        let s2 = bulunan.sorted { $0.gecikmeMs < $1.gecikmeMs }
+                        sonuclar = sinirsiz ? s2 : Array(s2.prefix(hedef))
+                    }
+                    durumMesaji = "Test ediliyor… \(bulunan.count) çalışan bulundu (\(say)/\(adaylar.count))"
+                }
+
                 if Task.isCancelled {
                     iptalEdildi = true
                     g.cancelAll()
                     break
                 }
-                if bulunan.count >= durmaAdedi || Date().timeIntervalSince(baslangic) > zamanSiniri {
+                if bulunan.count >= durmaAdedi {
+                    g.cancelAll()
+                    break
+                }
+                if simdi.timeIntervalSince(baslangic) > zamanSiniri {
+                    zamanDoldu = true
                     g.cancelAll()
                     break
                 }
@@ -1063,8 +1127,9 @@ final class ProxXSekme: ObservableObject, Identifiable {
             }
         }
 
+        denenen = say
         let sirali = bulunan.sorted { $0.gecikmeMs < $1.gecikmeMs }
-        var goster = hepsi ? sirali : Array(sirali.prefix(hedef))
+        var goster = sinirsiz ? sirali : Array(sirali.prefix(hedef))
         for i in goster.indices where goster[i].ulke == nil {
             goster[i].ulke = ProxXUlke.paylasilan.onbellekten(goster[i].cikisIP)
         }
@@ -1102,6 +1167,12 @@ final class ProxXSekme: ObservableObject, Identifiable {
             durumMesaji = "Durduruldu. \(sirali.count) çalışan bulundu."
         } else if hepsi {
             durumMesaji = "\(onek): \(sirali.count) tanesi canlı.\(ipNotu)"
+        } else if sinirsiz {
+            if zamanDoldu {
+                durumMesaji = "Süre doldu: \(sirali.count) canlı bulundu (\(denenen)/\(adaylar.count) denendi).\(ipNotu)"
+            } else {
+                durumMesaji = "Liste bitti: \(sirali.count) canlı bulundu (\(denenen)/\(adaylar.count) denendi).\(ipNotu)"
+            }
         } else if sirali.count >= hedef {
             durumMesaji = "En hızlı \(hedef) proxy listelendi (toplam \(sirali.count) canlı bulundu, \(denenen) denendi).\(ipNotu)"
         } else {
