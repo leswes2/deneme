@@ -176,8 +176,12 @@ private struct ProxXEkranIc: View {
 struct ProxXSekmeGorunum: View {
     @ObservedObject var sekme: ProxXSekme
     @Environment(\.proxXTema) private var t
+    /// 0 = "liste bitene kadar" (sınırsız), diğerleri: istenen proxy sayısı
     @AppStorage("proxx_hedef") private var hedef: Int = 40
     @AppStorage("proxx_fav") private var favMetin: String = ""
+
+    @State private var hedefMetin = ""
+    @FocusState private var sayiOdak: Bool
 
     @State private var dosyaAc = false
     @State private var yapistirAc = false
@@ -195,7 +199,8 @@ struct ProxXSekmeGorunum: View {
     @State private var ulkeF: String? = nil
     @State private var favSadece = false
 
-    private let adetler = [10, 20, 30, 40, 50]
+    private let adetler = [10, 50, 100, 500]
+    private let enCokHedef = 20000
     private let otoSecenekler = [0, 5, 10, 15, 30]
 
     private func ana(_ islem: @escaping @MainActor () -> Void) {
@@ -415,6 +420,44 @@ struct ProxXSekmeGorunum: View {
                     adetDugmesi(n)
                 }
             }
+            HStack(spacing: 6) {
+                TextField("Kendi sayın", text: $hedefMetin)
+                    .keyboardType(.numberPad)
+                    .focused($sayiOdak)
+                    .font(pxMono(13, .bold))
+                    .foregroundColor(t.yazi)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .pxPanel()
+                    .disabled(sekme.calisiyor)
+                if sayiOdak {
+                    Button("Tamam") { sayiOdak = false }
+                        .font(pxMono(12, .bold))
+                        .foregroundColor(t.vurguYazi)
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 6)
+                }
+                sinirsizDugmesi
+            }
+            Text(hedef <= 0
+                 ? "Liste bitene kadar: en çok \(enCokHedef) aday denenir, canlı çıkan hepsi listelenir."
+                 : "En hızlı \(hedef) proxy listelenir (en çok \(enCokHedef)).")
+                .font(pxMono(10))
+                .foregroundColor(t.soluk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear {
+            if hedef > 0 { hedefMetin = "\(hedef)" }
+        }
+        .onChange(of: hedefMetin) { _, yeni in
+            var d = yeni.filter { $0.isNumber }
+            if d.count > 5 { d = String(d.prefix(5)) }
+            if let n = Int(d), n > enCokHedef { d = "\(enCokHedef)" }
+            if d != yeni {
+                hedefMetin = d
+                return
+            }
+            if let n = Int(d), n > 0 { hedef = n }
         }
     }
 
@@ -422,12 +465,39 @@ struct ProxXSekmeGorunum: View {
         let secildi = (n == hedef)
         return Button {
             hedef = n
+            hedefMetin = "\(n)"
+            sayiOdak = false
         } label: {
             Text("\(n)")
                 .font(pxMono(13, .bold))
                 .foregroundColor(secildi ? t.dolguYazisi : t.yazi)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
+                .background(ZStack {
+                    if secildi { Rectangle().fill(t.gradyan) } else { Rectangle().fill(t.panel) }
+                })
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(t.cizgi, lineWidth: secildi ? 0 : 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+        .buttonStyle(.plain)
+        .disabled(sekme.calisiyor)
+    }
+
+    private var sinirsizDugmesi: some View {
+        let secildi = (hedef <= 0)
+        return Button {
+            hedef = 0
+            hedefMetin = ""
+            sayiOdak = false
+        } label: {
+            Text("Liste bitene kadar")
+                .font(pxMono(11, .bold))
+                .foregroundColor(secildi ? t.dolguYazisi : t.yazi)
+                .padding(.vertical, 11)
+                .padding(.horizontal, 10)
                 .background(ZStack {
                     if secildi { Rectangle().fill(t.gradyan) } else { Rectangle().fill(t.panel) }
                 })
@@ -709,6 +779,7 @@ struct ProxXSekmeGorunum: View {
 
     private var liste: some View {
         let l = gorunen
+        let f = favler
         return VStack(spacing: 6) {
             if sekme.sonuclar.isEmpty && !sekme.calisiyor {
                 bosDurum
@@ -736,7 +807,7 @@ struct ProxXSekmeGorunum: View {
                             ProxXSatir(
                                 sira: i + 1,
                                 s: s,
-                                fav: favler.contains(s.adres),
+                                fav: f.contains(s.adres),
                                 ac: { detay = ProxXDetayAnahtar(id: s.adres) },
                                 kopyala: {
                                     UIPasteboard.general.string = s.adres
