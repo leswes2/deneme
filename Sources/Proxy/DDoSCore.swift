@@ -1223,7 +1223,7 @@ final class DDoSEngine: ObservableObject {
         cfg.httpShouldUsePipelining = true
         cfg.httpAdditionalHeaders = o.headers
         cfg.tlsMinimumSupportedProtocolVersion = .TLSv12
-        cfg.multipathServiceType = .disabled
+        cfg.multipathServiceType = .none
 
         let pool = store?.pool ?? ProxyPool()
         let paths = o.pathWordlist.map(Self.sanitizePath).compactMap { $0 }
