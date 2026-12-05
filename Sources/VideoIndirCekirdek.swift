@@ -1,6 +1,5 @@
 import Foundation
 import AVFoundation
-import Photos
 import YouTubeKit
 
 enum VIPlatform: String {
@@ -38,6 +37,7 @@ enum VIHata: LocalizedError {
     case birlestirme
     case izinYok
     case galeri(String)
+    case kayit(String)
 
     var errorDescription: String? {
         switch self {
@@ -54,6 +54,7 @@ enum VIHata: LocalizedError {
         case .birlestirme: return "Ses ve görüntü birleştirilemedi."
         case .izinYok: return "Galeri izni yok. Ayarlar'dan izin ver."
         case .galeri(let m): return "Galeriye kaydedilemedi: \(m)"
+        case .kayit(let m): return "Kütüphaneye kaydedilemedi: \(m)"
         }
     }
 }
@@ -257,12 +258,10 @@ enum VIMotor {
         return 0
     }
 
-    // MARK: - İndir ve galeriye kaydet
+    // MARK: - İndir ve kütüphaneye kaydet
     static func indirVeKaydet(_ kalite: VIKalite,
+                              bilgi: VIBilgi? = nil,
                               durum: @escaping @MainActor (String, Double) -> Void) async throws {
-        let izin = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard izin == .authorized || izin == .limited else { throw VIHata.izinYok }
-
         let klasor = FileManager.default.temporaryDirectory
             .appendingPathComponent("VI-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: klasor, withIntermediateDirectories: true)
@@ -288,14 +287,15 @@ enum VIMotor {
         }
 
         try Task.checkCancellation()
-        await durum("Galeriye kaydediliyor", 1)
+        await durum("Kütüphaneye kaydediliyor", 1)
         let dosya = sonuc
         do {
-            try await PHPhotoLibrary.shared().performChanges {
-                _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: dosya)
-            }
+            _ = try await VIKutuphane.ortak.ekle(dosya: dosya,
+                                                 baslik: bilgi?.baslik ?? "Video",
+                                                 platform: bilgi?.platform.rawValue ?? "",
+                                                 kalite: kalite.etiket)
         } catch {
-            throw VIHata.galeri(error.localizedDescription)
+            throw VIHata.kayit(error.localizedDescription)
         }
     }
 
