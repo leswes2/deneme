@@ -57,7 +57,6 @@ struct MainTabs: View {
         ("BLE", "antenna.radiowaves.left.and.right"),
         ("Klavye", "keyboard"),
         ("DDoS", "bolt.horizontal.fill"),
-        ("RAT", "terminal.fill"),
         ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -226,8 +225,7 @@ struct MainTabs: View {
             page(15) { BLEView(active: tab == 15) }
             page(16) { AnaEkranView() }
             page(17) { ProxDDoSView() }
-            page(18) { RemoteRatView() }
-            page(19) { SettingsView() }
+            page(18) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar.animation(Theme.spring, value: tab) }
