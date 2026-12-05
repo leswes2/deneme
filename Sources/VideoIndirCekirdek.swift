@@ -259,9 +259,11 @@ enum VIMotor {
     }
 
     // MARK: - İndir ve kütüphaneye kaydet
+    // Dönen metin teşhis çıktısıdır: kaydedilmeden önce dosyaların ölçülen süreleri
+    @discardableResult
     static func indirVeKaydet(_ kalite: VIKalite,
                               bilgi: VIBilgi? = nil,
-                              durum: @escaping @MainActor (String, Double) -> Void) async throws {
+                              durum: @escaping @MainActor (String, Double) -> Void) async throws -> String {
         let klasor = FileManager.default.temporaryDirectory
             .appendingPathComponent("VI-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: klasor, withIntermediateDirectories: true)
@@ -273,6 +275,9 @@ enum VIMotor {
             await durum("Video indiriliyor", $0)
         }
 
+        let videoOlcum = await olc(video)
+        var teshis = "İndirilen video → " + videoOlcum
+
         var sonuc = video
         if let sesURL = kalite.sesURL {
             let ses = klasor.appendingPathComponent("ses.m4a")
@@ -280,10 +285,17 @@ enum VIMotor {
             try await indir([sesURL], kalite: kalite, hedef: ses) {
                 await durum("Ses indiriliyor", $0)
             }
+            let sesOlcum = await olc(ses)
+            teshis += "\nİndirilen ses → " + sesOlcum
+
             await durum("Birleştiriliyor", 1)
             let cikti = klasor.appendingPathComponent("sonuc.mp4")
             try await birlestir(video: video, ses: ses, cikti: cikti)
+            let birlesikOlcum = await olc(cikti)
+            teshis += "\nBirleştirilmiş → " + birlesikOlcum
             sonuc = cikti
+        } else {
+            teshis += "\n(birleştirme yok, dosya olduğu gibi kaydedildi)"
         }
 
         try Task.checkCancellation()
@@ -297,6 +309,34 @@ enum VIMotor {
         } catch {
             throw VIHata.kayit(error.localizedDescription)
         }
+        return teshis
+    }
+
+    // MARK: - Teşhis ölçümü
+    private static func olc(_ url: URL) async -> String {
+        let varlik = AVURLAsset(url: url)
+        var parcalar: [String] = []
+        if let dosya = try? await varlik.load(.duration) {
+            parcalar.append("dosya \(saniyeYazi(dosya)) sn")
+        }
+        let vIzler = (try? await varlik.loadTracks(withMediaType: .video)) ?? []
+        if let v = vIzler.first, let r = try? await v.load(.timeRange) {
+            parcalar.append("görüntü izi \(saniyeYazi(r.duration)) sn")
+        }
+        let sIzler = (try? await varlik.loadTracks(withMediaType: .audio)) ?? []
+        if let s = sIzler.first, let r = try? await s.load(.timeRange) {
+            parcalar.append("ses izi \(saniyeYazi(r.duration)) sn")
+        }
+        let ozellik = try? FileManager.default.attributesOfItem(atPath: url.path)
+        if let b = (ozellik?[.size] as? NSNumber)?.int64Value {
+            parcalar.append(String(format: "%.1f MB", Double(b) / 1_048_576))
+        }
+        return parcalar.joined(separator: ", ")
+    }
+
+    private static func saniyeYazi(_ t: CMTime) -> String {
+        let s = t.seconds
+        return s.isFinite ? String(format: "%.1f", s) : "?"
     }
 
     private static func indir(_ adaylar: [URL], kalite: VIKalite, hedef: URL,
