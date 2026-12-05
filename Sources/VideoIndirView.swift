@@ -47,11 +47,11 @@ final class VIModel: ObservableObject {
         guard let secilenBilgi = bilgi,
               let kalite = secilenBilgi.kaliteler.first(where: { $0.id == secili }) else { return }
         calistir("Hazırlanıyor") {
-            try await VIMotor.indirVeKaydet(kalite, bilgi: secilenBilgi) { yazi, oran in
+            let teshis = try await VIMotor.indirVeKaydet(kalite, bilgi: secilenBilgi) { yazi, oran in
                 self.mesaj = yazi
                 self.ilerleme = oran
             }
-            self.mesaj = "✅ Kütüphaneye kaydedildi"
+            self.mesaj = "✅ Kütüphaneye kaydedildi\n" + teshis
             Haptics.light()
         }
     }
@@ -125,6 +125,7 @@ struct VIVideoView: View {
 
     @State private var silinecek: VIKayit?
     @State private var adDegisecek: VIKayit?
+    @State private var duzenlenecek: VIKayit?
     @State private var yeniAd = ""
     @State private var hedefID: UUID?
 
@@ -199,7 +200,9 @@ struct VIVideoView: View {
                             .buttonStyle(.bordered)
                     }
                 } else if !model.mesaj.isEmpty {
-                    Text(model.mesaj).font(.footnote)
+                    Text(model.mesaj)
+                        .font(.footnote)
+                        .textSelection(.enabled)
                 }
 
                 if let hata = model.hata {
@@ -240,6 +243,9 @@ struct VIVideoView: View {
         .scrollDismissesKeyboard(.interactively)
         .fullScreenCover(isPresented: $oynatici.tamEkran) {
             VIOynaticiEkran()
+        }
+        .sheet(item: $duzenlenecek) { kayit in
+            VIDuzenleView(kayit: kayit, accent: accent)
         }
         .alert("Silinsin mi?",
                isPresented: Binding(get: { silinecek != nil },
@@ -316,6 +322,11 @@ struct VIVideoView: View {
                 }
                 Button { kutuphane.asagiTasi(k.id) } label: {
                     Label("Aşağı taşı", systemImage: "arrow.down")
+                }
+                Button {
+                    duzenlenecek = k
+                } label: {
+                    Label("Düzenle", systemImage: "scissors")
                 }
                 Button {
                     yeniAd = k.baslik
