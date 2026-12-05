@@ -44,13 +44,14 @@ final class VIModel: ObservableObject {
     }
 
     func indir() {
-        guard let kalite = bilgi?.kaliteler.first(where: { $0.id == secili }) else { return }
+        guard let secilenBilgi = bilgi,
+              let kalite = secilenBilgi.kaliteler.first(where: { $0.id == secili }) else { return }
         calistir("Hazırlanıyor") {
-            try await VIMotor.indirVeKaydet(kalite) { yazi, oran in
+            try await VIMotor.indirVeKaydet(kalite, bilgi: secilenBilgi) { yazi, oran in
                 self.mesaj = yazi
                 self.ilerleme = oran
             }
-            self.mesaj = "✅ Galeriye kaydedildi"
+            self.mesaj = "✅ Kütüphaneye kaydedildi"
             Haptics.light()
         }
     }
@@ -90,10 +91,42 @@ final class VIModel: ObservableObject {
     }
 }
 
+struct VIKapakGorunum: View {
+    let url: URL?
+    @State private var resim: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.gray.opacity(0.25)
+            if let resim {
+                Image(uiImage: resim)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "film")
+                    .foregroundColor(.gray)
+            }
+        }
+        .task(id: url) {
+            guard let url else { resim = nil; return }
+            resim = await Task.detached(priority: .utility) {
+                UIImage(contentsOfFile: url.path)
+            }.value
+        }
+    }
+}
+
 @MainActor
 struct VIVideoView: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @ObservedObject private var model = VIModel.ortak
+    @ObservedObject private var kutuphane = VIKutuphane.ortak
+    @ObservedObject private var oynatici = VIOynatici.ortak
+
+    @State private var silinecek: VIKayit?
+    @State private var adDegisecek: VIKayit?
+    @State private var yeniAd = ""
+    @State private var hedefID: UUID?
 
     var body: some View {
         let accent = Color(hex: accentHex)
@@ -141,7 +174,7 @@ struct VIVideoView: View {
                         Button {
                             model.indir()
                         } label: {
-                            Label("Galeriye İndir", systemImage: "arrow.down.circle.fill")
+                            Label("Kütüphaneye İndir", systemImage: "arrow.down.circle.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
@@ -175,6 +208,29 @@ struct VIVideoView: View {
                     }
                 }
 
+                ATCard(title: "İndirilenler (\(kutuphane.kayitlar.count))", accent: accent) {
+                    if kutuphane.kayitlar.isEmpty {
+                        Text("Henüz indirilen video yok.")
+                            .font(.footnote)
+                            .foregroundColor(.gray)
+                    } else {
+                        Button {
+                            oynat(0)
+                        } label: {
+                            Label("Hepsini Oynat", systemImage: "play.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        Text("Sıralamak için satırı basılı tutup sürükle.")
+                            .font(.caption2)
+                            .foregroundColor(.gray)
+                        ForEach(kutuphane.kayitlar) { kayit in
+                            satir(kayit, accent)
+                        }
+                    }
+                }
+
                 Text("Yalnızca kendi videoların veya izinli içerik için. İndirirken uygulamayı açık tut.")
                     .font(.caption2)
                     .foregroundColor(.gray)
@@ -182,5 +238,136 @@ struct VIVideoView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .fullScreenCover(isPresented: $oynatici.tamEkran) {
+            VIOynaticiEkran()
+        }
+        .alert("Silinsin mi?",
+               isPresented: Binding(get: { silinecek != nil },
+                                    set: { if !$0 { silinecek = nil } }),
+               presenting: silinecek) { kayit in
+            Button("Sil", role: .destructive) {
+                oynatici.kayitSilindi(kayit.id)
+                kutuphane.sil(kayit.id)
+                silinecek = nil
+            }
+            Button("Vazgeç", role: .cancel) { silinecek = nil }
+        } message: { kayit in
+            Text(kayit.baslik)
+        }
+        .background(
+            Color.clear
+                .alert("Yeniden adlandır",
+                       isPresented: Binding(get: { adDegisecek != nil },
+                                            set: { if !$0 { adDegisecek = nil } })) {
+                    TextField("Ad", text: $yeniAd)
+                    Button("Kaydet") {
+                        if let k = adDegisecek { kutuphane.adDegistir(k.id, yeni: yeniAd) }
+                        adDegisecek = nil
+                    }
+                    Button("Vazgeç", role: .cancel) { adDegisecek = nil }
+                }
+        )
+    }
+
+    // MARK: - Satır
+    private func satir(_ k: VIKayit, _ accent: Color) -> some View {
+        HStack(spacing: 10) {
+            ZStack(alignment: .bottomTrailing) {
+                VIKapakGorunum(url: kutuphane.kapakURL(k))
+                    .frame(width: 54, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(k.sureMetni)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.7))
+                    .clipShape(Capsule())
+                    .padding(3)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(k.baslik)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                Text("\(k.platform) · \(k.kalite) · \(k.boyutMetni)")
+                    .font(.caption2)
+                    .foregroundColor(.gray)
+                Text(k.eklenme.formatted(date: .abbreviated, time: .omitted))
+                    .font(.caption2)
+                    .foregroundColor(.gray)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if k.sabit {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
+                    .foregroundColor(accent)
+            }
+
+            Menu {
+                Button {
+                    kutuphane.sabitDegistir(k.id)
+                } label: {
+                    Label(k.sabit ? "Sabiti kaldır" : "Sabitle",
+                          systemImage: k.sabit ? "pin.slash" : "pin")
+                }
+                Button { kutuphane.yukariTasi(k.id) } label: {
+                    Label("Yukarı taşı", systemImage: "arrow.up")
+                }
+                Button { kutuphane.asagiTasi(k.id) } label: {
+                    Label("Aşağı taşı", systemImage: "arrow.down")
+                }
+                Button {
+                    yeniAd = k.baslik
+                    adDegisecek = k
+                } label: {
+                    Label("Yeniden adlandır", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    silinecek = k
+                } label: {
+                    Label("Sil", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.title3)
+                    .foregroundColor(accent)
+                    .padding(6)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(hedefID == k.id ? accent.opacity(0.25) : Color.gray.opacity(0.1))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let i = kutuphane.kayitlar.firstIndex(where: { $0.id == k.id }) {
+                oynat(i)
+            }
+        }
+        .draggable(k.id.uuidString)
+        .dropDestination(for: String.self) { ogeler, _ in
+            guard let ilk = ogeler.first else { return false }
+            tasi(ilk, hedef: k)
+            return true
+        } isTargeted: { hedefte in
+            hedefID = hedefte ? k.id : nil
+        }
+    }
+
+    private func oynat(_ i: Int) {
+        oynatici.baslat(liste: kutuphane.kayitlar, index: i)
+        oynatici.tamEkran = true
+    }
+
+    private func tasi(_ kaynakID: String, hedef: VIKayit) {
+        guard let uuid = UUID(uuidString: kaynakID),
+              let k = kutuphane.kayitlar.firstIndex(where: { $0.id == uuid }),
+              let h = kutuphane.kayitlar.firstIndex(where: { $0.id == hedef.id }),
+              k != h else { return }
+        withAnimation {
+            kutuphane.tasi(from: IndexSet(integer: k), to: h > k ? h + 1 : h)
+        }
     }
 }
