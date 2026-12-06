@@ -1055,7 +1055,7 @@ final class DDoSEngine: ObservableObject {
     private var tcpEngine: TCPFloodEngine?
     private var udpEngine: UDPFloodEngine?
     private var bgObserver: NSObjectProtocol?
-    private var lastSeriesPublish = Date.distantPast // H6 FIX
+    private var lastSeriesPublish = Date.distantPast
 
     func attach(store: ProxyStore) { self.store = store }
     func setPublishLogs(_ v: Bool) { publishLogs = v; if v { logs = logRing.snapshot() } }
@@ -1099,7 +1099,7 @@ final class DDoSEngine: ObservableObject {
         primaryTarget = o.targets.first?.absoluteString ?? "?"
         startedAt = Date()
         logs = []; logRing.clear(); latency.clear(); timeSeries.clear()
-        series = []; errors = []
+        series = []; errors = [:] // HATA DÜZELTİLDİ
         stats = DDoSStats(startedAt: Date())
         warmupPhase = o.warmupSeconds > 0
         idlePrev = UIApplication.shared.isIdleTimerDisabled
@@ -1151,7 +1151,7 @@ final class DDoSEngine: ObservableObject {
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
         cfg.waitsForConnectivity = false
-        cfg.httpMaximumConnectionsPerHost = 8 // H3 FIX: iOS max limits
+        cfg.httpMaximumConnectionsPerHost = 8
         cfg.httpAdditionalHeaders = o.headers
         cfg.tlsMinimumSupportedProtocolVersion = .TLSv12
         cfg.multipathServiceType = .none
@@ -1267,7 +1267,6 @@ final class DDoSEngine: ObservableObject {
             stats = n
             errors = snap.errors
 
-            // H6 FIX: Sadece 1.5 saniyede bir güncelle
             if Date().timeIntervalSince(lastSeriesPublish) > 1.5 {
                 let errRate = snap.sent > 0 ? Double(snap.fail) / Double(snap.sent) : 0
                 timeSeries.add(rps: n.rps, errorRate: errRate)
@@ -1504,7 +1503,6 @@ final class DDoSEngine: ObservableObject {
         let task = session.dataTask(with: req)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
-                // H2 FIX: register BEFORE resume
                 delegate.register(task: task) { resp, bytes, ver, err in
                     if let err { cont.resume(throwing: err) }
                     else { cont.resume(returning: (resp, bytes, ver)) }
