@@ -94,7 +94,8 @@ final class NWHTTPFloodEngine: ObservableObject {
 
         for _ in 0..<cfg.concurrency {
             let t = Task.detached(priority: .high) { [weak self] in
-                await self?.workerLoop()
+                guard let self else { return }
+                await self.workerLoop()
             }
             workers.append(t)
         }
@@ -215,7 +216,7 @@ final class NWHTTPFloodEngine: ObservableObject {
         }
         if let tcpOpt = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
             tcpOpt.noDelay = true
-            tcpOpt.connectionTimeout = max(2, min(cfg.timeout, 10))
+            tcpOpt.connectionTimeout = Int(max(2, min(cfg.timeout, 10))) // HATA DÜZELTİLDİ
         }
 
         let conn = NWConnection(
