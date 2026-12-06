@@ -1,3 +1,4 @@
+// Sources/ProxXCekirdek.swift
 import Foundation
 import Network
 import Combine
@@ -274,67 +275,124 @@ final class ProxXKutu {
     var veri = Data()
 }
 
-enum ProxXHedef {
-    case birinci, ikinci
+/// Bir ölçümün neden başarısız olduğu.
+enum ProxXNeden {
+    case ok, zaman, baglanti, kod, govde
 
-    var httpsURL: URL {
+    var anahtar: String {
         switch self {
-        case .birinci: return URL(string: "https://api.iplocate.io/ip")!
-        case .ikinci: return URL(string: "https://api.ipify.org")!
-        }
-    }
-    var host: String {
-        switch self {
-        case .birinci: return "api.iplocate.io"
-        case .ikinci: return "api.ipify.org"
-        }
-    }
-    var yol: String {
-        switch self {
-        case .birinci: return "/ip"
-        case .ikinci: return "/"
+        case .ok: return "ok"
+        case .zaman: return "zaman"
+        case .baglanti: return "baglanti"
+        case .kod: return "kod"
+        case .govde: return "govde"
         }
     }
 }
 
+/// Test sırasında eleme nedenlerini sayar (iş parçacığı güvenli).
+final class ProxXIstatistik: @unchecked Sendable {
+    private let kilit = NSLock()
+    private var d: [String: Int] = [:]
+
+    func say(_ k: String) {
+        kilit.lock()
+        d[k, default: 0] += 1
+        kilit.unlock()
+    }
+
+    private func al(_ k: String) -> Int {
+        kilit.lock(); defer { kilit.unlock() }
+        return d[k] ?? 0
+    }
+
+    func ozet() -> String {
+        "tcp kapalı \(al("tcp")) · zaman aşımı \(al("zaman")) · bağlantı hatası \(al("baglanti")) · HTTP kodu \(al("kod")) · bozuk yanıt \(al("govde")) · senin IP'n \(al("benim")) · sızıntı \(al("sizinti"))"
+    }
+}
+
+/// IP öğrenme hedefleri. Hepsi yalnızca IP metni döndürür.
+enum ProxXHedef: CaseIterable {
+    case ipify, iplocate, amazon, icanhazip
+
+    var host: String {
+        switch self {
+        case .ipify: return "api.ipify.org"
+        case .iplocate: return "api.iplocate.io"
+        case .amazon: return "checkip.amazonaws.com"
+        case .icanhazip: return "icanhazip.com"
+        }
+    }
+    var yol: String {
+        switch self {
+        case .iplocate: return "/ip"
+        default: return "/"
+        }
+    }
+    var httpsURL: URL { URL(string: "https://\(host)\(yol)")! }
+}
+
 enum ProxXTest {
-    static let testHttps = URL(string: "https://api.iplocate.io/ip")!
     /// Tam test (HTTPS isteği) için zaman aşımı.
-    static let sureSn: TimeInterval = 4
+    static let sureSn: TimeInterval = 7
     /// Ucuz ön eleme (sadece TCP bağlantısı) için zaman aşımı.
     static let tcpSn: TimeInterval = 3
 
-    /// Tam test: önce ucuz TCP kontrolü, sonra birinci hedef (gerekirse tekrar),
-    /// ikinci hedefle kararlılık ölçümü, HTTP için tünel (CONNECT + TLS) ve başlık sızıntısı kontrolü.
-    static func dene(adres: String, tur: ProxXTur, benimIP: String?, denemeSayisi: Int = 1) async -> ProxXSonuc? {
+    /// Ölçüm hedef sırası. Düz HTTP (ham GET) yönlendirme yapmayan hedeflerle denenir.
+    static func hedefSirasi(_ tur: ProxXTur) -> [ProxXHedef] {
+        if tur == .http { return [.ipify, .amazon, .icanhazip] }
+        return [.ipify, .iplocate, .amazon, .icanhazip]
+    }
+
+    /// Tam test: önce ucuz TCP kontrolü, sonra ilk hedef (hedef kaynaklı hatada sıradaki hedef),
+    /// farklı hedefle kararlılık ölçümü, HTTP için tünel (CONNECT + TLS) ve başlık sızıntısı kontrolü.
+    static func dene(adres: String, tur: ProxXTur, benimIP: String?, denemeSayisi: Int = 1, ist: ProxXIstatistik? = nil) async -> ProxXSonuc? {
         let p = adres.split(separator: ":")
         guard p.count == 2, let port = Int(p[1]) else { return nil }
         let host = String(p[0])
+        let sira = hedefSirasi(tur)
 
-        var ilk: (ip: String, ms: Int)? = nil
+        var ilk: (ip: String, ms: Int, hedef: ProxXHedef)? = nil
         for _ in 0..<max(1, denemeSayisi) {
             if Task.isCancelled { return nil }
             // Ölü proxy'lerin çoğu burada ucuza elenir (pahalı HTTPS isteği yapılmaz)
-            if !(await tcpAcik(host: host, port: port)) { continue }
-            if Task.isCancelled { return nil }
-            if let r = await olc(host: host, port: port, tur: tur, hedef: .birinci, tunel: false) {
-                ilk = r
-                break
+            if !(await tcpAcik(host: host, port: port)) {
+                ist?.say("tcp")
+                continue
             }
+            for h in sira {
+                if Task.isCancelled { return nil }
+                let r = await olc(host: host, port: port, tur: tur, hedef: h, tunel: false)
+                if let ok = r.sonuc {
+                    ilk = (ok.ip, ok.ms, h)
+                    break
+                }
+                ist?.say(r.neden.anahtar)
+                // Zaman aşımı veya bağlantı hatası proxy'nin sorunudur, başka hedef denemeye değmez
+                if r.neden == .zaman || r.neden == .baglanti { break }
+            }
+            if ilk != nil { break }
         }
         guard let a = ilk else { return nil }
-        if let b = benimIP, b == a.ip { return nil }   // IP'yi gizlemiyor
+        if let b = benimIP, b == a.ip {   // IP'yi gizlemiyor veya proxy uygulanmadı
+            ist?.say("benim")
+            return nil
+        }
         if Task.isCancelled { return nil }
 
-        let b2 = await olc(host: host, port: port, tur: tur, hedef: .ikinci, tunel: false)
+        let h2 = sira.first(where: { $0 != a.hedef }) ?? a.hedef
+        let b2 = await olc(host: host, port: port, tur: tur, hedef: h2, tunel: false).sonuc
 
         var tunel = true
         var anonim = "elit"   // SOCKS5/HTTPS tüneli şifreli, proxy başlık ekleyemez
         if tur == .http {
-            let t = await olc(host: host, port: port, tur: .http, hedef: .birinci, tunel: true)
+            let t = await olc(host: host, port: port, tur: .http, hedef: a.hedef, tunel: true).sonuc
             tunel = (t != nil)
-            if let g = await httpHamGovde(host: host, port: port, hedefHost: "httpbin.org", yol: "/headers") {
-                guard let sonuc = anonimlikBul(g, benimIP: benimIP) else { return nil }   // gerçek IP'yi sızdırıyor
+            if let g = await httpHamGovde(host: host, port: port, hedefHost: "httpbin.org", yol: "/headers").govde {
+                guard let sonuc = anonimlikBul(g, benimIP: benimIP) else {   // gerçek IP'yi sızdırıyor
+                    ist?.say("sizinti")
+                    return nil
+                }
                 anonim = sonuc
             } else {
                 anonim = "bilinmiyor"
@@ -344,7 +402,10 @@ enum ProxXTest {
         var ms = a.ms
         var kar = 30   // ikinci ölçüm başarısız
         if let b = b2 {
-            if let bi = benimIP, bi == b.ip { return nil }
+            if let bi = benimIP, bi == b.ip {
+                ist?.say("sizinti")
+                return nil
+            }
             ms = (a.ms + b.ms) / 2
             kar = max(10, 100 - abs(a.ms - b.ms) / 15)
             if b.ip != a.ip { kar = min(kar, 55) }   // çıkış IP'si değişiyor (döner proxy)
@@ -354,6 +415,7 @@ enum ProxXTest {
     }
 
     /// Ucuz ön eleme: proxy'nin portuna TCP bağlantısı kurulabiliyor mu?
+    /// .waiting yalnızca POSIX hatasında (reddedildi, ulaşılamıyor) ölü sayılır, diğer durumlarda süre dolana kadar beklenir.
     static func tcpAcik(host: String, port: Int) async -> Bool {
         if Task.isCancelled { return false }
         guard port > 0, port < 65536, let p = NWEndpoint.Port(rawValue: UInt16(port)) else { return false }
@@ -372,7 +434,9 @@ enum ProxXTest {
                     switch durum {
                     case .ready:
                         bitir(true)
-                    case .waiting, .failed, .cancelled:
+                    case .waiting(let hata):
+                        if case .posix(_) = hata { bitir(false) }
+                    case .failed, .cancelled:
                         bitir(false)
                     default:
                         break
@@ -386,28 +450,34 @@ enum ProxXTest {
         }
     }
 
-    /// Tek ölçüm: (çıkış IP, ms). tunel true ise HTTP proxy'de bile HTTPS CONNECT tüneli denenir.
-    static func olc(host: String, port: Int, tur: ProxXTur, hedef: ProxXHedef, tunel: Bool) async -> (ip: String, ms: Int)? {
+    /// Tek ölçüm: (çıkış IP, ms) ya da başarısızlık nedeni. tunel true ise HTTP proxy'de bile HTTPS CONNECT tüneli denenir.
+    static func olc(host: String, port: Int, tur: ProxXTur, hedef: ProxXHedef, tunel: Bool) async -> (sonuc: (ip: String, ms: Int)?, neden: ProxXNeden) {
         let bas = Date()
         let ip: String?
+        var neden: ProxXNeden = .ok
         if tur == .http && !tunel {
             let g = await httpHamGovde(host: host, port: port, hedefHost: hedef.host, yol: hedef.yol)
-            ip = g.flatMap { ipBul($0) }
+            neden = g.neden
+            ip = g.govde.flatMap { ipBul($0) }
+            if ip == nil && g.govde != nil { neden = .govde }
         } else {
-            ip = await urlSessionIle(host: host, port: port, tur: (tur == .socks5 ? .socks5 : .https), hedef: hedef)
+            let r = await urlSessionIle(host: host, port: port, tur: (tur == .socks5 ? .socks5 : .https), hedef: hedef)
+            ip = r.ip
+            neden = r.neden
         }
-        guard let cikis = ip else { return nil }
-        return (cikis, Int(Date().timeIntervalSince(bas) * 1000))
+        guard let cikis = ip else { return (nil, neden == .ok ? .govde : neden) }
+        return ((cikis, Int(Date().timeIntervalSince(bas) * 1000)), .ok)
     }
 
     // SOCKS5 ve HTTPS (CONNECT tüneli): gerçek HTTPS isteği proxy üzerinden gider, sertifika doğrulanır
-    static func urlSessionIle(host: String, port: Int, tur: ProxXTur, hedef: ProxXHedef) async -> String? {
+    static func urlSessionIle(host: String, port: Int, tur: ProxXTur, hedef: ProxXHedef) async -> (ip: String?, neden: ProxXNeden) {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = sureSn
-        cfg.timeoutIntervalForResource = sureSn
+        cfg.timeoutIntervalForResource = sureSn + 2
         cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         cfg.waitsForConnectivity = false
         cfg.urlCache = nil
+        cfg.httpMaximumConnectionsPerHost = 1
         if tur == .socks5 {
             cfg.connectionProxyDictionary = [
                 "SOCKSEnable": 1,
@@ -416,6 +486,9 @@ enum ProxXTest {
             ]
         } else {
             cfg.connectionProxyDictionary = [
+                "HTTPEnable": 1,
+                "HTTPProxy": host,
+                "HTTPPort": port,
                 "HTTPSEnable": 1,
                 "HTTPSProxy": host,
                 "HTTPSPort": port
@@ -427,28 +500,32 @@ enum ProxXTest {
         istek.setValue("curl/8.4.0", forHTTPHeaderField: "User-Agent")
         do {
             let (veri, yanit) = try await oturum.data(for: istek)
-            guard let h = yanit as? HTTPURLResponse, h.statusCode == 200 else { return nil }
-            return ipBul(String(decoding: veri.prefix(400), as: UTF8.self))
+            guard let h = yanit as? HTTPURLResponse else { return (nil, .baglanti) }
+            if h.statusCode != 200 { return (nil, .kod) }
+            guard let ip = ipBul(String(decoding: veri.prefix(400), as: UTF8.self)) else { return (nil, .govde) }
+            return (ip, .ok)
+        } catch let e as URLError {
+            return (nil, e.code == .timedOut ? .zaman : .baglanti)
         } catch {
-            return nil
+            return (nil, .baglanti)
         }
     }
 
-    // HTTP proxy: ham TCP ile düz HTTP isteği (ATS'e takılmaz). Gövdeyi döndürür.
+    // HTTP proxy: ham TCP ile düz HTTP isteği (ATS'e takılmaz). Gövdeyi ve başarısızlık nedenini döndürür.
     // Görev iptal edilince bağlantı hemen kapanır.
-    static func httpHamGovde(host: String, port: Int, hedefHost: String, yol: String) async -> String? {
-        if Task.isCancelled { return nil }
-        guard port > 0, port < 65536, let p = NWEndpoint.Port(rawValue: UInt16(port)) else { return nil }
+    static func httpHamGovde(host: String, port: Int, hedefHost: String, yol: String) async -> (govde: String?, neden: ProxXNeden) {
+        if Task.isCancelled { return (nil, .baglanti) }
+        guard port > 0, port < 65536, let p = NWEndpoint.Port(rawValue: UInt16(port)) else { return (nil, .baglanti) }
         let baglanti = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
         let kuyruk = DispatchQueue(label: "proxx.ham")
         let tek = ProxXTek()
         let kutu = ProxXKutu()
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (devam: CheckedContinuation<String?, Never>) in
-                let bitir: (String?) -> Void = { sonuc in
+            await withCheckedContinuation { (devam: CheckedContinuation<(govde: String?, neden: ProxXNeden), Never>) in
+                let bitir: (String?, ProxXNeden) -> Void = { sonuc, neden in
                     if tek.ilk() {
                         baglanti.cancel()
-                        devam.resume(returning: sonuc)
+                        devam.resume(returning: (sonuc, neden))
                     }
                 }
                 func oku() {
@@ -456,9 +533,16 @@ enum ProxXTest {
                         if let v = veri { kutu.veri.append(v) }
                         let son = kapali || hata != nil
                         let r = ProxXTest.degerlendir(kutu.veri, kapali: son)
-                        if r.bitti { bitir(r.govde); return }
-                        if kutu.veri.count > 8192 { bitir(nil); return }
-                        if son { bitir(nil); return }
+                        if r.bitti {
+                            if let g = r.govde {
+                                bitir(g, .ok)
+                            } else {
+                                bitir(nil, kutu.veri.isEmpty ? .baglanti : .kod)
+                            }
+                            return
+                        }
+                        if kutu.veri.count > 8192 { bitir(nil, .govde); return }
+                        if son { bitir(nil, .baglanti); return }
                         oku()
                     }
                 }
@@ -467,17 +551,19 @@ enum ProxXTest {
                     case .ready:
                         let istek = "GET http://\(hedefHost)\(yol) HTTP/1.0\r\nHost: \(hedefHost)\r\nUser-Agent: curl/8.4.0\r\nAccept: */*\r\nConnection: close\r\n\r\n"
                         baglanti.send(content: istek.data(using: .utf8), completion: .contentProcessed { hata in
-                            if hata != nil { bitir(nil); return }
+                            if hata != nil { bitir(nil, .baglanti); return }
                             oku()
                         })
-                    case .waiting, .failed, .cancelled:
-                        bitir(nil)
+                    case .waiting(let hata):
+                        if case .posix(_) = hata { bitir(nil, .baglanti) }
+                    case .failed, .cancelled:
+                        bitir(nil, .baglanti)
                     default:
                         break
                     }
                 }
                 baglanti.start(queue: kuyruk)
-                kuyruk.asyncAfter(deadline: .now() + sureSn) { bitir(nil) }
+                kuyruk.asyncAfter(deadline: .now() + sureSn) { bitir(nil, .zaman) }
             }
         } onCancel: {
             baglanti.cancel()
@@ -541,7 +627,8 @@ final class ProxXKaynakDeposu {
 
     init(tur: ProxXTur) {
         let kok = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        dosya = kok.appendingPathComponent("ProxX_kaynak_\(tur.rawValue).json")
+        // v2: eski (hatalı test yüzünden bozulmuş) kaynak geçmişi devre dışı
+        dosya = kok.appendingPathComponent("ProxX_kaynak2_\(tur.rawValue).json")
         if let d = try? Data(contentsOf: dosya), let x = try? JSONDecoder().decode(Dosya.self, from: d) {
             kayitlar = x.kayitlar
             calistirma = x.calistirma
@@ -810,8 +897,8 @@ final class ProxXSekme: ObservableObject, Identifiable {
     private static let kaynakEsZamanli = 12
     /// Testten önce sıralanıp test edilecek en fazla aday sayısı.
     private static let adayUstSiniri = 20000
-    /// Aynı anda test edilen aday sayısı (iPhone soket sınırının ~256 altında kalsın).
-    private static let testEsZamanli = 150
+    /// Aynı anda test edilen aday sayısı (iPhone soket sınırının altında kalsın).
+    private static let testEsZamanli = 100
 
     private struct Kayit: Codable {
         let tarih: Date
@@ -1049,6 +1136,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
         durumMesaji = "Test ediliyor…"
         arkaPlanDurduruldu = false
         let benimIP = await benimIPBul()
+        let ist = ProxXIstatistik()
         var bulunan: [ProxXSonuc] = []
         var oluler: [String] = []
         var kaynakDenenen: [Int: Int] = [:]
@@ -1070,7 +1158,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
             var aktif = 0
             while i < adaylar.count && aktif < esZamanli {
                 let a = adaylar[i]
-                g.addTask { (a, await ProxXTest.dene(adres: a, tur: tur, benimIP: benimIP, denemeSayisi: deneme)) }
+                g.addTask { (a, await ProxXTest.dene(adres: a, tur: tur, benimIP: benimIP, denemeSayisi: deneme, ist: ist)) }
                 i += 1
                 aktif += 1
             }
@@ -1101,7 +1189,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
                         let s2 = bulunan.sorted { $0.gecikmeMs < $1.gecikmeMs }
                         sonuclar = sinirsiz ? s2 : Array(s2.prefix(hedef))
                     }
-                    durumMesaji = "Test ediliyor… \(bulunan.count) çalışan bulundu (\(say)/\(adaylar.count))"
+                    durumMesaji = "Test ediliyor… \(bulunan.count) çalışan bulundu (\(say)/\(adaylar.count))\nElenme: " + ist.ozet()
                 }
 
                 if Task.isCancelled {
@@ -1120,7 +1208,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
                 }
                 if i < adaylar.count {
                     let a = adaylar[i]
-                    g.addTask { (a, await ProxXTest.dene(adres: a, tur: tur, benimIP: benimIP, denemeSayisi: deneme)) }
+                    g.addTask { (a, await ProxXTest.dene(adres: a, tur: tur, benimIP: benimIP, denemeSayisi: deneme, ist: ist)) }
                     i += 1
                     aktif += 1
                 }
@@ -1178,6 +1266,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
         } else {
             durumMesaji = "\(hedef) istedin, \(sirali.count) bulundu (\(denenen)/\(adaylar.count) denendi). Ücretsiz listeler bu kadarını verdi.\(ipNotu)"
         }
+        durumMesaji += "\nElenme: " + ist.ozet()
         sonGuncelleme = Date()
         kaydet()
         calisiyor = false
@@ -1304,7 +1393,7 @@ final class ProxXSekme: ObservableObject, Identifiable {
 
     private func benimIPBul() async -> String? {
         if let o = benimIPOnbellek, Date().timeIntervalSince(o.tarih) < 120 { return o.ip }
-        for hedef in [ProxXHedef.birinci, ProxXHedef.ikinci] {
+        for hedef in ProxXHedef.allCases {
             do {
                 let (v, _) = try await oturum.data(from: hedef.httpsURL)
                 if let ip = ProxXTest.ipBul(String(decoding: v.prefix(400), as: UTF8.self)) {
