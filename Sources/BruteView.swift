@@ -22,6 +22,7 @@ struct BruteView: View {
     @State private var disaAktarPaylas = false
     @State private var disaAktarilanURL: URL? = nil
 
+    // Form alanları
     @State private var formKullaniciAlani = "username"
     @State private var formSifreAlani = "password"
     @State private var formHataIfadesi = ""
@@ -29,38 +30,39 @@ struct BruteView: View {
     @State private var formEkAlanlarMetin = ""
     @State private var formCSRFAcik = false
     @State private var formCSRFIpucu = "csrf"
+    @State private var formCaptchaIfadesi = ""
+    @State private var formKilitIfadesi = ""
+    @State private var formIkiFaktorIfadesi = ""
+    @State private var formYogunlukIfadesi = ""
+    @State private var formYonlendirmeBasarili = false
+    @State private var formBasariCerezi = ""
 
     @State private var akilliSiralamaAcik = true
-    @State private var akilliMutasyonAcik = false   // YENİ
+    @State private var akilliMutasyonAcik = false
     @State private var coArkaPlanDurum: String? = nil
     @State private var durdurTumHedefler = false
     @State private var logFiltre: BruteSonucTuru? = nil
     @State private var gecmisGoster = false
     @State private var sonOturumYukleDugmesiGoster = false
 
-    // YENİ — GÜVENLİK SERTLEŞTİRMESİ: denetim günlüğü paneli ve tam
-    // veri silme onay penceresi için durum değişkenleri.
     @State private var denetimGunluguGoster = false
     @State private var tamSifirlaOnayiGoster = false
     @State private var tamSifirlandiMesajiGoster = false
 
-    // YENİ: banner (sürüm) tespiti
     @State private var bannerSonucu: BruteBanner? = nil
     @State private var bannerYukleniyor = false
 
+    // Çoklu hedefte tüm bulunanları biriktir
+    @State private var tumBulunanlar: [String] = []
+
     private var accent: Color { Color(hex: accentHex) }
 
-    // GÜVENLİK SERTLEŞTİRMESİ: Ayrıştırılan hedef listesi artık
-    // BruteDogrulama.guvenliTemizle(...) ile geçiriliyor — bu, yapıştırılan
-    // metindeki görünmez kontrol karakterlerini temizler ve hedef sayısını
-    // 200 ile sınırlar (cihazı yoracak kadar büyük bir listeyle uygulamanın
-    // kilitlenmesini önler). Eskiden bu adım hiç yapılmıyordu.
-    private var hedefler: [String] {
-        BruteDogrulama.guvenliTemizle(BruteDogrulama.hedefListesiAyristir(hedefMetin)).temiz
-    }
-    private var hedeflerKirpildiMi: Bool {
-        BruteDogrulama.guvenliTemizle(BruteDogrulama.hedefListesiAyristir(hedefMetin)).kirpildiMi
-    }
+    // Hedef listesi: hedefMetin değiştiğinde yeniden hesaplanacak şekilde cache'liyoruz
+    @State private var hedeflerCache: ([String], Bool) = ([], false)
+
+    private var hedefler: [String] { hedeflerCache.0 }
+    private var hedeflerKirpildiMi: Bool { hedeflerCache.1 }
+
     private var kullanicilar: [String] {
         kullaniciMetin.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
@@ -71,21 +73,17 @@ struct BruteView: View {
         proxyMetin.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
-    private var hedefUyarisi: String? {
+    private var ilkHedefUyarisi: String? {
         guard let ilk = hedefler.first else { return nil }
         return BruteDogrulama.hedefUyarisi(ilk, protokol: protokol)
     }
 
-    // YENİ: Başlamadan önce tüm ayarları kontrol eder — boş liste, geçersiz
-    // port, mükerrer hedef, bozuk proxy formatı gibi hataları önceden yakalar.
     private var onKontrolSonuclari: [BruteOnKontrolSonucu] {
         BruteAyarDogrulayici.kontrolEt(
             hedefler: hedefler, protokol: protokol, portMetni: portMetin,
             kullanicilar: kullanicilar, sifreler: sifreler,
-            proxyListesi: proxyListesi, proxyKullan: proxyKullan
-        )
+            proxyListesi: proxyListesi, proxyKullan: proxyKullan)
     }
-
     private var onKontrolHatalari: [String] {
         onKontrolSonuclari.compactMap { if case .hata(let m) = $0 { return m }; return nil }
     }
@@ -95,13 +93,21 @@ struct BruteView: View {
 
     private var mevcutFormAyarlari: BruteFormAyarlar {
         var a = BruteFormAyarlar()
-        a.kullaniciAlani = formKullaniciAlani.isEmpty ? "username" : formKullaniciAlani
-        a.sifreAlani = formSifreAlani.isEmpty ? "password" : formSifreAlani
-        a.hataIfadesi = formHataIfadesi
-        a.basariIfadesi = formBasariIfadesi
+        let ku = formKullaniciAlani.trimmingCharacters(in: .whitespaces)
+        let sf = formSifreAlani.trimmingCharacters(in: .whitespaces)
+        a.kullaniciAlani = ku.isEmpty ? "username" : ku
+        a.sifreAlani = sf.isEmpty ? "password" : sf
+        a.hataIfadesi = formHataIfadesi.trimmingCharacters(in: .whitespaces)
+        a.basariIfadesi = formBasariIfadesi.trimmingCharacters(in: .whitespaces)
         a.ekAlanlar = BruteDosyaOkuyucu.anahtarDegerSozlugu(formEkAlanlarMetin)
         a.otomatikCSRF = formCSRFAcik
-        a.csrfIpucu = formCSRFIpucu.isEmpty ? "csrf" : formCSRFIpucu
+        a.csrfIpucu = formCSRFIpucu.trimmingCharacters(in: .whitespaces).isEmpty ? "csrf" : formCSRFIpucu.trimmingCharacters(in: .whitespaces)
+        a.captchaIfadesi = formCaptchaIfadesi.trimmingCharacters(in: .whitespaces)
+        a.kilitIfadesi = formKilitIfadesi.trimmingCharacters(in: .whitespaces)
+        a.ikiFaktorIfadesi = formIkiFaktorIfadesi.trimmingCharacters(in: .whitespaces)
+        a.yogunlukIfadesi = formYogunlukIfadesi.trimmingCharacters(in: .whitespaces)
+        a.yonlendirmeBasarili = formYonlendirmeBasarili
+        a.basariCereziAdi = formBasariCerezi.trimmingCharacters(in: .whitespaces)
         return a
     }
 
@@ -111,18 +117,22 @@ struct BruteView: View {
         && !kullanicilar.isEmpty
         && !sifreler.isEmpty
         && !motor.calisiyor
-        && onKontrolHatalari.isEmpty   // YENİ: engelleyici hata varsa başlatma
+        && onKontrolHatalari.isEmpty
     }
 
     private var hedefAlaniBasligi: String {
         (protokol == .httpBasic || protokol == .httpForm)
-        ? "Hedef(ler) — bir satıra bir URL (örn. http://10.10.10.10/login), çoklu hedef desteklenir"
-        : "Hedef(ler) — bir satıra bir IP, çoklu hedef desteklenir"
+        ? "Hedef(ler) — bir satıra bir URL (örn. http://10.10.10.10/login), çoklu desteklenir"
+        : "Hedef(ler) — bir satıra bir IP, çoklu desteklenir"
     }
 
     private var filtrelenmisLoglar: [BruteLogSatiri] {
         guard let f = logFiltre else { return motor.loglar }
         return motor.loglar.filter { $0.tur == f }
+    }
+
+    private var gosterilecektBulunanlar: [String] {
+        tumBulunanlar.isEmpty ? motor.bulunanlar : tumBulunanlar
     }
 
     var body: some View {
@@ -132,7 +142,7 @@ struct BruteView: View {
                     ForEach(BruteProtokol.allCases) { p in Text(p.rawValue).tag(p) }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: protokol) { yeni in
+                .onChange(of: protokol) { _, yeni in
                     portMetin = "\(yeni.varsayilanPort)"
                     bannerSonucu = nil
                 }
@@ -145,9 +155,11 @@ struct BruteView: View {
                 TextEditor(text: $hedefMetin)
                     .frame(height: 50)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .disabled(motor.calisiyor)
+                    .onChange(of: hedefMetin) { _, _ in hesaplaHedefler() }
+
                 HStack(spacing: 8) {
                     Text("Port").font(.caption2).foregroundColor(.gray)
                     TextField("Port", text: $portMetin)
@@ -159,27 +171,28 @@ struct BruteView: View {
                         Text("\(hedefler.count) hedef sırayla taranacak").font(.caption2).foregroundColor(.gray)
                     }
                     Spacer()
-                    // YENİ: pasif banner (sürüm) tespiti
                     Button {
                         guard let ilk = hedefler.first, let port = Int(portMetin) else { return }
+                        let yakalananProtokol = protokol
                         bannerYukleniyor = true
                         bannerSonucu = nil
                         Task {
-                            bannerSonucu = await BruteBannerAlici.al(hedefIP: ilk, port: port, protokol: protokol)
+                            let r = await BruteBannerAlici.al(hedefIP: ilk, port: port, protokol: yakalananProtokol)
+                            // protokol bu arada değişmediyse uygula
+                            if self.protokol == yakalananProtokol {
+                                bannerSonucu = r
+                            }
                             bannerYukleniyor = false
                         }
                     } label: {
-                        if bannerYukleniyor {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Label("Banner al", systemImage: "info.circle").font(.caption2)
-                        }
+                        if bannerYukleniyor { ProgressView().controlSize(.mini) }
+                        else { Label("Banner al", systemImage: "info.circle").font(.caption2) }
                     }
                     .buttonStyle(.bordered)
                     .disabled(motor.calisiyor || hedefler.isEmpty || !BruteDogrulama.gecerliPort(portMetin))
                 }
-                if let banner = bannerSonucu {
-                    Text("Banner: \(banner.banner)")
+                if let b = bannerSonucu {
+                    Text("Banner: \(b.banner)")
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundColor(.blue)
                         .padding(6)
@@ -187,16 +200,14 @@ struct BruteView: View {
                         .background(Color.blue.opacity(0.08))
                         .cornerRadius(6)
                 }
-                if let uyari = hedefUyarisi {
-                    Text(uyari).font(.caption2).foregroundColor(.orange)
+                if let u = ilkHedefUyarisi {
+                    Text("İlk hedef: \(u)").font(.caption2).foregroundColor(.orange)
                 }
                 if !BruteDogrulama.gecerliPort(portMetin) {
-                    Text("Port 1-65535 arası bir sayı olmalı").font(.caption2).foregroundColor(.red)
+                    Text("Port 1-65535 arası olmalı").font(.caption2).foregroundColor(.red)
                 }
 
-                if protokol == .httpForm {
-                    formAyarPaneli.disabled(motor.calisiyor)
-                }
+                if protokol == .httpForm { formAyarPaneli.disabled(motor.calisiyor) }
 
                 HStack {
                     alanBasligi("Kullanıcı adları (bir satıra bir tane)")
@@ -209,6 +220,8 @@ struct BruteView: View {
                 TextEditor(text: $kullaniciMetin)
                     .frame(height: 70)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .fileImporter(isPresented: $kullaniciDosyaSecici, allowedContentTypes: [.text, .plainText]) { sonuc in
                         if case .success(let url) = sonuc {
                             kullaniciMetin = BruteDosyaOkuyucu.satirlariOku(url: url).joined(separator: "\n")
@@ -227,15 +240,17 @@ struct BruteView: View {
                 TextEditor(text: $sifreMetin)
                     .frame(height: 90)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .fileImporter(isPresented: $sifreDosyaSecici, allowedContentTypes: [.text, .plainText]) { sonuc in
                         if case .success(let url) = sonuc {
-                            let satirlar = BruteDosyaOkuyucu.satirlariOku(url: url)
-                            if BruteDosyaOkuyucu.birlesikListeMi(satirlar) {
-                                let ciftler = BruteDosyaOkuyucu.eslesmisCiftleriAyristir(satirlar)
-                                kullaniciMetin = Array(Set(ciftler.map { $0.0 })).joined(separator: "\n")
-                                sifreMetin = Array(Set(ciftler.map { $0.1 })).joined(separator: "\n")
+                            let s = BruteDosyaOkuyucu.satirlariOku(url: url)
+                            if BruteDosyaOkuyucu.birlesikListeMi(s) {
+                                let c = BruteDosyaOkuyucu.eslesmisCiftleriAyristir(s)
+                                kullaniciMetin = Array(Set(c.map { $0.0 })).joined(separator: "\n")
+                                sifreMetin = Array(Set(c.map { $0.1 })).joined(separator: "\n")
                             } else {
-                                sifreMetin = satirlar.joined(separator: "\n")
+                                sifreMetin = s.joined(separator: "\n")
                             }
                         }
                     }
@@ -243,24 +258,25 @@ struct BruteView: View {
 
                 Toggle("Akıllı sıralama (zayıf kombinasyonları önce dene)", isOn: $akilliSiralamaAcik)
                     .disabled(motor.calisiyor)
-                // YENİ: akıllı mutasyon anahtarı
-                Toggle("Akıllı şifre mutasyonu (büyük/küçük harf, yıl eki, leet-speak varyasyonları üret)", isOn: $akilliMutasyonAcik)
+                Toggle("Akıllı şifre mutasyonu (harf, yıl, leet varyasyonları üret)", isOn: $akilliMutasyonAcik)
                     .disabled(motor.calisiyor)
                 if akilliMutasyonAcik && !sifreler.isEmpty {
                     Text("~\(min(sifreler.count * 15, 3000)) kombinasyona kadar üretilecek")
                         .font(.caption2).foregroundColor(.gray)
                 }
 
-                Toggle("SOCKS5 proxy kullan (sadece FTP)", isOn: $proxyKullan)
-                    .disabled(motor.calisiyor || protokol == .ssh)
-                if protokol == .ssh && proxyKullan {
-                    Text("SSH'ta proxy desteklenmiyor, bu ayar yok sayılacak").font(.caption2).foregroundColor(.orange)
+                Toggle("Proxy kullan (FTP/MySQL: SOCKS5 · HTTP/HTTPS: HTTP proxy)", isOn: $proxyKullan)
+                    .disabled(motor.calisiyor || !protokol.proxyDestekli)
+                if !protokol.proxyDestekli && proxyKullan {
+                    Text("\(protokol.rawValue) için proxy desteklenmiyor, yok sayılacak").font(.caption2).foregroundColor(.orange)
                 }
                 if proxyKullan {
                     alanBasligi("Proxy listesi (ip:port, bir satıra bir tane)")
                     TextEditor(text: $proxyMetin)
                         .frame(height: 70)
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         .disabled(motor.calisiyor)
                 }
 
@@ -275,14 +291,11 @@ struct BruteView: View {
                 }
                 .disabled(motor.calisiyor)
 
-                // YENİ: başlamadan önce hata/uyarı özeti
                 onKontrolPaneli
-
                 izleyiciBanneri
 
                 HStack {
                     if motor.calisiyor {
-                        // YENİ: Duraklat / Devam Et
                         if motor.duraklatildi {
                             Button("Devam Et") { motor.devamEt() }
                                 .buttonStyle(.borderedProminent).tint(.green)
@@ -295,13 +308,11 @@ struct BruteView: View {
                             motor.durdur()
                             izleyici.izlemeyiDurdur()
                         }
-                            .buttonStyle(.borderedProminent).tint(.red)
+                        .buttonStyle(.borderedProminent).tint(.red)
                     } else {
-                        Button("Başlat") {
-                            baslatTikla(kullanicilar: kullanicilar, sifreler: sifreler)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!baslatilabilir)
+                        Button("Başlat") { baslatTikla(kullanicilar: kullanicilar, sifreler: sifreler) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!baslatilabilir)
 
                         if motor.denenen > 0 && motor.denenen < motor.toplam && hedefler.count == 1 {
                             Button("Kaldığı yerden devam et") {
@@ -322,18 +333,19 @@ struct BruteView: View {
                             .font(.caption2).foregroundColor(.gray)
                         Spacer()
                         if izleyici.saniyedeDeneme > 0 {
-                            Text(String(format: "%.1f istek/sn · kalan: %@", izleyici.saniyedeDeneme, izleyici.kalanSureTahmini(denenen: motor.denenen, toplam: motor.toplam)))
+                            Text(String(format: "%.1f istek/sn · kalan: %@",
+                                        izleyici.saniyedeDeneme,
+                                        izleyici.kalanSureTahmini(denenen: motor.denenen, toplam: motor.toplam)))
                                 .font(.caption2).foregroundColor(.gray)
                         }
                     }
-                    // YENİ: şüpheli kilitli/hatalı kullanıcı uyarısı
-                    supheliKullanicilarPaneli
+                    if !motor.calisiyor { supheliKullanicilarPaneli }
                 }
 
-                if !motor.bulunanlar.isEmpty {
-                    ATCard(title: "Bulunan hesaplar", accent: .green) {
+                if !gosterilecektBulunanlar.isEmpty {
+                    ATCard(title: "Bulunan hesaplar (\(gosterilecektBulunanlar.count))", accent: .green) {
                         VStack(alignment: .leading, spacing: 6) {
-                            ForEach(motor.bulunanlar, id: \.self) { b in
+                            ForEach(gosterilecektBulunanlar, id: \.self) { b in
                                 ATRow(key: "", value: b)
                             }
                             disaAktarmaButonlari
@@ -350,8 +362,7 @@ struct BruteView: View {
                         Text("Başarılı").tag(BruteSonucTuru?.some(.basarili))
                         Text("Hatalı").tag(BruteSonucTuru?.some(.hatali))
                         Text("Hata").tag(BruteSonucTuru?.some(.hata))
-                    }
-                    .pickerStyle(.segmented)
+                    }.pickerStyle(.segmented)
 
                     ATCard(title: "Canlı log", accent: accent) {
                         LazyVStack(alignment: .leading, spacing: 3) {
@@ -366,17 +377,31 @@ struct BruteView: View {
             }
             .padding(10)
         }
-        .onAppear { sonOturumYukleDugmesiGoster = BruteOturum.yukle() != nil }
+        .onAppear {
+            sonOturumYukleDugmesiGoster = BruteOturum.yukle() != nil
+            hesaplaHedefler()
+        }
+        .onDisappear {
+            izleyici.izlemeyiDurdur()
+        }
+    }
+
+    private func hesaplaHedefler() {
+        let (temiz, kirpildi) = BruteDogrulama.guvenliTemizle(BruteDogrulama.hedefListesiAyristir(hedefMetin))
+        if temiz != hedeflerCache.0 || kirpildi != hedeflerCache.1 {
+            hedeflerCache = (temiz, kirpildi)
+        }
     }
 
     private func baslatTikla(kullanicilar: [String], sifreler: [String]) {
+        guard !motor.calisiyor else { return }
         let hedefListesi = hedefler
         guard !hedefListesi.isEmpty else { return }
-        // YENİ: başlamadan önce son bir kez engelleyici hata kontrolü
         guard !BruteAyarDogrulayici.engelleyiciHataVarMi(onKontrolSonuclari) else { return }
 
         let formAyarlari = protokol == .httpForm ? mevcutFormAyarlari : nil
         durdurTumHedefler = false
+        tumBulunanlar = []
         Task {
             for (index, hedef) in hedefListesi.enumerated() {
                 if durdurTumHedefler { break }
@@ -389,14 +414,18 @@ struct BruteView: View {
                     proxyListesi: proxyListesi, proxyKullan: proxyKullan,
                     hiz: hiz, ilkBasarilidaDur: ilkBasarilidaDur,
                     formAyarlar: formAyarlari, akilliSiralama: akilliSiralamaAcik,
-                    akilliMutasyon: akilliMutasyonAcik   // YENİ
-                )
+                    akilliMutasyon: akilliMutasyonAcik)
                 izleyici.izlemeyiDurdur()
+                // Bulunanları birik (tekrarsız)
+                for b in motor.bulunanlar where !tumBulunanlar.contains(b) {
+                    tumBulunanlar.append(b)
+                }
                 BruteGecmis.kaydet(BruteGecmisKaydi(
                     hedef: hedef, protokolHam: protokol.rawValue, tarih: Stamp.now(),
-                    bulunanlar: motor.bulunanlar, denenen: motor.denenen, toplam: motor.toplam
-                ))
+                    bulunanlar: motor.bulunanlar, denenen: motor.denenen, toplam: motor.toplam))
             }
+            // güvenlik: kuyruk bittiğinde izleyici kesinlikle durdurulsun
+            izleyici.izlemeyiDurdur()
             coArkaPlanDurum = nil
         }
     }
@@ -404,7 +433,6 @@ struct BruteView: View {
     private func alanBasligi(_ s: String) -> some View {
         Text(s).font(.caption2).foregroundColor(.gray)
     }
-
     private func renk(_ t: BruteSonucTuru) -> Color {
         switch t {
         case .basarili: return .green
@@ -418,21 +446,18 @@ struct BruteView: View {
             alanBasligi("Hızlı Başlat")
             HStack(spacing: 8) {
                 Button {
-                    kullaniciMetin = BruteWordlist.yaygınKullanicilar.joined(separator: "\n")
-                    sifreMetin = BruteWordlist.yaygınSifreler.joined(separator: "\n")
+                    kullaniciMetin = BruteWordlist.yayginKullanicilar.joined(separator: "\n")
+                    sifreMetin = BruteWordlist.yayginSifreler.joined(separator: "\n")
                 } label: {
                     Label("Mini wordlist doldur", systemImage: "list.bullet.rectangle").font(.caption)
-                }
-                .buttonStyle(.bordered)
-
+                }.buttonStyle(.bordered)
                 Button {
-                    let ciftler = BruteWordlist.protokoleOzelCiftler(protokol)
-                    kullaniciMetin = ciftler.map { $0.0 }.joined(separator: "\n")
-                    sifreMetin = ciftler.map { $0.1 }.joined(separator: "\n")
+                    let c = BruteWordlist.protokoleOzelCiftler(protokol)
+                    kullaniciMetin = c.map { $0.0 }.joined(separator: "\n")
+                    sifreMetin = c.map { $0.1 }.joined(separator: "\n")
                 } label: {
                     Label("Klasik varsayılanlar", systemImage: "bolt.fill").font(.caption)
-                }
-                .buttonStyle(.bordered)
+                }.buttonStyle(.bordered)
             }
         }
     }
@@ -448,10 +473,10 @@ struct BruteView: View {
                 if let p = BruteProtokol.allCases.first(where: { $0.rawValue == s.protokolHam }) {
                     protokol = p
                 }
+                hesaplaHedefler()
             } label: {
                 Label("Son ayarları yükle (\(s.hedefIP))", systemImage: "clock.arrow.circlepath").font(.caption)
-            }
-            .buttonStyle(.bordered)
+            }.buttonStyle(.bordered)
         }
     }
 
@@ -459,26 +484,71 @@ struct BruteView: View {
         VStack(alignment: .leading, spacing: 6) {
             alanBasligi("Form alanı adları")
             HStack(spacing: 8) {
-                TextField("kullanıcı alanı (örn. username)", text: $formKullaniciAlani)
-                    .textFieldStyle(.roundedBorder).autocapitalization(.none)
-                TextField("şifre alanı (örn. password)", text: $formSifreAlani)
-                    .textFieldStyle(.roundedBorder).autocapitalization(.none)
+                TextField("kullanıcı alanı", text: $formKullaniciAlani)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("şifre alanı", text: $formSifreAlani)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
             }
-            alanBasligi("Hata ifadesi (yanıtta geçerse = yanlış) — boşsa başarı ifadesine bakılır")
+
+            alanBasligi("Hata ifadesi (yanıtta geçerse = yanlış)")
             TextField("örn. Invalid username or password", text: $formHataIfadesi)
                 .textFieldStyle(.roundedBorder)
-            alanBasligi("Başarı ifadesi (hata ifadesi boşsa kullanılır)")
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            alanBasligi("Başarı ifadesi (hata ifadesi boşsa)")
             TextField("örn. Welcome", text: $formBasariIfadesi)
                 .textFieldStyle(.roundedBorder)
-            Toggle("CSRF token'ı otomatik yakala (heuristik, garanti değil)", isOn: $formCSRFAcik)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+            Toggle("CSRF token'ı otomatik yakala (heuristik)", isOn: $formCSRFAcik)
             if formCSRFAcik {
                 TextField("Token alan adı ipucu (örn. csrf, _token)", text: $formCSRFIpucu)
-                    .textFieldStyle(.roundedBorder).autocapitalization(.none)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
             }
-            alanBasligi("Ek gizli alanlar (anahtar=değer, bir satıra bir tane — opsiyonel)")
+
+            // GÜÇLENDİRME: Yanıt analiz ifadeleri
+            Group {
+                alanBasligi("CAPTCHA ifadesi (varsa sonuç belirlenemez)")
+                TextField("örn. recaptcha, human verification", text: $formCaptchaIfadesi)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                alanBasligi("Kilit ifadesi (varsa sonuç belirlenemez)")
+                TextField("örn. account locked", text: $formKilitIfadesi)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                alanBasligi("2FA ifadesi (varsa = kimlik kabul edildi)")
+                TextField("örn. verification code", text: $formIkiFaktorIfadesi)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                alanBasligi("Rate-limit ifadesi")
+                TextField("örn. too many requests", text: $formYogunlukIfadesi)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Toggle("3xx yönlendirmesini başarı say", isOn: $formYonlendirmeBasarili)
+                alanBasligi("Başarı çerezi adı (Set-Cookie'de görünürse)")
+                TextField("örn. session_id", text: $formBasariCerezi)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+
+            alanBasligi("Ek gizli alanlar (anahtar=değer, satır başı)")
             TextEditor(text: $formEkAlanlarMetin)
                 .frame(height: 40)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3)))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
         }
         .padding(8)
         .background(Color.gray.opacity(0.08))
@@ -496,30 +566,18 @@ struct BruteView: View {
                     ForEach(kayitlar.prefix(10)) { k in
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(k.hedef) · \(k.protokolHam) · \(k.tarih)").font(.caption2).bold()
-                            Text("\(k.denenen)/\(k.toplam) denendi — \(k.bulunanlar.isEmpty ? "bulunan yok" : k.bulunanlar.joined(separator: ", "))")
+                            Text("\(k.denenen)/\(k.toplam) — \(k.bulunanlar.isEmpty ? "bulunan yok" : k.bulunanlar.joined(separator: ", "))")
                                 .font(.caption2).foregroundColor(k.bulunanlar.isEmpty ? .gray : .green)
-                        }
-                        .padding(.vertical, 2)
+                        }.padding(.vertical, 2)
                     }
                     Button("Geçmişi temizle", role: .destructive) {
                         BruteGecmis.temizle()
-                    }
-                    .font(.caption2)
+                    }.font(.caption2)
                 }
             }
-        }
-        .font(.caption)
+        }.font(.caption)
     }
 
-    // MARK: ════════════════════════════════════════════════════════════
-    // MARK: - GÜVENLİK SERTLEŞTİRMESİ: Gizlilik / Denetim Paneli
-    // MARK: ════════════════════════════════════════════════════════════
-    //
-    // 1) Denetim günlüğü: hangi hedefin ne zaman tarandığını (şifre
-    //    İÇERMEDEN) gösterir — "bu hedefi şu tarihte, izinli olarak test
-    //    ettim" diye geriye dönük kanıt olarak kullanılabilir.
-    // 2) "Tüm verilerimi sil": geçmiş + denetim günlüğü + şifreleme
-    //    anahtarının tamamını geri dönüşü olmayacak şekilde siler.
     @ViewBuilder
     private var guvenlikPaneli: some View {
         DisclosureGroup("Denetim günlüğü (\(BruteDenetimGunlugu.hepsi().count))", isExpanded: $denetimGunluguGoster) {
@@ -530,29 +588,24 @@ struct BruteView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(kayitlar.prefix(15)) { k in
                         Text("[\(k.baslangicZamani) → \(k.bitisZamani ?? "—")] \(k.hedef) (\(k.protokolHam)) — \(k.sonuc)")
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundColor(.gray)
+                            .font(.system(.caption2, design: .monospaced)).foregroundColor(.gray)
                     }
                     Button("Denetim günlüğünü temizle", role: .destructive) {
                         BruteDenetimGunlugu.temizle()
-                    }
-                    .font(.caption2)
+                    }.font(.caption2)
                 }
             }
-        }
-        .font(.caption)
+        }.font(.caption)
 
         Button(role: .destructive) {
             tamSifirlaOnayiGoster = true
         } label: {
-            Label("Tüm verilerimi sil (geçmiş, günlük, şifreleme anahtarı)", systemImage: "trash.fill")
-                .font(.caption2)
+            Label("Tüm verilerimi sil (geçmiş, günlük, anahtar)", systemImage: "trash.fill").font(.caption2)
         }
         .padding(.top, 4)
         .confirmationDialog(
-            "Bu işlem geri alınamaz. Tarama geçmişi, denetim günlüğü ve şifreli depolama anahtarı tamamen silinecek.",
-            isPresented: $tamSifirlaOnayiGoster,
-            titleVisibility: .visible
+            "Bu işlem geri alınamaz. Tarama geçmişi, denetim günlüğü ve şifreleme anahtarı tamamen silinecek.",
+            isPresented: $tamSifirlaOnayiGoster, titleVisibility: .visible
         ) {
             Button("Evet, tamamen sil", role: .destructive) {
                 BruteTamSifirlama.calistir()
@@ -568,60 +621,48 @@ struct BruteView: View {
 
     @ViewBuilder
     private var izleyiciBanneri: some View {
-        if let uyari = izleyici.sonUyari {
+        if let u = izleyici.sonUyari {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: izleyici.engellenmeSeviyesi >= 2 ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
                     .foregroundColor(izleyici.engellenmeSeviyesi >= 2 ? .red : .orange)
-                Text(uyari).font(.caption).foregroundColor(izleyici.engellenmeSeviyesi >= 2 ? .red : .orange)
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background((izleyici.engellenmeSeviyesi >= 2 ? Color.red : Color.orange).opacity(0.12))
-            .cornerRadius(8)
+                Text(u).font(.caption).foregroundColor(izleyici.engellenmeSeviyesi >= 2 ? .red : .orange)
+            }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                .background((izleyici.engellenmeSeviyesi >= 2 ? Color.red : Color.orange).opacity(0.12))
+                .cornerRadius(8)
         }
-        if let uyari = motor.uyari {
-            Text(uyari).font(.caption2).foregroundColor(.orange)
+        if let u = motor.uyari {
+            Text(u).font(.caption2).foregroundColor(.orange)
         }
     }
 
-    // YENİ: başlamadan önce ön kontrol sonuçlarının özeti
     @ViewBuilder
     private var onKontrolPaneli: some View {
         if !onKontrolHatalari.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(onKontrolHatalari, id: \.self) { h in
-                    Text("⛔ \(h)").font(.caption2).foregroundColor(.red)
-                }
+                ForEach(onKontrolHatalari, id: \.self) { h in Text("⛔ \(h)").font(.caption2).foregroundColor(.red) }
             }
         }
         if !onKontrolUyarilari.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(onKontrolUyarilari, id: \.self) { u in
-                    Text("⚠️ \(u)").font(.caption2).foregroundColor(.orange)
-                }
+                ForEach(onKontrolUyarilari, id: \.self) { u in Text("⚠️ \(u)").font(.caption2).foregroundColor(.orange) }
             }
         }
-        // GÜVENLİK SERTLEŞTİRMESİ: hedef listesi kırpıldıysa kullanıcıyı bilgilendir.
         if hedeflerKirpildiMi {
             Text("⚠️ Hedef listesi çok uzundu, ilk \(BruteDogrulama.maksHedefSayisi) hedefle sınırlandı.")
                 .font(.caption2).foregroundColor(.orange)
         }
     }
 
-    // YENİ: hata oranı çok yüksek olan (muhtemelen kilitli/yanlış) kullanıcılar
     @ViewBuilder
     private var supheliKullanicilarPaneli: some View {
-        let supheliler = motor.supheliKilitliKullanicilar()
-        if !supheliler.isEmpty {
+        let sup = motor.supheliKilitliKullanicilar()
+        if !sup.isEmpty {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "lock.trianglebadge.exclamationmark").foregroundColor(.orange)
-                Text("Muhtemelen kilitli/hatalı: \(supheliler.joined(separator: ", "))")
+                Text("Muhtemelen kilitli/hatalı: \(sup.joined(separator: ", "))")
                     .font(.caption2).foregroundColor(.orange)
-            }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.1))
-            .cornerRadius(6)
+            }.padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.1)).cornerRadius(6)
         }
     }
 
@@ -632,51 +673,34 @@ struct BruteView: View {
                     Button {
                         let icerik = motor.bulunanlariMetneDonustur(hedef: hedefMetin, protokol: protokol)
                         if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "bulunan_hesaplar.txt") {
-                            disaAktarilanURL = url
-                            disaAktarPaylas = true
+                            disaAktarilanURL = url; disaAktarPaylas = true
                         }
-                    } label: {
-                        Label("Sonuçları paylaş (.txt)", systemImage: "square.and.arrow.up").font(.caption)
-                    }
+                    } label: { Label("Sonuçlar (.txt)", systemImage: "square.and.arrow.up").font(.caption) }
 
                     Button {
                         let icerik = motor.loguCSVDonustur()
                         if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log.csv") {
-                            disaAktarilanURL = url
-                            disaAktarPaylas = true
+                            disaAktarilanURL = url; disaAktarPaylas = true
                         }
-                    } label: {
-                        Label("Tam logu paylaş (.csv)", systemImage: "tablecells").font(.caption)
-                    }
+                    } label: { Label("Tam log (.csv)", systemImage: "tablecells").font(.caption) }
 
                     Button {
                         let icerik = motor.loguJSONDonustur()
                         if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log.json") {
-                            disaAktarilanURL = url
-                            disaAktarPaylas = true
+                            disaAktarilanURL = url; disaAktarPaylas = true
                         }
-                    } label: {
-                        Label("JSON", systemImage: "curlybraces").font(.caption)
-                    }
+                    } label: { Label("JSON", systemImage: "curlybraces").font(.caption) }
 
-                    // YENİ: Markdown rapor
                     Button {
                         let port = Int(portMetin) ?? protokol.varsayilanPort
                         let icerik = motor.markdownRaporuOlustur(hedef: hedefMetin, protokol: protokol, port: port)
                         if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_rapor.md") {
-                            disaAktarilanURL = url
-                            disaAktarPaylas = true
+                            disaAktarilanURL = url; disaAktarPaylas = true
                         }
-                    } label: {
-                        Label("Rapor (.md)", systemImage: "doc.richtext").font(.caption)
-                    }
+                    } label: { Label("Rapor (.md)", systemImage: "doc.richtext").font(.caption) }
                 }
             }
 
-            // GÜVENLİK SERTLEŞTİRMESİ: Yukarıdaki dışa aktarmalar şifreleri
-            // açık metin içerir. Bu satır, şifrelerin kısmen gizlendiği
-            // ("d••e" gibi) güvenli/paylaşılabilir alternatifleri sunar —
-            // bir meslektaşla/müşteriyle paylaşmadan önce bunları tercih et.
             VStack(alignment: .leading, spacing: 4) {
                 Text("Güvenli paylaşım (şifreler kısmen gizli)")
                     .font(.caption2).foregroundColor(.gray)
@@ -684,25 +708,17 @@ struct BruteView: View {
                     HStack(spacing: 10) {
                         Button {
                             let icerik = motor.bulunanlariMaskeliMetneDonustur(hedef: hedefMetin, protokol: protokol)
-                            if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "bulunan_hesaplar_maskeli.txt") {
-                                disaAktarilanURL = url
-                                disaAktarPaylas = true
+                            if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "bulunan_maskeli.txt") {
+                                disaAktarilanURL = url; disaAktarPaylas = true
                             }
-                        } label: {
-                            Label("Sonuçlar (maskeli)", systemImage: "eye.slash").font(.caption)
-                        }
-                        .tint(.gray)
+                        } label: { Label("Sonuçlar (maskeli)", systemImage: "eye.slash").font(.caption) }.tint(.gray)
 
                         Button {
                             let icerik = motor.loguCSVDonusturMaskeli()
                             if let url = motor.metniGeciciDosyayaYaz(icerik, dosyaAdi: "brute_log_maskeli.csv") {
-                                disaAktarilanURL = url
-                                disaAktarPaylas = true
+                                disaAktarilanURL = url; disaAktarPaylas = true
                             }
-                        } label: {
-                            Label("Tam log (maskeli .csv)", systemImage: "eye.slash").font(.caption)
-                        }
-                        .tint(.gray)
+                        } label: { Label("Tam log (maskeli)", systemImage: "eye.slash").font(.caption) }.tint(.gray)
                     }
                 }
             }
