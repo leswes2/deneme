@@ -62,6 +62,58 @@ struct FormBaseline {
     let govde: String
 }
 
+// MARK: - Proxy yardımcıları (HTTP/HTTPS proxy ayrımı + iOS 17 ProxyConfiguration)
+
+struct BruteProxyBilgi {
+    let host: String
+    let port: Int
+    let isHTTPS: Bool   // true ise proxy'ye TLS ile bağlan (HTTPS proxy)
+}
+
+enum BruteProxyYardimci {
+    /// "ip:port" → HTTP proxy; "https://ip:port" → HTTPS proxy (TLS over proxy).
+    static func ayristir(_ s: String) -> BruteProxyBilgi? {
+        var metin = s.trimmingCharacters(in: .whitespaces)
+        var isHTTPS = false
+        if metin.lowercased().hasPrefix("https://") {
+            isHTTPS = true
+            metin = String(metin.dropFirst(8))
+        } else if metin.lowercased().hasPrefix("http://") {
+            metin = String(metin.dropFirst(7))
+        }
+        let p = metin.split(separator: ":")
+        guard p.count == 2, let port = Int(p[1]), port > 0, port <= 65535 else { return nil }
+        let host = String(p[0]).trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty else { return nil }
+        return BruteProxyBilgi(host: host, port: port, isHTTPS: isHTTPS)
+    }
+
+    /// URLSessionConfiguration'a proxy uygular.
+    /// iOS 17+ ise ProxyConfiguration (HTTPS proxy / TLS over proxy destekler);
+    /// değilse connectionProxyDictionary (yalnızca HTTP proxy) kullanır.
+    static func uygula(_ cfg: URLSessionConfiguration, proxy: BruteProxyBilgi?) {
+        guard let proxy = proxy else { return }
+        if #available(iOS 17.0, *) {
+            let endpoint = NWEndpoint.hostPort(
+                host: NWEndpoint.Host(proxy.host),
+                port: NWEndpoint.Port(rawValue: UInt16(proxy.port))!
+            )
+            let pc = ProxyConfiguration(httpCONNECTProxy: endpoint)
+            if proxy.isHTTPS {
+                // HTTPS proxy: proxy'ye TLS ile bağlan
+                pc.tlsOptions = NWProtocolTLS.Options()
+            }
+            cfg.proxyConfigurations = [pc]
+        } else {
+            // Fallback: yalnızca HTTP CONNECT proxy (HTTPS hedefler için iOS tünel kurar)
+            cfg.connectionProxyDictionary = [
+                "HTTPEnable": 1, "HTTPProxy": proxy.host, "HTTPPort": proxy.port,
+                "HTTPSEnable": 1, "HTTPSProxy": proxy.host, "HTTPSPort": proxy.port
+            ]
+        }
+    }
+}
+
 enum BruteDogrulama {
     static func gecerliPort(_ metin: String) -> Bool {
         guard let p = Int(metin) else { return false }
@@ -343,14 +395,10 @@ enum BruteAyarDogrulayici {
                 s.append(.uyari("Proxy açık ama liste boş — tüm denemeler atlanacak."))
             } else {
                 for p in proxyListesi {
-                    let x = p.split(separator: ":")
-                    guard x.count == 2, let pt = Int(x[1]), pt > 0, pt <= 65535 else {
-                        s.append(.hata("Geçersiz proxy: '\(p)'")); continue
+                    if BruteProxyYardimci.ayristir(p) == nil {
+                        s.append(.hata("Geçersiz proxy: '\(p)' — 'ip:port' veya 'https://ip:port' olmalı.")); continue
                     }
                 }
-            }
-            if protokol == .httpBasic || protokol == .httpForm {
-                s.append(.uyari("HTTP/HTTPS için proxy'nin HTTP proxy olması gerekir (iOS kısıtı); FTP/MySQL için SOCKS5."))
             }
         }
         if s.isEmpty { s.append(.gecerli) }
@@ -360,6 +408,8 @@ enum BruteAyarDogrulayici {
         s.contains { if case .hata = $0 { return true }; return false }
     }
 }
+
+// MARK: - Motor
 
 @MainActor
 final class BruteMotor: ObservableObject {
@@ -457,7 +507,7 @@ final class BruteMotor: ObservableObject {
         if protokol == .httpForm, let f = formAyarlar {
             formBaseline = await self.formBaselineOlustur(
                 hedefIP: hedefIP, port: port, ayarlar: f,
-                proxy: proxyKullan ? pl.first : nil
+                proxyStr: proxyKullan ? pl.first : nil
             )
         }
 
@@ -602,10 +652,10 @@ final class BruteMotor: ObservableObject {
                     }
                 }
             case .httpBasic:
-                return await self.httpBasicDene(hedefIP: hedefIP, port: port, kullanici: kullanici, sifre: sifre, proxy: proxy)
+                return await self.httpBasicDene(hedefIP: hedefIP, port: port, kullanici: kullanici, sifre: sifre, proxyStr: proxy)
             case .httpForm:
                 return await self.httpFormDene(hedefIP: hedefIP, port: port, kullanici: kullanici, sifre: sifre,
-                                               proxy: proxy, ayarlar: formAyarlar ?? BruteFormAyarlar(),
+                                               proxyStr: proxy, ayarlar: formAyarlar ?? BruteFormAyarlar(),
                                                baseline: formBaseline)
             }
         }
@@ -614,7 +664,8 @@ final class BruteMotor: ObservableObject {
         return ilk
     }
 
-    private func hataMesaji(_ error: Error) -> String {
+    // DÜZELTME: hataMesaji nonisolated (actor dışından erişilebilir)
+    nonisolated private func hataMesaji(_ error: Error) -> String {
         if let e = error as? BruteSoketHata {
             switch e {
             case .baglanamadi: return "Bağlantı kurulamadı"
@@ -639,6 +690,8 @@ final class BruteMotor: ObservableObject {
         return "\(error)"
     }
 }
+
+// MARK: - FTP / MySQL
 
 extension BruteMotor {
     func ftpDene(hedefIP: String, port: Int, kullanici: String, sifre: String, proxy: String?, zamanAsimiSn: Double) async -> (BruteSonucTuru, String) {
@@ -691,7 +744,6 @@ extension BruteMotor {
                 while j < hs.count && hs[j] != 0 { j += 1 }
                 plugin = String(data: hs[i..<j], encoding: .utf8) ?? ""
             }
-            // nonce = part1(8) + part2 ilk 12 → toplam 20 (taşma yok)
             var nonce = Data(part1)
             nonce.append(contentsOf: part2.prefix(12))
             if nonce.count < 20 { nonce.append(contentsOf: Data(repeating: 0, count: 20 - nonce.count)) }
@@ -700,12 +752,9 @@ extension BruteMotor {
                 ? BruteMotor.cachingSha2Scramble(sifre, nonce: nonce)
                 : BruteMotor.mysqlNativeScramble(sifre, nonce: nonce)
 
-            // Client caps: LONG_PASSWORD | LONG_FLAG | PROTOCOL_41 | TRANSACTIONS
-            //              | SECURE_CONNECTION | MULTI_RESULTS
-            // (SSL, CONNECT_WITH_DB, MULTI_STATEMENTS YOK — güvenli minimum)
             var payload = Data([0x05, 0xA2, 0x02, 0x00])
-            payload.append(contentsOf: [0x00, 0x00, 0x00, 0x01]) // max packet 16MB LE
-            payload.append(45) // utf8mb4_general_ci
+            payload.append(contentsOf: [0x00, 0x00, 0x00, 0x01])
+            payload.append(45)
             payload.append(contentsOf: Data(repeating: 0, count: 23))
             payload.append(Data(kullanici.utf8)); payload.append(0)
             payload.append(UInt8(authResp.count)); payload.append(authResp)
@@ -728,7 +777,6 @@ extension BruteMotor {
             let code = resp.count >= 3 ? (UInt16(resp[1]) | (UInt16(resp[2]) << 8)) : 0
             var mesaj = ""
             if resp.count > 10 {
-                // protokol 4.1: 0xFF | code(2) | '#' | sqlstate(5) | mesaj
                 if resp[3] == UInt8(ascii: "#") && resp.count > 9 {
                     mesaj = String(data: resp[10...], encoding: .utf8) ?? ""
                 } else {
@@ -745,17 +793,12 @@ extension BruteMotor {
             return (.hata, "MySQL auth switch — full auth gerekli, atlandı")
         case 0x01:
             if resp.count >= 2 && resp[1] == 0x03 {
-                // caching_sha2 FAST AUTH SUCCESS → scramble eşleşti = şifre doğru.
-                // Yalnızca bilgi amaçlı OK paketini oku (başarısız olsa da
-                // creds doğrulanmış sayılır).
                 if let ok = try? await conn.mysqlOkuPaket(), ok.first == 0x00 {
                     return (.basarili, "MySQL caching_sha2 fast auth OK")
                 }
                 return (.basarili, "MySQL fast auth success — scramble eşleşti (creds doğru)")
             }
             if resp.count >= 2 && resp[1] == 0x04 {
-                // Full auth (TLS/RSA) gerekir. Ama scramble önce doğrulanmış
-                // olması gerekir — bu yanıtın gelmesi = şifre doğru.
                 return (.basarili, "MySQL full auth gerekli — scramble doğrulandı (creds doğru)")
             }
             return (.hata, "MySQL auth more data: \(resp.count > 1 ? resp[1] : 0)")
@@ -782,27 +825,16 @@ extension BruteMotor {
     }
 }
 
-extension BruteMotor {
-    static func proxyAyristir(_ s: String) -> (String, Int)? {
-        let p = s.split(separator: ":")
-        guard p.count == 2, let port = Int(p[1]), port > 0, port <= 65535 else { return nil }
-        return (String(p[0]), port)
-    }
-}
+// MARK: - HTTP Basic
 
 extension BruteMotor {
-    func httpBasicDene(hedefIP: String, port: Int, kullanici: String, sifre: String, proxy: String?) async -> (BruteSonucTuru, String) {
+    func httpBasicDene(hedefIP: String, port: Int, kullanici: String, sifre: String, proxyStr: String?) async -> (BruteSonucTuru, String) {
         let sema = hedefIP.lowercased().hasPrefix("http://") || hedefIP.lowercased().hasPrefix("https://")
             ? hedefIP : "http://\(hedefIP):\(port)"
         guard let url = URL(string: sema) else { return (.hata, "Geçersiz hedef") }
         let cfg = URLSessionConfiguration.ephemeral
-        if let p = proxy, let (h, pp) = BruteMotor.proxyAyristir(p) {
-            // iOS URLSession sadece HTTP proxy destekler (SOCKS5 desteklenmez).
-            cfg.connectionProxyDictionary = [
-                "HTTPEnable": 1, "HTTPProxy": h, "HTTPPort": pp,
-                "HTTPSEnable": 1, "HTTPSProxy": h, "HTTPSPort": pp
-            ]
-        }
+        let proxy = proxyStr.flatMap { BruteProxyYardimci.ayristir($0) }
+        BruteProxyYardimci.uygula(cfg, proxy: proxy)
         let oturum = URLSession(configuration: cfg)
         var req = URLRequest(url: url)
         req.timeoutInterval = 6; req.httpMethod = "GET"
@@ -819,12 +851,14 @@ extension BruteMotor {
         } catch {
             let msg = "\(error)".lowercased()
             if msg.contains("proxy") || msg.contains("connection") {
-                return (.hata, "Bağlantı/proxy hatası (HTTP proxy gerekir, SOCKS5 desteklenmez): \(error.localizedDescription)")
+                return (.hata, "Bağlantı/proxy hatası: \(error.localizedDescription)")
             }
             return (.hata, "Bağlantı: \(error.localizedDescription)")
         }
     }
 }
+
+// MARK: - HTTP Form
 
 extension BruteMotor {
     private func formKodla(_ s: String) -> String {
@@ -849,17 +883,13 @@ extension BruteMotor {
         return (String(metin[r1]), String(metin[r2]))
     }
 
-    func formBaselineOlustur(hedefIP: String, port: Int, ayarlar: BruteFormAyarlar, proxy: String?) async -> FormBaseline? {
+    func formBaselineOlustur(hedefIP: String, port: Int, ayarlar: BruteFormAyarlar, proxyStr: String?) async -> FormBaseline? {
         let sema = hedefIP.lowercased().hasPrefix("http://") || hedefIP.lowercased().hasPrefix("https://")
             ? hedefIP : "http://\(hedefIP):\(port)"
         guard let url = URL(string: sema) else { return nil }
         let cfg = URLSessionConfiguration.ephemeral
-        if let p = proxy, let (h, pp) = BruteMotor.proxyAyristir(p) {
-            cfg.connectionProxyDictionary = [
-                "HTTPEnable": 1, "HTTPProxy": h, "HTTPPort": pp,
-                "HTTPSEnable": 1, "HTTPSProxy": h, "HTTPSPort": pp
-            ]
-        }
+        let proxy = proxyStr.flatMap { BruteProxyYardimci.ayristir($0) }
+        BruteProxyYardimci.uygula(cfg, proxy: proxy)
         let oturum = URLSession(configuration: cfg)
         var r = URLRequest(url: url); r.httpMethod = "GET"; r.timeoutInterval = 6
         guard let (veri, yanit) = try? await oturum.data(for: r),
@@ -870,7 +900,7 @@ extension BruteMotor {
 
     func httpFormDene(
         hedefIP: String, port: Int, kullanici: String, sifre: String,
-        proxy: String?, ayarlar: BruteFormAyarlar, baseline: FormBaseline?
+        proxyStr: String?, ayarlar: BruteFormAyarlar, baseline: FormBaseline?
     ) async -> (BruteSonucTuru, String) {
         let sema = hedefIP.lowercased().hasPrefix("http://") || hedefIP.lowercased().hasPrefix("https://")
             ? hedefIP : "http://\(hedefIP):\(port)"
@@ -878,12 +908,8 @@ extension BruteMotor {
 
         let cfg = URLSessionConfiguration.ephemeral
         if !ayarlar.otomatikCSRF { cfg.httpCookieStorage = nil }
-        if let p = proxy, let (h, pp) = BruteMotor.proxyAyristir(p) {
-            cfg.connectionProxyDictionary = [
-                "HTTPEnable": 1, "HTTPProxy": h, "HTTPPort": pp,
-                "HTTPSEnable": 1, "HTTPSProxy": h, "HTTPSPort": pp
-            ]
-        }
+        let proxy = proxyStr.flatMap { BruteProxyYardimci.ayristir($0) }
+        BruteProxyYardimci.uygula(cfg, proxy: proxy)
         let oturum = URLSession(configuration: cfg)
 
         var ek = ayarlar.ekAlanlar
@@ -925,7 +951,6 @@ extension BruteMotor {
         let alt = govde.lowercased()
         let baseAlt = baseline?.govde.lowercased() ?? ""
 
-        // Baseline kontrolü: ifade GET login sayfasında da varsa → güvenilmez.
         let basariEtkin = !ayarlar.basariIfadesi.isEmpty && !baseAlt.contains(ayarlar.basariIfadesi.lowercased())
         let hataEtkin = !ayarlar.hataIfadesi.isEmpty && !baseAlt.contains(ayarlar.hataIfadesi.lowercased())
 
@@ -983,7 +1008,9 @@ extension BruteMotor {
         switch durum {
         case 200..<300:
             if let b = baseline, b.uzunluk > 0 {
-                let oran = abs(govde.utf8.count - b.uzunluk) / max(b.uzunluk, 1)
+                // DÜZELTME: Int / Int → Double'a çevrildi
+                let fark = abs(govde.utf8.count - b.uzunluk)
+                let oran = Double(fark) / Double(max(b.uzunluk, 1))
                 if oran > 0.5 {
                     return (.hata, "HTTP \(durum) — baseline'dan %\(Int(oran*100)) farklı (belirsiz)")
                 }
@@ -994,6 +1021,8 @@ extension BruteMotor {
         }
     }
 }
+
+// MARK: - SSH
 
 actor BruteSSHKutusu {
     private var client: SSHClient?
@@ -1024,7 +1053,9 @@ extension BruteMotor {
                     }
                     try? await c.close()
                     return (.basarili, "SSH girişi başarılı")
-                } catch { return self.sshHatasiniSinifla(error) }
+                } catch {
+                    return self.sshHatasiniSinifla(error)
+                }
             }
             g.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(zamanAsimiSn * 1_000_000_000))
@@ -1036,7 +1067,9 @@ extension BruteMotor {
             return s
         }
     }
-    private func sshHatasiniSinifla(_ error: Error) -> (BruteSonucTuru, String) {
+
+    // DÜZELTME: nonisolated — MainActor dışından çağrılabilir
+    nonisolated private func sshHatasiniSinifla(_ error: Error) -> (BruteSonucTuru, String) {
         let m = "\(error)".lowercased()
         let engel = ["too many", "max auth", "administratively prohibited", "try again", "rate limit", "service not available"]
         if engel.contains(where: { m.contains($0) }) {
@@ -1050,6 +1083,8 @@ extension BruteMotor {
     }
 }
 
+// MARK: - BruteSoket (FTP/MySQL, SOCKS5)
+
 final class BruteSoket {
     private let baglanti: NWConnection
     private var arabellek = Data()
@@ -1057,7 +1092,8 @@ final class BruteSoket {
 
     static func ac(hedefIP: String, port: Int, proxy: String?, zamanAsimiSn: Double = 6) async throws -> BruteSoket {
         if let proxy = proxy {
-            guard let (pIP, pPort) = ayristir(proxy) else { throw BruteSoketHata.gecersizProxy }
+            // FTP/MySQL için proxy SOCKS5 olarak yorumlanır (HTTP proxy URLSession tarafında).
+            guard let (pIP, pPort) = socks5Ayristir(proxy) else { throw BruteSoketHata.gecersizProxy }
             let c = try await tcpBaglan(ip: pIP, port: pPort, zamanAsimiSn: zamanAsimiSn)
             try await socks5Kur(c, hedefIP: hedefIP, hedefPort: port)
             return BruteSoket(c)
@@ -1065,8 +1101,10 @@ final class BruteSoket {
         let c = try await tcpBaglan(ip: hedefIP, port: port, zamanAsimiSn: zamanAsimiSn)
         return BruteSoket(c)
     }
-    private static func ayristir(_ s: String) -> (String, Int)? {
-        let p = s.split(separator: ":")
+    private static func socks5Ayristir(_ s: String) -> (String, Int)? {
+        var m = s.trimmingCharacters(in: .whitespaces)
+        if m.lowercased().hasPrefix("socks5://") { m = String(m.dropFirst(9)) }
+        let p = m.split(separator: ":")
         guard p.count == 2, let port = Int(p[1]), port > 0, port <= 65535 else { return nil }
         return (String(p[0]), port)
     }
