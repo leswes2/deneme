@@ -62,35 +62,29 @@ struct FormBaseline {
     let govde: String
 }
 
-// MARK: - Proxy yardımcıları (HTTP/HTTPS proxy ayrımı + iOS 17 ProxyConfiguration)
+// MARK: - Proxy yardımcıları
 
 struct BruteProxyBilgi {
     let host: String
     let port: Int
-    let isHTTPS: Bool   // true ise proxy'ye TLS ile bağlan (HTTPS proxy)
+    // Not: iOS 17+ ProxyConfiguration HTTP CONNECT proxy'yi destekler.
+    // TLS-over-proxy (gerçek HTTPS proxy) URLSession tarafından desteklenmiyor;
+    // https:// öneki verilirse HTTP CONNECT proxy gibi davranır.
 }
 
 enum BruteProxyYardimci {
-    /// "ip:port" → HTTP proxy; "https://ip:port" → HTTPS proxy (TLS over proxy).
     static func ayristir(_ s: String) -> BruteProxyBilgi? {
         var metin = s.trimmingCharacters(in: .whitespaces)
-        var isHTTPS = false
-        if metin.lowercased().hasPrefix("https://") {
-            isHTTPS = true
-            metin = String(metin.dropFirst(8))
-        } else if metin.lowercased().hasPrefix("http://") {
-            metin = String(metin.dropFirst(7))
-        }
+        if metin.lowercased().hasPrefix("https://") { metin = String(metin.dropFirst(8)) }
+        else if metin.lowercased().hasPrefix("http://") { metin = String(metin.dropFirst(7)) }
+        else if metin.lowercased().hasPrefix("socks5://") { metin = String(metin.dropFirst(9)) }
         let p = metin.split(separator: ":")
         guard p.count == 2, let port = Int(p[1]), port > 0, port <= 65535 else { return nil }
         let host = String(p[0]).trimmingCharacters(in: .whitespaces)
         guard !host.isEmpty else { return nil }
-        return BruteProxyBilgi(host: host, port: port, isHTTPS: isHTTPS)
+        return BruteProxyBilgi(host: host, port: port)
     }
 
-    /// URLSessionConfiguration'a proxy uygular.
-    /// iOS 17+ ise ProxyConfiguration (HTTPS proxy / TLS over proxy destekler);
-    /// değilse connectionProxyDictionary (yalnızca HTTP proxy) kullanır.
     static func uygula(_ cfg: URLSessionConfiguration, proxy: BruteProxyBilgi?) {
         guard let proxy = proxy else { return }
         if #available(iOS 17.0, *) {
@@ -99,13 +93,8 @@ enum BruteProxyYardimci {
                 port: NWEndpoint.Port(rawValue: UInt16(proxy.port))!
             )
             let pc = ProxyConfiguration(httpCONNECTProxy: endpoint)
-            if proxy.isHTTPS {
-                // HTTPS proxy: proxy'ye TLS ile bağlan
-                pc.tlsOptions = NWProtocolTLS.Options()
-            }
             cfg.proxyConfigurations = [pc]
         } else {
-            // Fallback: yalnızca HTTP CONNECT proxy (HTTPS hedefler için iOS tünel kurar)
             cfg.connectionProxyDictionary = [
                 "HTTPEnable": 1, "HTTPProxy": proxy.host, "HTTPPort": proxy.port,
                 "HTTPSEnable": 1, "HTTPSProxy": proxy.host, "HTTPSPort": proxy.port
@@ -396,7 +385,7 @@ enum BruteAyarDogrulayici {
             } else {
                 for p in proxyListesi {
                     if BruteProxyYardimci.ayristir(p) == nil {
-                        s.append(.hata("Geçersiz proxy: '\(p)' — 'ip:port' veya 'https://ip:port' olmalı.")); continue
+                        s.append(.hata("Geçersiz proxy: '\(p)' — 'ip:port' olmalı.")); continue
                     }
                 }
             }
@@ -664,7 +653,6 @@ final class BruteMotor: ObservableObject {
         return ilk
     }
 
-    // DÜZELTME: hataMesaji nonisolated (actor dışından erişilebilir)
     nonisolated private func hataMesaji(_ error: Error) -> String {
         if let e = error as? BruteSoketHata {
             switch e {
@@ -1008,7 +996,6 @@ extension BruteMotor {
         switch durum {
         case 200..<300:
             if let b = baseline, b.uzunluk > 0 {
-                // DÜZELTME: Int / Int → Double'a çevrildi
                 let fark = abs(govde.utf8.count - b.uzunluk)
                 let oran = Double(fark) / Double(max(b.uzunluk, 1))
                 if oran > 0.5 {
@@ -1068,7 +1055,6 @@ extension BruteMotor {
         }
     }
 
-    // DÜZELTME: nonisolated — MainActor dışından çağrılabilir
     nonisolated private func sshHatasiniSinifla(_ error: Error) -> (BruteSonucTuru, String) {
         let m = "\(error)".lowercased()
         let engel = ["too many", "max auth", "administratively prohibited", "try again", "rate limit", "service not available"]
@@ -1092,7 +1078,6 @@ final class BruteSoket {
 
     static func ac(hedefIP: String, port: Int, proxy: String?, zamanAsimiSn: Double = 6) async throws -> BruteSoket {
         if let proxy = proxy {
-            // FTP/MySQL için proxy SOCKS5 olarak yorumlanır (HTTP proxy URLSession tarafında).
             guard let (pIP, pPort) = socks5Ayristir(proxy) else { throw BruteSoketHata.gecersizProxy }
             let c = try await tcpBaglan(ip: pIP, port: pPort, zamanAsimiSn: zamanAsimiSn)
             try await socks5Kur(c, hedefIP: hedefIP, hedefPort: port)
@@ -1104,6 +1089,8 @@ final class BruteSoket {
     private static func socks5Ayristir(_ s: String) -> (String, Int)? {
         var m = s.trimmingCharacters(in: .whitespaces)
         if m.lowercased().hasPrefix("socks5://") { m = String(m.dropFirst(9)) }
+        else if m.lowercased().hasPrefix("http://") { m = String(m.dropFirst(7)) }
+        else if m.lowercased().hasPrefix("https://") { m = String(m.dropFirst(8)) }
         let p = m.split(separator: ":")
         guard p.count == 2, let port = Int(p[1]), port > 0, port <= 65535 else { return nil }
         return (String(p[0]), port)
