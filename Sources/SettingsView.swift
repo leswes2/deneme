@@ -101,7 +101,19 @@ private let ekRenkler: [EkRenk] = [
     EkRenk(ad: "Gül", hex1: "FF4D8D", hex2: "FFB3D1"),
     EkRenk(ad: "Matrix", hex1: "00FF41", hex2: "008F11"),
     EkRenk(ad: "Mor Gece", hex1: "8E2DE2", hex2: "4A00E0"),
-    EkRenk(ad: "Çelik", hex1: "9AA5B1", hex2: "5C6B7A")
+    EkRenk(ad: "Çelik", hex1: "9AA5B1", hex2: "5C6B7A"),
+    EkRenk(ad: "Yılbaşı", hex1: "C51722", hex2: "1E8E4A"),
+    EkRenk(ad: "Okyanus", hex1: "0077B6", hex2: "00B4D8"),
+    EkRenk(ad: "Gün Batımı", hex1: "FF5E62", hex2: "FF9966"),
+    EkRenk(ad: "Zümrüt", hex1: "00A86B", hex2: "7FFFD4"),
+    EkRenk(ad: "Lav", hex1: "FF4500", hex2: "FFD000"),
+    EkRenk(ad: "Gece Mavisi", hex1: "1E3A8A", hex2: "60A5FA"),
+    EkRenk(ad: "Şeker", hex1: "FF6EC7", hex2: "7873F5"),
+    EkRenk(ad: "Turkuaz", hex1: "00CED1", hex2: "20B2AA"),
+    EkRenk(ad: "Bakır", hex1: "B87333", hex2: "E8B48A"),
+    EkRenk(ad: "Lavanta", hex1: "9D7BEA", hex2: "D8C7FF"),
+    EkRenk(ad: "Limon", hex1: "C6FF00", hex2: "FFEA00"),
+    EkRenk(ad: "Gümüş", hex1: "C0C0C0", hex2: "F5F5F5")
 ]
 
 struct SettingsView: View {
@@ -299,6 +311,7 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         Section(header: Label("Görünüm", systemImage: "paintpalette.fill")) {
+            NavigationLink("Uygulama Simgesi") { IconPickerView() }
             Picker("Tema", selection: $themeMode) {
                 Text("Sistem").tag(0); Text("Açık").tag(1); Text("Koyu").tag(2)
             }.pickerStyle(.segmented)
