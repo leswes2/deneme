@@ -358,6 +358,12 @@ struct SettingsView: View {
                 Text("Keskin köşeli").tag(6)
                 Text("Hap cam").tag(7)
                 Text("Kaydırmalı").tag(8)
+                Text("Neon çerçeve").tag(9)
+                Text("Dolu daire").tag(10)
+                Text("Alt nokta").tag(11)
+                Text("Saf siyah").tag(12)
+                Text("Yüzen kare").tag(13)
+                Text("Şeffaf").tag(14)
             }
         }
     }
