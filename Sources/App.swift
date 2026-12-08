@@ -72,14 +72,49 @@ struct MainTabs: View {
         tab = i
     }
 
+    @ViewBuilder private func secimIsareti() -> some View {
+        let accent = Color(hex: accentHex)
+        switch barStyle {
+        case 1:
+            Circle().fill(accent.opacity(0.2)).frame(width: 32, height: 32)
+        case 2:
+            RoundedRectangle(cornerRadius: 10).fill(accent.opacity(0.22)).frame(width: 34, height: 28)
+        case 3:
+            Circle().fill(accent.opacity(0.55)).frame(width: 30, height: 30).blur(radius: 10)
+        case 4:
+            Capsule().fill(Theme.gradient(accentHex, accent2On ? accent2Hex : nil))
+                .frame(width: 36, height: 28)
+                .neonGlow(accent, on: glowOn, level: glowLevel)
+        case 6:
+            Rectangle().fill(accent.opacity(0.18)).frame(width: 36, height: 28)
+        case 7:
+            Capsule().fill(accent.opacity(0.25)).frame(width: 42, height: 28)
+        case 9:
+            RoundedRectangle(cornerRadius: 9).stroke(accent, lineWidth: 1.5)
+                .frame(width: 36, height: 28)
+                .neonGlow(accent, on: true, level: 6)
+        case 10:
+            Circle().fill(Theme.gradient(accentHex, accent2On ? accent2Hex : nil))
+                .frame(width: 32, height: 32)
+                .neonGlow(accent, on: glowOn, level: glowLevel)
+        case 13:
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.28))
+                .frame(width: 32, height: 30)
+        case 14:
+            Circle().stroke(accent.opacity(0.7), lineWidth: 1).frame(width: 31, height: 31)
+        default:
+            EmptyView()
+        }
+    }
+
     @ViewBuilder private func barItem(_ i: Int) -> some View {
         let accent = Color(hex: accentHex)
         let grad = Theme.gradient(accentHex, accent2On ? accent2Hex : nil)
         let selected = tab == i
-        let onCapsule = selected && barStyle == 4
+        let dolu = selected && (barStyle == 4 || barStyle == 10)
         Button { select(i) } label: {
             VStack(spacing: 2) {
-                if barStyle == 0 || barStyle == 5 || barStyle == 8 {
+                if barStyle == 0 || barStyle == 5 || barStyle == 8 || barStyle == 12 {
                     Capsule()
                         .fill(selected ? grad : Theme.gradient("00000000", nil))
                         .frame(width: 16, height: 3)
@@ -87,38 +122,30 @@ struct MainTabs: View {
                         .neonGlow(accent, on: glowOn && selected, level: glowLevel)
                 }
                 ZStack {
-                    if selected && barStyle == 1 {
-                        Circle().fill(accent.opacity(0.2)).frame(width: 32, height: 32)
-                    }
-                    if selected && barStyle == 2 {
-                        RoundedRectangle(cornerRadius: 10).fill(accent.opacity(0.22)).frame(width: 34, height: 28)
-                    }
-                    if selected && barStyle == 3 {
-                        Circle().fill(accent.opacity(0.55)).frame(width: 30, height: 30).blur(radius: 10)
-                    }
-                    if selected && barStyle == 6 {
-                        Rectangle().fill(accent.opacity(0.18)).frame(width: 36, height: 28)
-                    }
-                    if selected && barStyle == 7 {
-                        Capsule().fill(accent.opacity(0.25)).frame(width: 42, height: 28)
-                    }
-                    if onCapsule {
-                        Capsule().fill(grad).frame(width: 36, height: 28)
-                            .neonGlow(accent, on: glowOn, level: glowLevel)
+                    if selected {
+                        secimIsareti()
                     }
                     Image(systemName: items[i].1)
                         .font(.system(size: selected ? 19 : 17, weight: selected ? .semibold : .regular))
-                        .foregroundColor(onCapsule ? .white : (selected ? accent : .gray))
-                        .neonGlow(accent, on: (glowOn || barStyle == 3) && selected && !onCapsule,
+                        .foregroundColor(dolu ? .white : (selected ? accent : .gray))
+                        .neonGlow(accent, on: (glowOn || barStyle == 3) && selected && !dolu,
                                   level: barStyle == 3 ? max(glowLevel, 10) : glowLevel)
                 }
                 .frame(height: 30)
-                Text(selected ? items[i].0 : " ")
-                    .font(.system(size: 9, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .frame(height: 11)
-                    .foregroundColor(selected ? accent : .gray)
+                if barStyle == 11 {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 5, height: 5)
+                        .opacity(selected ? 1 : 0)
+                        .frame(height: 11)
+                } else {
+                    Text(selected ? items[i].0 : " ")
+                        .font(.system(size: 9, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(height: 11)
+                        .foregroundColor(selected ? accent : .gray)
+                }
             }
             .frame(width: 58)
             .padding(.vertical, 4)
@@ -198,6 +225,31 @@ struct MainTabs: View {
                 .shadow(color: accent.opacity(0.35), radius: 12, y: 4)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
+        case 9:
+            scrollableBarRow
+                .padding(.vertical, 3)
+                .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(accent, lineWidth: 1.5))
+                .shadow(color: accent.opacity(0.6), radius: 10)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
+        case 10:
+            scrollableBarRow
+                .background(accent.opacity(0.22))
+                .background(.ultraThinMaterial)
+        case 12:
+            scrollableBarRow
+                .background(Color.black)
+        case 13:
+            scrollableBarRow
+                .padding(.vertical, 3)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: Color.black.opacity(0.3), radius: 10, y: 4)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 4)
+        case 14:
+            scrollableBarRow
         default:
             scrollableBarRow
                 .background(.ultraThinMaterial)
