@@ -1,9 +1,10 @@
 # .github/workflows/build.yml
 name: Build IPA
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: macos-latest
