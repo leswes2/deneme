@@ -60,6 +60,11 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Dark Tools
+        CFBundleIcons:
+          CFBundleAlternateIcons:
+            Yilbasi:
+              CFBundleIconFiles:
+                - AppIcon-Yilbasi60x60
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
