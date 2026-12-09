@@ -27,6 +27,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.StatFs
+import android.os.SystemClock // <-- EKSİK OLAN KÜTÜPHANE EKLENDİ
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.provider.Telephony
