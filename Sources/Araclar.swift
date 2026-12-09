@@ -1,6 +1,6 @@
 import SwiftUI
+import UIKit
 
-// Ortak kart / satır bileşenleri (uygulamanın mevcut stiline uygun)
 struct ATCard<Content: View>: View {
     let title: String
     let accent: Color
@@ -46,12 +46,11 @@ struct ATRow: View {
     }
 }
 
-// "Araçlar" sekmesi: Saldırı / OSINT platformları
 struct ATAraclarView: View {
     var active: Bool
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
 
-    @State private var platform = 0            // 0 = Saldırı, 1 = OSINT
+    @State private var platform = 0
     @State private var saldiriSel = 0
     @State private var osintSel = 0
     @Namespace private var platformAnimasyonu
@@ -60,7 +59,8 @@ struct ATAraclarView: View {
         ("Kırıcı", "hammer"),
         ("Brute", "bolt.shield"),
         ("XSS", "exclamationmark.triangle"),
-        ("SQLi", "cylinder.split.1x2")
+        ("SQLi", "cylinder.split.1x2"),
+        ("RAT", "antenna.radiowaves.left.and.right")
     ]
 
     private let osintSekmeler: [(ad: String, ikon: String)] = [
@@ -70,8 +70,6 @@ struct ATAraclarView: View {
         ("E-posta", "envelope"),
         ("Wi-Fi", "wifi")
     ]
-
-    // MARK: - Platform seçici (Saldırı / OSINT)
 
     private func platformSecici(_ accent: Color) -> some View {
         HStack(spacing: 6) {
@@ -116,8 +114,6 @@ struct ATAraclarView: View {
         }
         .buttonStyle(.plain)
     }
-
-    // MARK: - Alt sekme satırı
 
     private func sekmeSatiri(_ sekmeler: [(ad: String, ikon: String)],
                              secili: Int,
@@ -167,8 +163,6 @@ struct ATAraclarView: View {
         .id(namespaceID)
     }
 
-    // MARK: - Body
-
     var body: some View {
         let accent = Color(hex: accentHex)
         VStack(spacing: 10) {
@@ -191,7 +185,8 @@ struct ATAraclarView: View {
                     case 0: HXCrackView()
                     case 1: BruteView()
                     case 2: XSSScannerView()
-                    default: DarkSQLiView()
+                    case 3: DarkSQLiView()
+                    default: ATRATView()
                     }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
