@@ -1,44 +1,35 @@
+# .github/workflows/build.yml
 name: Build IPA & APK
 on:
   workflow_dispatch:
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
 permissions:
   contents: write
-
 jobs:
   build-both:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
-
       - name: 1. Android APK Derle
         working-directory: android
         run: gradle :app:assembleDebug --no-daemon
-
-      - name: 2. APK'yi iOS Projesine Kopyala
+      - name: 2. APK'yi selam.apk olarak iOS Projesine Kopyala
         run: |
           mkdir -p Sources
-          cp android/app/build/outputs/apk/debug/app-debug.apk Sources/DarkRat.apk
-
+          cp android/app/build/outputs/apk/debug/app-debug.apk Sources/selam.apk
       - name: 3. Orijinalleri birlestir
         run: python3 merge.py
-
       - name: 4. RLIM duzeltme
         run: sed -i '' 's/RLIM_INFINITY/rlim_t(Int64.max)/g' Sources/DarkPort.swift
-
       - name: 5. Posta kodu verisi (GeoNames)
         run: |
           curl -fsSL -o TR.zip https://download.geonames.org/export/zip/TR.zip
@@ -55,47 +46,40 @@ jobs:
           json.dump(rows, open("Sources/tr_postal.json", "w"), ensure_ascii=False)
           print(len(rows), "kayit")
           PY
-
       - name: 6. XcodeGen
         run: |
           brew install xcodegen ldid
           xcodegen generate
-
       - name: 7. Build (imzasiz)
         run: |
           xcodebuild -project DarkTools.xcodeproj -scheme DarkTools -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
             > build.log 2>&1 || { echo "=== HATALAR ==="; grep -E "error:" build.log | sort -u; exit 1; }
-
       - name: 8. Eklentileri goster
         run: |
           APP=build/Build/Products/Release-iphoneos/DarkTools.app
           ls -la "$APP"
           ls -la "$APP/PlugIns"
-
       - name: 9. Izinleri dosyalara göm (ldid)
         run: |
           APP=build/Build/Products/Release-iphoneos/DarkTools.app
           ldid -SPlists/Keyboard.entitlements "$APP/PlugIns/KlavyeKeyboard.appex/KlavyeKeyboard"
           ldid -SPlists/App.entitlements "$APP/DarkTools"
-
       - name: 10. IPA olustur
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DarkTools.app Payload/
           zip -qry DarkTools.ipa Payload
-
       - name: 11. iOS IPA'yi yukle
         uses: actions/upload-artifact@v4
         with:
           name: DarkTools-ipa
           path: DarkTools.ipa
-
       - name: 12. Release (apk-latest)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
           name: DarkRat APK (latest)
           prerelease: true
-          files: Sources/DarkRat.apk
+          files: Sources/selam.apk
