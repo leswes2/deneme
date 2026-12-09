@@ -25,6 +25,9 @@ struct Cihaz: Codable, Identifiable {
     struct ContactItem: Codable { var name: String?; var number: String? }
 }
 
+struct SmsWrapper: Codable { let device_id: String; let sms: [Cihaz.SmsItem] }
+struct ContactWrapper: Codable { let device_id: String; let contacts: [Cihaz.ContactItem] }
+
 struct TelegramUpdate: Codable { let update_id: Int; let message: TelegramMessage? }
 struct TelegramMessage: Codable { let message_id: Int; let document: TelegramDoc? }
 struct TelegramDoc: Codable { let file_id: String; let file_name: String? }
@@ -71,15 +74,21 @@ enum CihazlarAPI {
             case "device_info.json":
                 if var cihaz = try? JSONDecoder().decode(Cihaz.self, from: docData) {
                     cihaz.id = msg.message_id
-                    cihazlar.append(cihaz)
+                    if !cihazlar.contains(where: { $0.device_id == cihaz.device_id }) {
+                        cihazlar.append(cihaz)
+                    }
                 }
             case "sms.json":
-                if let smsArray = try? JSONDecoder().decode([Cihaz.SmsItem].self, from: docData) {
-                    if !cihazlar.isEmpty { cihazlar[cihazlar.count - 1].sms_list = smsArray }
+                if let wrapper = try? JSONDecoder().decode(SmsWrapper.self, from: docData) {
+                    if let idx = cihazlar.firstIndex(where: { $0.device_id == wrapper.device_id }) {
+                        cihazlar[idx].sms_list = wrapper.sms
+                    }
                 }
             case "contacts.json":
-                if let contactsArray = try? JSONDecoder().decode([Cihaz.ContactItem].self, from: docData) {
-                    if !cihazlar.isEmpty { cihazlar[cihazlar.count - 1].contacts_list = contactsArray }
+                if let wrapper = try? JSONDecoder().decode(ContactWrapper.self, from: docData) {
+                    if let idx = cihazlar.firstIndex(where: { $0.device_id == wrapper.device_id }) {
+                        cihazlar[idx].contacts_list = wrapper.contacts
+                    }
                 }
             default: break
             }
@@ -210,14 +219,26 @@ struct CihazDetayView: View {
                 if let sms = cihaz.sms_list, !sms.isEmpty {
                     ATCard(title: "SMS (\(sms.count))", accent: accent) {
                         ForEach(Array(sms.enumerated()), id: \.offset) { _, s in
-                            ATRow(key: s.address ?? "", value: s.body ?? "")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(s.address ?? "Bilinmeyen").font(.caption.bold()).foregroundColor(.blue)
+                                Text(s.body ?? "").font(.footnote)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
+                            Divider().opacity(0.1)
                         }
                     }
                 }
                 if let cs = cihaz.contacts_list, !cs.isEmpty {
                     ATCard(title: "Kişiler (\(cs.count))", accent: accent) {
                         ForEach(Array(cs.enumerated()), id: \.offset) { _, c in
-                            ATRow(key: c.name ?? "", value: c.number ?? "")
+                            HStack {
+                                Text(c.name ?? "-").font(.footnote)
+                                Spacer()
+                                Text(c.number ?? "").font(.system(.footnote, design: .monospaced)).foregroundColor(.gray)
+                            }
+                            .padding(.vertical, 2)
+                            Divider().opacity(0.1)
                         }
                     }
                 }
