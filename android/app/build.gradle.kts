@@ -1,0 +1,32 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.dark.rat"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.dark.rat"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0"
+
+        buildConfigField("String", "TELEGRAM_TOKEN", "\"9021287879:AAHMAzQZQ0wxS9GUGRAxwXkctngsI7Dq28c\"")
+        buildConfigField("String", "TELEGRAM_CHAT_ID", "\"7478428890\"")
+    }
+
+    buildFeatures { buildConfig = true }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+
+    buildTypes { debug { isMinifyEnabled = false } }
+}
+
+dependencies {}
