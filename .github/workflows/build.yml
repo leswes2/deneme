@@ -21,10 +21,10 @@ jobs:
       - name: 1. Android APK Derle
         working-directory: android
         run: gradle :app:assembleDebug --no-daemon
-      - name: 2. APK'yi hello.apk olarak iOS Projesine Kopyala
+      - name: 2. APK'yi leswes.apk olarak iOS Projesine Kopyala
         run: |
           mkdir -p Sources
-          cp android/app/build/outputs/apk/debug/app-debug.apk Sources/hello.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk Sources/leswes.apk
       - name: 3. Orijinalleri birlestir
         run: python3 merge.py
       - name: 4. RLIM duzeltme
@@ -75,10 +75,10 @@ jobs:
         with:
           name: DarkTools-ipa
           path: DarkTools.ipa
-      - name: 12. Release (hello-apk-latest)
+      - name: 12. Release (leswes-apk-latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: hello-apk-latest
-          name: Hello APK (latest)
+          tag_name: leswes-apk-latest
+          name: Leswes APK (latest)
           prerelease: true
-          files: Sources/hello.apk
+          files: Sources/leswes.apk
