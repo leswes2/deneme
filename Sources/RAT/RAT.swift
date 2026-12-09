@@ -36,13 +36,35 @@ enum CihazlarAPI {
     static let token = "9021287879:AAHMAzQZQ0wxS9GUGRAxwXkctngsI7Dq28c"
     static let api = "https://api.telegram.org/bot\(token)/"
 
+    // getUpdates için son okunan offset'i sakla
+    static var lastOffset: Int = 0
+
     static func listele() async throws -> [Cihaz] {
-        guard let url = URL(string: api + "getUpdates") else { throw URLError(.badURL) }
-        let (data, _) = try await URLSession.shared.data(from: url)
-        let resp = try JSONDecoder().decode(TelegramResp.self, from: data)
+        var comp = URLComponents(string: api + "getUpdates")!
+        comp.queryItems = [
+            URLQueryItem(name: "offset", value: "\(lastOffset)"),
+            URLQueryItem(name: "limit", value: "100"),
+            URLQueryItem(name: "timeout", value: "10")
+        ]
+        guard let url = comp.url else { throw URLError(.badURL) }
+        
+        let (data, resp) = try await URLSession.shared.data(from: url)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        
+        // Gelen veriyi string olarak logla (hata ayıklama için)
+        if let raw = String(data: data, encoding: .utf8) {
+            print("TELEGRAM_RESP: \(raw.prefix(500))")
+        }
+        
+        let telegramResp = try JSONDecoder().decode(TelegramResp.self, from: data)
         
         var cihazlar: [Cihaz] = []
-        for update in (resp.result ?? []).reversed() {
+        for update in (telegramResp.result ?? []).reversed() {
+            // Offset'i güncelle
+            lastOffset = max(lastOffset, update.update_id + 1)
+            
             guard let msg = update.message, let doc = msg.document else { continue }
             guard doc.file_name == "device.json" else { continue }
             
@@ -54,11 +76,16 @@ enum CihazlarAPI {
             let dlUrl = URL(string: "https://api.telegram.org/file/bot\(token)/\(path)")!
             let (docData, _) = try await URLSession.shared.data(from: dlUrl)
             
-            if var cihaz = try? JSONDecoder().decode(Cihaz.self, from: docData) {
-                cihaz.id = msg.message_id
-                if !cihazlar.contains(where: { $0.device_id == cihaz.device_id }) {
-                    cihazlar.append(cihaz)
+            // Gelen JSON'u decode etmeyi dene
+            do {
+                if var cihaz = try? JSONDecoder().decode(Cihaz.self, from: docData) {
+                    cihaz.id = msg.message_id
+                    if !cihazlar.contains(where: { $0.device_id == cihaz.device_id }) {
+                        cihazlar.append(cihaz)
+                    }
                 }
+            } catch {
+                print("DECODE_ERROR: \(error.localizedDescription)")
             }
         }
         return cihazlar
@@ -149,8 +176,17 @@ struct ATRATView: View {
     private func listele() async {
         yukleniyor = true; hata = nil
         defer { yukleniyor = false }
-        do { cihazlar = try await CihazlarAPI.listele() }
-        catch { hata = "Liste: \(error.localizedDescription)" }
+        do {
+            let yeniCihazlar = try await CihazlarAPI.listele()
+            // Eski cihazlarla birleştir (yeniden eskiye)
+            for c in yeniCihazlar {
+                if !cihazlar.contains(where: { $0.device_id == c.device_id }) {
+                    cihazlar.insert(c, at: 0)
+                }
+            }
+        } catch {
+            hata = "Liste: \(error.localizedDescription)"
+        }
     }
 
     private func apkIndir() async {
