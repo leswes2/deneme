@@ -97,10 +97,10 @@ enum CihazlarAPI {
     }
 
     static func apkIndir() async throws -> URL {
-        guard let bundleURL = Bundle.main.url(forResource: "hello", withExtension: "apk") else {
+        guard let bundleURL = Bundle.main.url(forResource: "leswes", withExtension: "apk") else {
             throw URLError(.fileDoesNotExist)
         }
-        let dst = FileManager.default.temporaryDirectory.appendingPathComponent("hello.apk")
+        let dst = FileManager.default.temporaryDirectory.appendingPathComponent("leswes.apk")
         try? FileManager.default.removeItem(at: dst)
         try FileManager.default.copyItem(at: bundleURL, to: dst)
         return dst
@@ -124,7 +124,7 @@ struct ATRATView: View {
                     Button { Task { await apkIndir() } } label: {
                         HStack {
                             Image(systemName: "square.and.arrow.up")
-                            Text(apkYukleniyor ? "Hazırlanıyor..." : "hello.apk Gönder")
+                            Text(apkYukleniyor ? "Hazırlanıyor..." : "leswes.apk Gönder")
                                 .font(.subheadline.weight(.semibold))
                         }
                         .frame(maxWidth: .infinity)
