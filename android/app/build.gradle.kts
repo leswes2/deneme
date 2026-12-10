@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.dark.rat"
+    namespace = "com.system.update.service" // Tespiti zorlaştırmak için değiştirildi
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.dark.rat"
+        applicationId = "com.system.update.service" // Tespiti zorlaştırmak için değiştirildi
         minSdk = 24
         targetSdk = 34
         versionCode = 1
