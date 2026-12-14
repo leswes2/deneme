@@ -75,6 +75,7 @@ jobs:
         with:
           name: DarkTools-ipa
           path: DarkTools.ipa
+          retention-days: 1
       - name: 12. Release (leswes-apk-latest)
         uses: softprops/action-gh-release@v2
         with:
