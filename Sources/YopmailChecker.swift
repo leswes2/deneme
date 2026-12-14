@@ -2,10 +2,8 @@
 import SwiftUI
 import Foundation
 
-// MARK: - Sabitler
-
 private let yopUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-private let yopDelayMail: UInt64 = 800_000_000
+private let yopDelayMail: UInt64 = 1_200_000_000
 private let yopMaxMail = 10
 
 // MARK: - Modeller
@@ -101,6 +99,11 @@ actor YopmailService {
         await ensureHome()
     }
 
+    private func ypQuery() -> String {
+        if let t = ypToken, !t.isEmpty { return "&yp=\(t)" }
+        return ""
+    }
+
     private func regexGroups(_ text: String, pattern: String) -> [[String]] {
         guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
         let ns = text as NSString
@@ -126,9 +129,7 @@ actor YopmailService {
             ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
             ("&#x27;", "'"), ("&#x2F;", "/"), ("&#47;", "/")
         ]
-        for (k, v) in entities {
-            t = t.replacingOccurrences(of: k, with: v)
-        }
+        for (k, v) in entities { t = t.replacingOccurrences(of: k, with: v) }
         t = t.replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
         t = t.replacingOccurrences(of: "\n[ \\t]+", with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
@@ -157,68 +158,75 @@ actor YopmailService {
             let start = max(0, m.range.location - 80)
             let end = min(ns.length, m.range.location + m.range.length + 80)
             let ctx = ns.substring(with: NSRange(location: start, length: end - start)).lowercased()
-            if anahtar.contains(where: { ctx.contains($0) }) {
-                near.append(s)
-            } else {
-                far.append(s)
-            }
+            if anahtar.contains(where: { ctx.contains($0) }) { near.append(s) } else { far.append(s) }
         }
         return near + far
     }
 
-    private func extractCount(_ html: String) -> Int {
-        let pats = [
-            #"id="nbmail"[^>]*>\(?(\d+)\)?"#,
-            #"class="nbmail"[^>]*>\(?(\d+)\)?"#,
-            #"nbmail[^>]*>\s*\((\d+)"#
-        ]
-        for p in pats {
-            if let m = regexGroups(html, pattern: p).first, m.count > 1, let n = Int(m[1]) {
-                return n
-            }
+    // MARK: URL / iframe / ID yardımcıları
+
+    private func mutlakURL(_ src: String) -> URL? {
+        let temiz = src.trimmingCharacters(in: .whitespacesAndNewlines)
+        if temiz.isEmpty { return nil }
+        if temiz.hasPrefix("http://") || temiz.hasPrefix("https://") {
+            return URL(string: temiz)
         }
-        return 0
+        let base = URL(string: "https://yopmail.com")!
+        if temiz.hasPrefix("//") {
+            return URL(string: "https:" + temiz)
+        }
+        if temiz.hasPrefix("/") {
+            return URL(string: temiz, relativeTo: base)?.absoluteURL
+        }
+        return URL(string: "/" + temiz, relativeTo: base)?.absoluteURL
     }
 
-    private func extractIDs(_ html: String) -> [String] {
-        var seen = Set<String>()
-        var out: [String] = []
+    private func extractIframeSrc(_ html: String, id: String) -> String? {
+        let pat1 = #"<iframe[^>]*id="\#(id)"[^>]*src="([^"]+)""#
+        if let m = regexGroups(html, pattern: pat1).first, m.count > 1 {
+            return m[1].replacingOccurrences(of: "&amp;", with: "&")
+        }
+        let pat2 = #"<iframe[^>]*src="([^"]+)"[^>]*id="\#(id)""#
+        if let m = regexGroups(html, pattern: pat2).first, m.count > 1 {
+            return m[1].replacingOccurrences(of: "&amp;", with: "&")
+        }
+        let pat3 = #"id="\#(id)"[^>]*src="([^"]+)""#
+        if let m = regexGroups(html, pattern: pat3).first, m.count > 1 {
+            return m[1].replacingOccurrences(of: "&amp;", with: "&")
+        }
+        return nil
+    }
+
+    private func engelVarMi(_ html: String, status: Int) -> Bool {
+        if status == 429 || status == 503 || status == 403 { return true }
+        let lower = html.lowercased()
+        let kelimeler = ["captcha", "waiting page", "game", "challenge", "robot", "verify you", "blocked"]
+        return kelimeler.contains { lower.contains($0) }
+    }
+
+    private func extractMailIDs(_ inboxHTML: String) -> [String] {
+        var ids = Set<String>()
         let pats = [
             #"id="(m\d+)""#,
             #"data-id="(m\d+)""#,
-            #"onclick="[^"]*id=(m\d+)"#
+            #"onclick="[^"]*openMail\(['"](m\d+)['"]"#,
+            #"openMail\(['"](m\d+)['"]"#,
+            #"href="[^"]*[?&]id=(m\d+)"#
         ]
         for p in pats {
-            for m in regexGroups(html, pattern: p) {
-                if m.count > 1, !seen.contains(m[1]) {
-                    seen.insert(m[1])
-                    out.append(m[1])
-                }
+            for m in regexGroups(inboxHTML, pattern: p) {
+                if m.count > 1, !m[1].isEmpty { ids.insert(m[1]) }
             }
         }
-        return out.sorted { a, b in
+        if ids.isEmpty {
+            let count = inboxHTML.components(separatedBy: "class=\"lm\"").count - 1
+            if count > 0 {
+                return (1...min(count, yopMaxMail)).map { "m\($0)" }
+            }
+        }
+        return Array(ids).sorted { a, b in
             (Int(a.dropFirst()) ?? 0) < (Int(b.dropFirst()) ?? 0)
         }
-    }
-
-    private func extractBody(_ html: String) -> String {
-        var candidate = html
-        let anchors = [
-            #"id="mailmillieu""#,
-            #"class="emailbody""#,
-            #"class="mailview""#,
-            #"id="mailcontent""#
-        ]
-        for a in anchors {
-            if let range = html.range(of: a, options: .regularExpression) {
-                let rest = String(html[range.lowerBound...])
-                if let start = rest.firstIndex(of: ">") {
-                    candidate = String(rest[rest.index(after: start)...])
-                    break
-                }
-            }
-        }
-        return stripHTML(candidate)
     }
 
     private func extractSender(_ html: String) -> (name: String, email: String) {
@@ -255,9 +263,7 @@ actor YopmailService {
         for p in pats {
             if let m = regexGroups(html, pattern: p).first, m.count > 1 {
                 let s = m[1].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !s.isEmpty && !s.lowercased().hasPrefix("yopmail") {
-                    return s
-                }
+                if !s.isEmpty && !s.lowercased().hasPrefix("yopmail") { return s }
             }
         }
         return "(konu yok)"
@@ -278,76 +284,96 @@ actor YopmailService {
         return "-"
     }
 
+    private func extractBody(_ html: String) -> String {
+        var candidate = html
+        let anchors = [
+            #"id="mailmillieu""#,
+            #"class="emailbody""#,
+            #"class="mailview""#,
+            #"id="mailcontent""#
+        ]
+        for a in anchors {
+            if let range = html.range(of: a, options: .regularExpression) {
+                let rest = String(html[range.lowerBound...])
+                if let start = rest.firstIndex(of: ">") {
+                    candidate = String(rest[rest.index(after: start)...])
+                    break
+                }
+            }
+        }
+        return stripHTML(candidate)
+    }
+
+    // MARK: Ana kontrol
+
     func check(adres: String) async -> YopSonuc {
         let trimmed = adres.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return YopSonuc(id: UUID(), adres: adres, mailSayisi: 0, ozetler: [], durum: .notr, hataTipi: "bos", hataMesaji: nil)
         }
         let user = (trimmed.split(separator: "@").first.map(String.init) ?? trimmed).lowercased()
-        let gecerli = user.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
-        if !gecerli || user.isEmpty {
+        let gecerli = !user.isEmpty && user.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
+        if !gecerli {
             return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "gecersiz", hataMesaji: "Geçersiz kullanıcı adı")
         }
 
         await ensureHome()
         try? await Task.sleep(nanoseconds: 250_000_000)
 
-        let inboxURLs = [
-            "https://yopmail.com/en/inbox?login=\(user)",
-            "https://yopmail.com/en/?login=\(user)"
-        ]
-        var inboxHTML: String?
-        var lastStatus = 0
-        for urlStr in inboxURLs {
-            if Task.isCancelled {
-                return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "iptal", hataMesaji: nil)
-            }
-            guard let url = URL(string: urlStr) else { continue }
-            do {
-                let (html, status) = try await fetchWithRetry(url)
-                lastStatus = status
-                let lower = html.lowercased()
-                if lower.contains("captcha") || status == 429 || status == 503 {
-                    await forceRefreshHome()
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    continue
+        // 1) Ana inbox sayfası
+        guard let inboxPageURL = URL(string: "https://yopmail.com/en/inbox?login=\(user)\(ypQuery())") else {
+            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "url", hataMesaji: nil)
+        }
+
+        var pageHTML: String
+        do {
+            let (html, status) = try await fetchWithRetry(inboxPageURL)
+            if engelVarMi(html, status: status) {
+                await forceRefreshHome()
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if let again = try? await fetchWithRetry(inboxPageURL, attempts: 2) {
+                    if engelVarMi(again.0, status: again.1) {
+                        return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "captcha", hataMesaji: "Yopmail engeli (CAPTCHA/limit)")
+                    }
+                    pageHTML = again.0
+                } else {
+                    return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "ag", hataMesaji: "Inbox yeniden alınamadı")
                 }
-                inboxHTML = html
-                break
-            } catch {
-                continue
+            } else {
+                pageHTML = html
+            }
+        } catch {
+            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "ag", hataMesaji: "Inbox alınamadı")
+        }
+
+        // 2) ifinbox iFrame'i
+        if let src = extractIframeSrc(pageHTML, id: "ifinbox"), let ifinboxURL = mutlakURL(src) {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if let (inboxHTML, status) = try? await fetchWithRetry(ifinboxURL, attempts: 2),
+               !engelVarMi(inboxHTML, status: status) {
+                return await parseInboxHTML(inboxHTML, user: user, adres: trimmed)
             }
         }
 
-        guard let html = inboxHTML else {
-            let tip = lastStatus == 429 ? "limit" : (lastStatus == 503 ? "servis" : "ag")
-            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: tip, hataMesaji: "Inbox alınamadı (HTTP \(lastStatus))")
-        }
+        // 3) Fallback: ana sayfada liste varsa
+        return await parseInboxHTML(pageHTML, user: user, adres: trimmed)
+    }
 
-        let count = extractCount(html)
-        let extracted = extractIDs(html)
-        let domCount = html.components(separatedBy: "class=\"m\"").count - 1
-        let gercekSayi = max(count, extracted.count, domCount)
+    // MARK: Inbox parse
 
-        if gercekSayi == 0 {
-            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .notr, hataTipi: nil, hataMesaji: nil)
-        }
-
-        let ids: [String]
-        if extracted.isEmpty {
-            let n = min(gercekSayi, yopMaxMail)
-            ids = (1...n).map { "m\($0)" }
-        } else {
-            ids = Array(extracted.prefix(yopMaxMail))
+    private func parseInboxHTML(_ html: String, user: String, adres: String) async -> YopSonuc {
+        let ids = extractMailIDs(html)
+        if ids.isEmpty {
+            return YopSonuc(id: UUID(), adres: adres, mailSayisi: 0, ozetler: [], durum: .notr, hataTipi: nil, hataMesaji: nil)
         }
 
         var ozetler: [YopMailOzeti] = []
-        for (i, mid) in ids.enumerated() {
+        for (i, mid) in ids.prefix(yopMaxMail).enumerated() {
             if Task.isCancelled { break }
-            if i > 0 {
-                try? await Task.sleep(nanoseconds: yopDelayMail)
-            }
-            guard let mailURL = URL(string: "https://yopmail.com/en/mail?b=\(user)&id=\(mid)") else { continue }
+            if i > 0 { try? await Task.sleep(nanoseconds: yopDelayMail) }
+
+            let mailURLStr = "https://yopmail.com/en/mail?b=\(user)&id=\(mid)\(ypQuery())"
+            guard let mailURL = URL(string: mailURLStr) else { continue }
             guard let (mailHTML, _) = try? await fetchWithRetry(mailURL, attempts: 2) else { continue }
 
             let (gAd, gEmail) = extractSender(mailHTML)
@@ -369,12 +395,12 @@ actor YopmailService {
 
         let durum: YopDurum
         if ozetler.isEmpty {
-            durum = gercekSayi > 0 ? .kirmizi : .notr
+            durum = ids.isEmpty ? .notr : .kirmizi
         } else {
             durum = ozetler.contains { $0.markaVar } ? .yesil : .kirmizi
         }
 
-        return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: gercekSayi, ozetler: ozetler, durum: durum, hataTipi: nil, hataMesaji: nil)
+        return YopSonuc(id: UUID(), adres: adres, mailSayisi: ids.count, ozetler: ozetler, durum: durum, hataTipi: nil, hataMesaji: nil)
     }
 }
 
@@ -420,18 +446,15 @@ final class YopViewModel: ObservableObject {
         scanTask = Task { [weak self] in
             for (i, adres) in tekil.enumerated() {
                 if Task.isCancelled { break }
-
                 while await MainActor.run(body: { self?.duraklatildi ?? false }) {
                     if Task.isCancelled { break }
                     try? await Task.sleep(nanoseconds: 200_000_000)
                 }
                 if Task.isCancelled { break }
-
                 if i > 0 {
                     let ns = UInt64(delayMs * 1_000_000)
                     try? await Task.sleep(nanoseconds: ns)
                 }
-
                 await MainActor.run { self?.aktifAdres = adres }
                 let s = await serv.check(adres: adres)
                 await MainActor.run {
@@ -460,9 +483,7 @@ final class YopViewModel: ObservableObject {
         aktifAdres = ""
     }
 
-    func duraklatToggle() {
-        duraklatildi.toggle()
-    }
+    func duraklatToggle() { duraklatildi.toggle() }
 
     func temizle() {
         sonuclar = []
@@ -478,7 +499,7 @@ final class YopViewModel: ObservableObject {
 struct YopmailCheckerView: View {
     @ObservedObject private var vm = YopViewModel.shared
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
-    @AppStorage("yopDelayMs") private var delayMs: Double = 1200
+    @AppStorage("yopDelayMs") private var delayMs: Double = 2000
     @State private var secili: YopSonuc?
     @State private var filtre = 0
     @State private var arama = ""
@@ -508,9 +529,7 @@ struct YopmailCheckerView: View {
     private var jsonExport: String {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let d = try? enc.encode(vm.sonuclar), let s = String(data: d, encoding: .utf8) {
-            return s
-        }
+        if let d = try? enc.encode(vm.sonuclar), let s = String(data: d, encoding: .utf8) { return s }
         return "[]"
     }
 
@@ -519,12 +538,8 @@ struct YopmailCheckerView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 inputCard(accent)
-                if vm.toplam > 0 {
-                    progressCard(accent)
-                }
-                if !vm.sonuclar.isEmpty {
-                    resultsCard(accent)
-                }
+                if vm.toplam > 0 { progressCard(accent) }
+                if !vm.sonuclar.isEmpty { resultsCard(accent) }
             }
             .padding(10)
         }
@@ -561,8 +576,7 @@ struct YopmailCheckerView: View {
                         } label: {
                             Label(vm.duraklatildi ? "Devam Et" : "Duraklat",
                                   systemImage: vm.duraklatildi ? "play.fill" : "pause.fill")
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
                                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.85)))
                                 .foregroundColor(.white)
                         }
@@ -571,8 +585,7 @@ struct YopmailCheckerView: View {
                             vm.iptal()
                         } label: {
                             Label("İptal", systemImage: "stop.fill")
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
                                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.85)))
                                 .foregroundColor(.white)
                         }
@@ -587,8 +600,7 @@ struct YopmailCheckerView: View {
                                 Image(systemName: "play.fill")
                                 Text("Başlat")
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
                             .background(RoundedRectangle(cornerRadius: 10).fill(accent.opacity(0.9)))
                             .foregroundColor(.white)
                         }
@@ -609,7 +621,7 @@ struct YopmailCheckerView: View {
                 HStack(spacing: 6) {
                     Text("Adres arası bekleme").font(.caption2).foregroundColor(.gray)
                     Spacer()
-                    ForEach([500.0, 800.0, 1200.0, 2000.0], id: \.self) { v in
+                    ForEach([500.0, 1000.0, 2000.0, 3000.0], id: \.self) { v in
                         Button {
                             delayMs = v
                             Haptics.light()
@@ -632,31 +644,20 @@ struct YopmailCheckerView: View {
     private func progressCard(_ accent: Color) -> some View {
         ATCard(title: "İLERLEME", accent: accent) {
             VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: Double(vm.ilerleme), total: Double(max(vm.toplam, 1)))
-                    .tint(accent)
+                ProgressView(value: Double(vm.ilerleme), total: Double(max(vm.toplam, 1))).tint(accent)
                 HStack {
                     Text("\(vm.ilerleme) / \(vm.toplam)").font(.caption2).foregroundColor(.gray)
                     Spacer()
-                    if vm.hataSayisi > 0 {
-                        Text("hata: \(vm.hataSayisi)").font(.caption2).foregroundColor(.orange)
-                    }
-                    if vm.bosSayisi > 0 {
-                        Text("boş: \(vm.bosSayisi)").font(.caption2).foregroundColor(.gray)
-                    }
-                    if yesilSayisi > 0 {
-                        Text("✓ \(yesilSayisi)").font(.caption2).foregroundColor(.green)
-                    }
-                    if kirmiziSayisi > 0 {
-                        Text("✗ \(kirmiziSayisi)").font(.caption2).foregroundColor(.red)
-                    }
+                    if vm.hataSayisi > 0 { Text("hata: \(vm.hataSayisi)").font(.caption2).foregroundColor(.orange) }
+                    if vm.bosSayisi > 0 { Text("boş: \(vm.bosSayisi)").font(.caption2).foregroundColor(.gray) }
+                    if yesilSayisi > 0 { Text("✓ \(yesilSayisi)").font(.caption2).foregroundColor(.green) }
+                    if kirmiziSayisi > 0 { Text("✗ \(kirmiziSayisi)").font(.caption2).foregroundColor(.red) }
                 }
                 if vm.calisiyor && !vm.aktifAdres.isEmpty {
                     HStack(spacing: 6) {
                         ProgressView().scaleEffect(0.6)
                         Text(vm.aktifAdres).font(.caption2).foregroundColor(.gray).lineLimit(1)
-                        if vm.duraklatildi {
-                            Text("· duraklatıldı").font(.caption2).foregroundColor(.orange)
-                        }
+                        if vm.duraklatildi { Text("· duraklatıldı").font(.caption2).foregroundColor(.orange) }
                     }
                 }
             }
@@ -674,20 +675,14 @@ struct YopmailCheckerView: View {
                         filtreChip("Kırmızı", sayi: kirmiziSayisi, idx: 2, renk: .red)
                     }
                 }
-
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundColor(.gray).font(.caption)
                     TextField("Ara (adres, gönderen, konu, içerik)", text: $arama)
-                        .font(.footnote)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .font(.footnote).autocorrectionDisabled().textInputAutocapitalization(.never)
                     if !arama.isEmpty {
-                        Button {
-                            arama = ""
-                        } label: {
+                        Button { arama = "" } label: {
                             Image(systemName: "xmark.circle.fill").foregroundColor(.gray).font(.caption)
-                        }
-                        .buttonStyle(.plain)
+                        }.buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 6)
@@ -695,9 +690,7 @@ struct YopmailCheckerView: View {
 
                 ShareLink(item: jsonExport) {
                     Label("JSON Dışa Aktar", systemImage: "square.and.arrow.up")
-                        .font(.caption)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .font(.caption).frame(maxWidth: .infinity).padding(.vertical, 8)
                         .background(RoundedRectangle(cornerRadius: 8).fill(accent.opacity(0.15)))
                         .foregroundColor(accent)
                 }
@@ -706,9 +699,7 @@ struct YopmailCheckerView: View {
                     Text("Filtreye uygun sonuç yok").font(.caption).foregroundColor(.gray)
                         .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 8)
                 } else {
-                    ForEach(filtrelenmis) { s in
-                        sonucSatiri(s)
-                    }
+                    ForEach(filtrelenmis) { s in sonucSatiri(s) }
                 }
             }
         }
@@ -728,8 +719,7 @@ struct YopmailCheckerView: View {
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Capsule().fill(sec ? renk.opacity(0.85) : Color.gray.opacity(0.15)))
             .foregroundColor(sec ? .white : .primary)
-        }
-        .buttonStyle(.plain)
+        }.buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -746,9 +736,7 @@ struct YopmailCheckerView: View {
                     Text(s.adres).font(.system(.footnote, design: .monospaced)).foregroundColor(.primary)
                     HStack(spacing: 6) {
                         Text("\(s.mailSayisi) mail").font(.caption2).foregroundColor(.gray)
-                        if eslesme > 0 {
-                            Text("· \(eslesme) eşleşme").font(.caption2).foregroundColor(.green)
-                        }
+                        if eslesme > 0 { Text("· \(eslesme) eşleşme").font(.caption2).foregroundColor(.green) }
                     }
                 }
                 Spacer()
@@ -757,8 +745,7 @@ struct YopmailCheckerView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10).fill(renk.opacity(0.08)))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(renk.opacity(0.3), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
+        }.buttonStyle(.plain)
     }
 }
 
@@ -784,9 +771,7 @@ struct YopDetayView: View {
                             Text("Mesaj içeriği alınamadı").font(.footnote).foregroundColor(.gray)
                         }
                     } else {
-                        ForEach(sonuc.ozetler) { ozet in
-                            mailKarti(ozet)
-                        }
+                        ForEach(sonuc.ozetler) { ozet in mailKarti(ozet) }
                     }
                 }
                 .padding(10)
@@ -794,14 +779,10 @@ struct YopDetayView: View {
             .navigationTitle(sonuc.adres)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Kapat") { dismiss() }
-                }
+                ToolbarItem(placement: .confirmationAction) { Button("Kapat") { dismiss() } }
                 ToolbarItem(placement: .navigationBarLeading) {
                     if !sonuc.ozetler.isEmpty {
-                        ShareLink(item: tumIcerik) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
+                        ShareLink(item: tumIcerik) { Image(systemName: "square.and.arrow.up") }
                     }
                 }
             }
@@ -818,19 +799,16 @@ struct YopDetayView: View {
                 }
                 ATRow(key: "Konu", value: ozet.konu)
                 ATRow(key: "Tarih", value: ozet.tarih)
-
                 if !ozet.eslesenMarkalar.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(ozet.eslesenMarkalar, id: \.self) { m in
-                            Text(m)
-                                .font(.caption2.bold())
+                            Text(m).font(.caption2.bold())
                                 .padding(.horizontal, 8).padding(.vertical, 3)
                                 .background(Capsule().fill(Color.green.opacity(0.2)))
                                 .foregroundColor(.green)
                         }
                     }
                 }
-
                 if !ozet.kodlar.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Kodlar (kopyalamak için tıkla)").font(.caption2).foregroundColor(.gray)
@@ -841,35 +819,27 @@ struct YopDetayView: View {
                                         UIPasteboard.general.string = k
                                         Haptics.light()
                                     } label: {
-                                        Text(k)
-                                            .font(.system(.footnote, design: .monospaced).bold())
+                                        Text(k).font(.system(.footnote, design: .monospaced).bold())
                                             .padding(.horizontal, 10).padding(.vertical, 5)
                                             .background(Capsule().fill(Color.green.opacity(0.25)))
                                             .foregroundColor(.green)
-                                    }
-                                    .buttonStyle(.plain)
+                                    }.buttonStyle(.plain)
                                 }
                             }
                         }
                     }
                 }
-
                 Divider()
-
                 Text(ozet.icerik.isEmpty ? "(içerik boş)" : ozet.icerik)
                     .font(.system(.footnote, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-
                 Button {
                     UIPasteboard.general.string = ozet.icerik
                     Haptics.light()
                 } label: {
-                    Label("İçeriği Kopyala", systemImage: "doc.on.doc")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(accent)
+                    Label("İçeriği Kopyala", systemImage: "doc.on.doc").font(.caption)
+                }.buttonStyle(.plain).foregroundColor(accent)
             }
         }
     }
