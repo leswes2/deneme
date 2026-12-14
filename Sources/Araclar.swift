@@ -68,6 +68,7 @@ struct ATAraclarView: View {
         ("Hash", "number"),
         ("Video", "video"),
         ("E-posta", "envelope"),
+        ("Yopmail", "envelope.badge"),
         ("Wi-Fi", "wifi")
     ]
 
@@ -204,6 +205,7 @@ struct ATAraclarView: View {
                     case 1: HXHashView()
                     case 2: VIVideoView()
                     case 3: EpostaView()
+                    case 4: YopmailCheckerView()
                     default: WFWifiView()
                     }
                 }
