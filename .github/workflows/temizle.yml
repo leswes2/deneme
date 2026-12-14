@@ -1,0 +1,18 @@
+name: Temizle - Tum Artifactlari Sil
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+jobs:
+  temizle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Artifact'lari sil
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="${{ github.repository }}"
+          gh api "repos/$REPO/actions/artifacts" --paginate -q '.artifacts[].id' | while read -r id; do
+            echo "Siliniyor: $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+          done
