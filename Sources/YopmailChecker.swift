@@ -3,8 +3,6 @@ import SwiftUI
 import Foundation
 
 private let yopUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-private let yopDelayMail: UInt64 = 1_200_000_000
-private let yopMaxMail = 10
 
 // MARK: - Modeller
 
@@ -21,9 +19,7 @@ struct YopMailOzeti: Identifiable, Codable, Hashable {
     let kodlar: [String]
 }
 
-enum YopDurum: String, Codable {
-    case yesil, kirmizi, notr, hata
-}
+enum YopDurum: String, Codable { case yesil, kirmizi, notr, hata }
 
 struct YopSonuc: Identifiable, Codable {
     let id: UUID
@@ -35,86 +31,69 @@ struct YopSonuc: Identifiable, Codable {
     let hataMesaji: String?
 }
 
-// MARK: - Servis
+// MARK: - Servis (API tabanlı)
 
 actor YopmailService {
     private let session: URLSession
-    private var homeDone = false
-    private var ypToken: String?
 
     init() {
         let config = URLSessionConfiguration.default
         config.httpCookieStorage = HTTPCookieStorage.shared
         config.httpShouldSetCookies = true
         config.httpCookieAcceptPolicy = .always
-        config.timeoutIntervalForRequest = 25
-        config.timeoutIntervalForResource = 90
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 60
         self.session = URLSession(configuration: config)
     }
 
-    private func request(_ url: URL) async throws -> (String, Int) {
+    // Her adres için yeni oturum kurar (cookie + yp token)
+    private func openSession(for mailbox: String) async throws {
+        // 1) Ana sayfayı ziyaret et (çerezler ve yp token için)
+        let base = URL(string: "https://yopmail.com/en/")!
+        var req = URLRequest(url: base)
+        req.setValue(yopUserAgent, forHTTPHeaderField: "User-Agent")
+        _ = try await session.data(for: req)
+
+        // 2) Login formunu POST et
+        let loginURL = URL(string: "https://yopmail.com/en/")!
+        var form = URLRequest(url: loginURL)
+        form.httpMethod = "POST"
+        form.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        form.setValue(yopUserAgent, forHTTPHeaderField: "User-Agent")
+        let body = "login=\(mailbox)&domain=yopmail.com"
+        form.httpBody = body.data(using: .utf8)
+        _ = try await session.data(for: form)
+
+        try? await Task.sleep(nanoseconds: 300_000_000)
+    }
+
+    // API: inbox listesi (JSON)
+    private func fetchInboxJSON(for mailbox: String) async throws -> [[String: Any]] {
+        let url = URL(string: "https://yopmail.com/api/inbox.php?login=\(mailbox)&domain=yopmail.com")!
         var req = URLRequest(url: url)
-        req.httpMethod = "GET"
         req.setValue(yopUserAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("https://yopmail.com/", forHTTPHeaderField: "Referer")
-        req.setValue("tr-TR,tr;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
         let (data, resp) = try await session.data(for: req)
-        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        return (String(data: data, encoding: .utf8) ?? "", status)
-    }
-
-    private func fetchWithRetry(_ url: URL, attempts: Int = 3) async throws -> (String, Int) {
-        var sonHata: Error?
-        for i in 1...attempts {
-            if Task.isCancelled { throw CancellationError() }
-            do {
-                return try await request(url)
-            } catch {
-                sonHata = error
-                if i < attempts {
-                    try? await Task.sleep(nanoseconds: UInt64(i) * 1_000_000_000)
-                }
-            }
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NSError(domain: "yop", code: (resp as? HTTPURLResponse)?.statusCode ?? -1)
         }
-        throw sonHata ?? NSError(domain: "yop", code: -1)
-    }
-
-    private func ensureHome() async {
-        if homeDone { return }
-        if let url = URL(string: "https://yopmail.com/en/") {
-            if let (html, _) = try? await fetchWithRetry(url, attempts: 2) {
-                if let m = regexGroups(html, pattern: #"name="yp"\s+value="([^"]+)""#).first, m.count > 1 {
-                    ypToken = m[1]
-                } else if let m = regexGroups(html, pattern: #"var\s+yp\s*=\s*['"]([^'"]+)['"]"#).first, m.count > 1 {
-                    ypToken = m[1]
-                }
-                homeDone = true
-            }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
         }
+        return json
     }
 
-    private func forceRefreshHome() async {
-        homeDone = false
-        ypToken = nil
-        await ensureHome()
-    }
-
-    private func ypQuery() -> String {
-        if let t = ypToken, !t.isEmpty { return "&yp=\(t)" }
-        return ""
-    }
-
-    private func regexGroups(_ text: String, pattern: String) -> [[String]] {
-        guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
-        let ns = text as NSString
-        let matches = rx.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        return matches.map { m in
-            (0..<m.numberOfRanges).map { i in
-                let r = m.range(at: i)
-                if r.location == NSNotFound { return "" }
-                return ns.substring(with: r)
-            }
+    // API: mail içeriği (HTML)
+    private func fetchMailHTML(mailbox: String, mailID: String) async throws -> String {
+        let url = URL(string: "https://yopmail.com/en/mail?b=\(mailbox)&id=\(mailID)")!
+        var req = URLRequest(url: url)
+        req.setValue(yopUserAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://yopmail.com/", forHTTPHeaderField: "Referer")
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw NSError(domain: "yop", code: (resp as? HTTPURLResponse)?.statusCode ?? -1)
         }
+        return String(data: data, encoding: .utf8) ?? ""
     }
 
     private func stripHTML(_ html: String) -> String {
@@ -122,189 +101,11 @@ actor YopmailService {
         t = t.replacingOccurrences(of: "<script[\\s\\S]*?</script>", with: " ", options: .regularExpression)
         t = t.replacingOccurrences(of: "<style[\\s\\S]*?</style>", with: " ", options: .regularExpression)
         t = t.replacingOccurrences(of: "<br[^>]*>", with: "\n", options: .regularExpression)
-        t = t.replacingOccurrences(of: "</(p|div|tr|li|h[1-6]|section|article)>", with: "\n", options: .regularExpression)
         t = t.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
-        let entities: [(String, String)] = [
-            ("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
-            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
-            ("&#x27;", "'"), ("&#x2F;", "/"), ("&#47;", "/")
-        ]
-        for (k, v) in entities { t = t.replacingOccurrences(of: k, with: v) }
-        t = t.replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
-        t = t.replacingOccurrences(of: "\n[ \\t]+", with: "\n", options: .regularExpression)
-        t = t.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        t = t.replacingOccurrences(of: "&nbsp;", with: " ")
+        t = t.replacingOccurrences(of: "&amp;", with: "&")
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-
-    private func eslesenMarkalar(_ text: String) -> [String] {
-        let lower = text.lowercased()
-        var found: [String] = []
-        if lower.contains("tiktok") { found.append("TikTok") }
-        if lower.contains("instagram") { found.append("Instagram") }
-        return found
-    }
-
-    private func kodCikar(_ text: String) -> [String] {
-        guard let rx = try? NSRegularExpression(pattern: #"\b\d{4,8}\b"#) else { return [] }
-        let ns = text as NSString
-        let matches = rx.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        var near: [String] = []
-        var far: [String] = []
-        var seen = Set<String>()
-        let anahtar = ["kod", "code", "verification", "doğrulama", "confirm", "onay", "pin", "otp", "giriş"]
-        for m in matches {
-            let s = ns.substring(with: m.range)
-            if !seen.insert(s).inserted { continue }
-            let start = max(0, m.range.location - 80)
-            let end = min(ns.length, m.range.location + m.range.length + 80)
-            let ctx = ns.substring(with: NSRange(location: start, length: end - start)).lowercased()
-            if anahtar.contains(where: { ctx.contains($0) }) { near.append(s) } else { far.append(s) }
-        }
-        return near + far
-    }
-
-    // MARK: URL / iframe / ID yardımcıları
-
-    private func mutlakURL(_ src: String) -> URL? {
-        let temiz = src.trimmingCharacters(in: .whitespacesAndNewlines)
-        if temiz.isEmpty { return nil }
-        if temiz.hasPrefix("http://") || temiz.hasPrefix("https://") {
-            return URL(string: temiz)
-        }
-        let base = URL(string: "https://yopmail.com")!
-        if temiz.hasPrefix("//") {
-            return URL(string: "https:" + temiz)
-        }
-        if temiz.hasPrefix("/") {
-            return URL(string: temiz, relativeTo: base)?.absoluteURL
-        }
-        return URL(string: "/" + temiz, relativeTo: base)?.absoluteURL
-    }
-
-    private func extractIframeSrc(_ html: String, id: String) -> String? {
-        let pat1 = #"<iframe[^>]*id="\#(id)"[^>]*src="([^"]+)""#
-        if let m = regexGroups(html, pattern: pat1).first, m.count > 1 {
-            return m[1].replacingOccurrences(of: "&amp;", with: "&")
-        }
-        let pat2 = #"<iframe[^>]*src="([^"]+)"[^>]*id="\#(id)""#
-        if let m = regexGroups(html, pattern: pat2).first, m.count > 1 {
-            return m[1].replacingOccurrences(of: "&amp;", with: "&")
-        }
-        let pat3 = #"id="\#(id)"[^>]*src="([^"]+)""#
-        if let m = regexGroups(html, pattern: pat3).first, m.count > 1 {
-            return m[1].replacingOccurrences(of: "&amp;", with: "&")
-        }
-        return nil
-    }
-
-    private func engelVarMi(_ html: String, status: Int) -> Bool {
-        if status == 429 || status == 503 || status == 403 { return true }
-        let lower = html.lowercased()
-        let kelimeler = ["captcha", "waiting page", "game", "challenge", "robot", "verify you", "blocked"]
-        return kelimeler.contains { lower.contains($0) }
-    }
-
-    private func extractMailIDs(_ inboxHTML: String) -> [String] {
-        var ids = Set<String>()
-        let pats = [
-            #"id="(m\d+)""#,
-            #"data-id="(m\d+)""#,
-            #"onclick="[^"]*openMail\(['"](m\d+)['"]"#,
-            #"openMail\(['"](m\d+)['"]"#,
-            #"href="[^"]*[?&]id=(m\d+)"#
-        ]
-        for p in pats {
-            for m in regexGroups(inboxHTML, pattern: p) {
-                if m.count > 1, !m[1].isEmpty { ids.insert(m[1]) }
-            }
-        }
-        if ids.isEmpty {
-            let count = inboxHTML.components(separatedBy: "class=\"lm\"").count - 1
-            if count > 0 {
-                return (1...min(count, yopMaxMail)).map { "m\($0)" }
-            }
-        }
-        return Array(ids).sorted { a, b in
-            (Int(a.dropFirst()) ?? 0) < (Int(b.dropFirst()) ?? 0)
-        }
-    }
-
-    private func extractSender(_ html: String) -> (name: String, email: String) {
-        let pats = [
-            #"class="lm[^"]*"[^>]*title="([^"]+)""#,
-            #"class="lms[^"]*"[^>]*title="([^"]+)""#
-        ]
-        for p in pats {
-            if let m = regexGroups(html, pattern: p).first, m.count > 1 {
-                let raw = m[1]
-                if let emailRange = raw.range(of: #"<([^>]+)>"#, options: .regularExpression) {
-                    let email = String(raw[emailRange]).trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-                    let name = String(raw[..<emailRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-                    return (name.isEmpty ? email : name, email)
-                }
-                return (raw, raw)
-            }
-        }
-        for p in [#"class="lm[^"]*"[^>]*>([^<]+)<"#, #"class="lms[^"]*"[^>]*>([^<]+)<"#] {
-            if let m = regexGroups(html, pattern: p).first, m.count > 1 {
-                let s = m[1].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !s.isEmpty { return (s, "") }
-            }
-        }
-        return ("?", "")
-    }
-
-    private func extractSubject(_ html: String) -> String {
-        let pats = [
-            #"class="lmf[^"]*"[^>]*>([^<]+)<"#,
-            #"class="subject"[^>]*>([^<]+)<"#,
-            #"<title>([^<]+)</title>"#
-        ]
-        for p in pats {
-            if let m = regexGroups(html, pattern: p).first, m.count > 1 {
-                let s = m[1].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !s.isEmpty && !s.lowercased().hasPrefix("yopmail") { return s }
-            }
-        }
-        return "(konu yok)"
-    }
-
-    private func extractDate(_ html: String) -> String {
-        let pats = [
-            #"class="ld"[^>]*>([^<]+)<"#,
-            #"class="date"[^>]*>([^<]+)<"#,
-            #"class="dt"[^>]*>([^<]+)<"#
-        ]
-        for p in pats {
-            if let m = regexGroups(html, pattern: p).first, m.count > 1 {
-                let s = m[1].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !s.isEmpty { return s }
-            }
-        }
-        return "-"
-    }
-
-    private func extractBody(_ html: String) -> String {
-        var candidate = html
-        let anchors = [
-            #"id="mailmillieu""#,
-            #"class="emailbody""#,
-            #"class="mailview""#,
-            #"id="mailcontent""#
-        ]
-        for a in anchors {
-            if let range = html.range(of: a, options: .regularExpression) {
-                let rest = String(html[range.lowerBound...])
-                if let start = rest.firstIndex(of: ">") {
-                    candidate = String(rest[rest.index(after: start)...])
-                    break
-                }
-            }
-        }
-        return stripHTML(candidate)
-    }
-
-    // MARK: Ana kontrol
 
     func check(adres: String) async -> YopSonuc {
         let trimmed = adres.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -312,95 +113,63 @@ actor YopmailService {
             return YopSonuc(id: UUID(), adres: adres, mailSayisi: 0, ozetler: [], durum: .notr, hataTipi: "bos", hataMesaji: nil)
         }
         let user = (trimmed.split(separator: "@").first.map(String.init) ?? trimmed).lowercased()
-        let gecerli = !user.isEmpty && user.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
-        if !gecerli {
-            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "gecersiz", hataMesaji: "Geçersiz kullanıcı adı")
-        }
 
-        await ensureHome()
-        try? await Task.sleep(nanoseconds: 250_000_000)
-
-        // 1) Ana inbox sayfası
-        guard let inboxPageURL = URL(string: "https://yopmail.com/en/inbox?login=\(user)\(ypQuery())") else {
-            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "url", hataMesaji: nil)
-        }
-
-        var pageHTML: String
         do {
-            let (html, status) = try await fetchWithRetry(inboxPageURL)
-            if engelVarMi(html, status: status) {
-                await forceRefreshHome()
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if let again = try? await fetchWithRetry(inboxPageURL, attempts: 2) {
-                    if engelVarMi(again.0, status: again.1) {
-                        return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "captcha", hataMesaji: "Yopmail engeli (CAPTCHA/limit)")
-                    }
-                    pageHTML = again.0
-                } else {
-                    return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "ag", hataMesaji: "Inbox yeniden alınamadı")
-                }
-            } else {
-                pageHTML = html
+            try await openSession(for: user)
+            let inbox = try await fetchInboxJSON(for: user)
+            if inbox.isEmpty {
+                return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .notr, hataTipi: nil, hataMesaji: nil)
             }
+
+            var ozetler: [YopMailOzeti] = []
+            for (i, item) in inbox.prefix(10).enumerated() {
+                guard let mailID = item["id"].map({ "\($0)" }) else { continue }
+                if i > 0 { try? await Task.sleep(nanoseconds: 800_000_000) }
+
+                let html = try await fetchMailHTML(mailbox: user, mailID: mailID)
+                let body = stripHTML(html)
+                let gonderen = (item["from"] as? String) ?? (item["sender"] as? String) ?? "?"
+                let konu = (item["subject"] as? String) ?? "(konu yok)"
+                let tarih = (item["date"] as? String) ?? (item["timestamp"] as? String) ?? "-"
+                let birlesik = gonderen + " " + konu + " " + body
+                let lower = birlesik.lowercased()
+                var markalar: [String] = []
+                if lower.contains("tiktok") { markalar.append("TikTok") }
+                if lower.contains("instagram") { markalar.append("Instagram") }
+                let kodlar = kodCikar(birlesik)
+                let markaVar = !markalar.isEmpty
+
+                ozetler.append(YopMailOzeti(
+                    id: UUID(), sira: i + 1,
+                    gonderenAd: gonderen, gonderenEmail: gonderen,
+                    konu: konu, icerik: body, tarih: tarih,
+                    markaVar: markaVar, eslesenMarkalar: markalar, kodlar: kodlar
+                ))
+            }
+
+            let durum: YopDurum = ozetler.contains { $0.markaVar } ? .yesil : .kirmizi
+            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: inbox.count, ozetler: ozetler, durum: durum, hataTipi: nil, hataMesaji: nil)
         } catch {
-            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: "ag", hataMesaji: "Inbox alınamadı")
+            let nsError = error as NSError
+            let tip = (nsError.code == 429 || nsError.code == 503) ? "limit" : "ag"
+            return YopSonuc(id: UUID(), adres: trimmed, mailSayisi: 0, ozetler: [], durum: .hata, hataTipi: tip, hataMesaji: error.localizedDescription)
         }
-
-        // 2) ifinbox iFrame'i
-        if let src = extractIframeSrc(pageHTML, id: "ifinbox"), let ifinboxURL = mutlakURL(src) {
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if let (inboxHTML, status) = try? await fetchWithRetry(ifinboxURL, attempts: 2),
-               !engelVarMi(inboxHTML, status: status) {
-                return await parseInboxHTML(inboxHTML, user: user, adres: trimmed)
-            }
-        }
-
-        // 3) Fallback: ana sayfada liste varsa
-        return await parseInboxHTML(pageHTML, user: user, adres: trimmed)
     }
 
-    // MARK: Inbox parse
-
-    private func parseInboxHTML(_ html: String, user: String, adres: String) async -> YopSonuc {
-        let ids = extractMailIDs(html)
-        if ids.isEmpty {
-            return YopSonuc(id: UUID(), adres: adres, mailSayisi: 0, ozetler: [], durum: .notr, hataTipi: nil, hataMesaji: nil)
+    private func kodCikar(_ text: String) -> [String] {
+        guard let rx = try? NSRegularExpression(pattern: #"\b\d{4,8}\b"#) else { return [] }
+        let ns = text as NSString
+        let matches = rx.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        var out: [String] = []
+        var seen = Set<String>()
+        let anahtar = ["kod", "code", "verification", "doğrulama", "confirm", "onay", "pin", "otp", "giriş"]
+        for m in matches {
+            let s = ns.substring(with: m.range)
+            if !seen.insert(s).inserted { continue }
+            let ctx = ns.substring(with: NSRange(location: max(0, m.range.location - 80), length: min(160, ns.length - max(0, m.range.location - 80)))).lowercased()
+            if anahtar.contains(where: { ctx.contains($0) }) { out.append(s) }
         }
-
-        var ozetler: [YopMailOzeti] = []
-        for (i, mid) in ids.prefix(yopMaxMail).enumerated() {
-            if Task.isCancelled { break }
-            if i > 0 { try? await Task.sleep(nanoseconds: yopDelayMail) }
-
-            let mailURLStr = "https://yopmail.com/en/mail?b=\(user)&id=\(mid)\(ypQuery())"
-            guard let mailURL = URL(string: mailURLStr) else { continue }
-            guard let (mailHTML, _) = try? await fetchWithRetry(mailURL, attempts: 2) else { continue }
-
-            let (gAd, gEmail) = extractSender(mailHTML)
-            let konu = extractSubject(mailHTML)
-            let tarih = extractDate(mailHTML)
-            let body = extractBody(mailHTML)
-            let birlesik = gAd + " " + gEmail + " " + konu + " " + body
-            let markalar = eslesenMarkalar(birlesik)
-            let kodlar = kodCikar(birlesik)
-            let markaVar = !markalar.isEmpty
-
-            ozetler.append(YopMailOzeti(
-                id: UUID(), sira: i + 1,
-                gonderenAd: gAd, gonderenEmail: gEmail,
-                konu: konu, icerik: body, tarih: tarih,
-                markaVar: markaVar, eslesenMarkalar: markalar, kodlar: kodlar
-            ))
-        }
-
-        let durum: YopDurum
-        if ozetler.isEmpty {
-            durum = ids.isEmpty ? .notr : .kirmizi
-        } else {
-            durum = ozetler.contains { $0.markaVar } ? .yesil : .kirmizi
-        }
-
-        return YopSonuc(id: UUID(), adres: adres, mailSayisi: ids.count, ozetler: ozetler, durum: durum, hataTipi: nil, hataMesaji: nil)
+        return out
     }
 }
 
@@ -517,7 +286,6 @@ struct YopmailCheckerView: View {
                 s.adres.lowercased().contains(q) ||
                 s.ozetler.contains { o in
                     o.gonderenAd.lowercased().contains(q) ||
-                    o.gonderenEmail.lowercased().contains(q) ||
                     o.konu.lowercased().contains(q) ||
                     o.icerik.lowercased().contains(q)
                 }
