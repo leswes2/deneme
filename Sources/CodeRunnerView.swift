@@ -2,13 +2,24 @@
 import SwiftUI
 import WebKit
 import UIKit
+import Combine
 
-// MARK: - Konsol log modeli
+// MARK: - Konsol modeli
 
 struct ConsoleLine: Identifiable {
     let id = UUID()
     let level: String
     let message: String
+
+    var tag: String {
+        switch level {
+        case "error": return "ERR"
+        case "warn": return "WARN"
+        case "info": return "INFO"
+        case "sys": return "SYS"
+        default: return "LOG"
+        }
+    }
 }
 
 final class ConsoleLogStore: ObservableObject {
@@ -35,6 +46,7 @@ struct CodeEditorView: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()
         tv.delegate = context.coordinator
+        context.coordinator.textView = tv
         tv.backgroundColor = .clear
         tv.textColor = .label
         tv.autocorrectionType = .no
@@ -43,25 +55,34 @@ struct CodeEditorView: UIViewRepresentable {
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
         tv.spellCheckingType = .no
-        tv.keyboardType = .asciiCapable
+        tv.keyboardType = .default
+        tv.keyboardDismissMode = .interactive
+        tv.alwaysBounceVertical = true
         tv.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         tv.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
         tv.text = text
 
         let bar = UIToolbar()
         bar.sizeToFit()
-        let flex = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        let done = UIBarButtonItem(title: "Kapat", style: .done, target: context.coordinator, action: #selector(Coordinator.doneTapped))
-        bar.items = [flex, done]
+        let keys = ["Tab", "{", "}", "(", ")", "<", ">", ";"]
+        var items: [UIBarButtonItem] = keys.map {
+            UIBarButtonItem(title: $0, style: .plain, target: context.coordinator, action: #selector(Coordinator.insertTapped(_:)))
+        }
+        items.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+        items.append(UIBarButtonItem(title: "Kapat", style: .done, target: context.coordinator, action: #selector(Coordinator.doneTapped)))
+        bar.items = items
         tv.inputAccessoryView = bar
 
         return tv
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
-        if uiView.text != text {
+        // Sekme değişince binding de değişir; coordinator'ın eski binding'e yazmaması için şart.
+        context.coordinator.parent = self
+        if uiView.markedTextRange == nil, uiView.text != text {
             uiView.text = text
         }
+        uiView.textColor = .label
         if uiView.font?.pointSize != fontSize {
             uiView.font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         }
@@ -73,6 +94,8 @@ struct CodeEditorView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: CodeEditorView
+        weak var textView: UITextView?
+
         init(_ parent: CodeEditorView) { self.parent = parent }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -80,98 +103,253 @@ struct CodeEditorView: UIViewRepresentable {
         }
 
         @objc func doneTapped() {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            textView?.resignFirstResponder()
+        }
+
+        @objc func insertTapped(_ sender: UIBarButtonItem) {
+            guard let tv = textView, let title = sender.title else { return }
+            tv.insertText(title == "Tab" ? "  " : title)
+            parent.text = tv.text
         }
     }
 }
 
-// MARK: - Önizleme (WKWebView sarmalayıcısı)
+// MARK: - Önizleme sahibi (tek WKWebView, boyut değişse de yeniden yaratılmaz)
 
-struct CodeRunnerWebView: UIViewRepresentable {
-    let html: String
-    let runToken: Int
-    let reloadToken: Int
-    let consoleStore: ConsoleLogStore
+final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+final class PreviewHost: NSObject, ObservableObject {
+    let console = ConsoleLogStore()
+    let webView: WKWebView
+    private var lastHTML = ""
 
     static let consoleScriptSource = """
-    (function() {
+    (function () {
+        if (window.__dtConsoleHooked) return;
+        window.__dtConsoleHooked = true;
+        function fmt(a) {
+            try {
+                if (a instanceof Error) return a.stack || (a.name + ': ' + a.message);
+                if (a === undefined) return 'undefined';
+                if (a === null) return 'null';
+                if (typeof a === 'function') return String(a);
+                if (typeof a === 'object') return JSON.stringify(a);
+                return String(a);
+            } catch (e) {
+                try { return String(a); } catch (e2) { return '[okunamadi]'; }
+            }
+        }
         function send(level, args) {
             try {
                 var parts = [];
-                for (var i = 0; i < args.length; i++) {
-                    var a = args[i];
-                    try { parts.push(typeof a === 'object' ? JSON.stringify(a) : String(a)); }
-                    catch (e2) { parts.push(String(a)); }
-                }
+                for (var i = 0; i < args.length; i++) parts.push(fmt(args[i]));
                 window.webkit.messageHandlers.consoleLog.postMessage({ level: level, message: parts.join(' ') });
             } catch (e) {}
         }
-        var orig = { log: console.log, error: console.error, warn: console.warn };
-        console.log = function() { orig.log.apply(console, arguments); send('log', arguments); };
-        console.error = function() { orig.error.apply(console, arguments); send('error', arguments); };
-        console.warn = function() { orig.warn.apply(console, arguments); send('warn', arguments); };
-        window.onerror = function(message, source, lineno, colno, error) {
-            send('error', [String(message) + ' (' + (source || '') + ':' + (lineno || 0) + ':' + (colno || 0) + ')']);
-            return false;
-        };
+        ['log', 'info', 'debug', 'warn', 'error'].forEach(function (name) {
+            var orig = console[name];
+            console[name] = function () {
+                try { orig.apply(console, arguments); } catch (e) {}
+                send(name === 'debug' ? 'log' : name, arguments);
+            };
+        });
+        window.addEventListener('error', function (ev) {
+            var t = ev && ev.target;
+            if (t && t !== window && (t.src || t.href)) {
+                send('error', ['Kaynak yuklenemedi: ' + (t.src || t.href)]);
+                return;
+            }
+            send('error', [String(ev.message) + ' (satir ' + (ev.lineno || 0) + ':' + (ev.colno || 0) + ')']);
+        }, true);
+        window.addEventListener('unhandledrejection', function (ev) {
+            send('error', ['Promise reddedildi: ' + fmt(ev.reason)]);
+        });
     })();
     """
 
-    func makeUIView(context: Context) -> WKWebView {
-        let contentController = WKUserContentController()
-        contentController.add(context.coordinator, name: "consoleLog")
-        let script = WKUserScript(source: Self.consoleScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        contentController.addUserScript(script)
-
+    override init() {
+        let controller = WKUserContentController()
         let config = WKWebViewConfiguration()
-        config.userContentController = contentController
-
-        let webView = WKWebView(frame: .zero, configuration: config)
+        config.userContentController = controller
+        webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        controller.add(WeakScriptHandler(self), name: "consoleLog")
+        controller.addUserScript(WKUserScript(source: Self.consoleScriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.scrollView.bounces = true
-        webView.navigationDelegate = context.coordinator
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+    }
+
+    func load(_ html: String) {
+        lastHTML = html
         webView.loadHTMLString(html, baseURL: nil)
-        context.coordinator.lastHTML = html
-        context.coordinator.lastRunToken = runToken
-        context.coordinator.lastReloadToken = reloadToken
-        return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        if context.coordinator.lastRunToken != runToken {
-            context.coordinator.lastRunToken = runToken
-            context.coordinator.lastHTML = html
-            webView.loadHTMLString(html, baseURL: nil)
-        } else if context.coordinator.lastReloadToken != reloadToken {
-            context.coordinator.lastReloadToken = reloadToken
-            webView.reload()
+    func reload() {
+        console.clear()
+        webView.loadHTMLString(lastHTML, baseURL: nil)
+    }
+
+    static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+}
+
+extension PreviewHost: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "consoleLog",
+              let body = message.body as? [String: Any],
+              let level = body["level"] as? String,
+              let text = body["message"] as? String else { return }
+        console.add(level: level, message: text)
+    }
+}
+
+extension PreviewHost: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        console.add(level: "sys", message: "Yukleme hatasi: \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        console.add(level: "sys", message: "Yukleme hatasi: \(error.localizedDescription)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        console.add(level: "sys", message: "Onizleme sureci sonlandi, yeniden yukleniyor")
+        webView.loadHTMLString(lastHTML, baseURL: nil)
+    }
+}
+
+extension PreviewHost: WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil {
+            webView.load(navigationAction.request)
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard let top = Self.topViewController() else {
+            completionHandler()
+            return
+        }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Tamam", style: .default) { _ in completionHandler() })
+        top.present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard let top = Self.topViewController() else {
+            completionHandler(false)
+            return
+        }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Vazgeç", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "Tamam", style: .default) { _ in completionHandler(true) })
+        top.present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard let top = Self.topViewController() else {
+            completionHandler(nil)
+            return
+        }
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { field in field.text = defaultText }
+        alert.addAction(UIAlertAction(title: "Vazgeç", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "Tamam", style: .default) { [weak alert] _ in
+            completionHandler(alert?.textFields?.first?.text)
+        })
+        top.present(alert, animated: true)
+    }
+}
+
+struct PreviewWebView: UIViewRepresentable {
+    let webView: WKWebView
+
+    func makeUIView(context: Context) -> WKWebView {
+        webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+// MARK: - Konsol paneli
+
+struct ConsolePanel: View {
+    @ObservedObject var store: ConsoleLogStore
+
+    private func color(for level: String) -> Color {
+        switch level {
+        case "error": return .red
+        case "warn": return .yellow
+        case "info": return .cyan
+        case "sys": return .orange
+        default: return .gray
         }
     }
 
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "consoleLog")
-    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Text("Konsol (\(store.lines.count))")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.gray)
+                Spacer()
+                Button("Kopyala") {
+                    UIPasteboard.general.string = store.lines
+                        .map { "[\($0.tag)] \($0.message)" }
+                        .joined(separator: "\n")
+                }
+                .font(.system(size: 11))
+                Button("Temizle") { store.clear() }
+                    .font(.system(size: 11))
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(consoleStore: consoleStore)
-    }
-
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        let consoleStore: ConsoleLogStore
-        var lastHTML: String = ""
-        var lastRunToken: Int = -1
-        var lastReloadToken: Int = -1
-
-        init(consoleStore: ConsoleLogStore) {
-            self.consoleStore = consoleStore
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(store.lines) { line in
+                            Text("[\(line.tag)] \(line.message)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(color(for: line.level))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(line.id)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
+                }
+                .onReceive(store.$lines) { lines in
+                    guard let last = lines.last else { return }
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+            }
         }
-
-        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "consoleLog",
-                  let body = message.body as? [String: Any],
-                  let level = body["level"] as? String,
-                  let text = body["message"] as? String else { return }
-            consoleStore.add(level: level, message: text)
-        }
+        .frame(height: 110)
+        .background(Color(.secondarySystemBackground))
     }
 }
 
@@ -192,7 +370,7 @@ enum CRPreviewSize: Int, Hashable {
     case small = 0, large = 1, fullscreen = 2
 }
 
-enum CRTemplate: String, Identifiable {
+enum CRTemplate: String, Identifiable, CaseIterable {
     case blank, hello, counter
     var id: String { rawValue }
 
@@ -258,43 +436,63 @@ struct CodeRunnerView: View {
     @AppStorage("cr_previewSizeRaw") private var previewSizeRaw: Int = 0
 
     @State private var currentTab: CRTab = .html
-    @State private var runToken = 0
-    @State private var reloadToken = 0
-    @State private var runningHTML = ""
     @State private var showClearAllConfirm = false
     @State private var pendingTemplate: CRTemplate?
-    @StateObject private var console = ConsoleLogStore()
+    @StateObject private var host = PreviewHost()
 
     private var previewSize: CRPreviewSize { CRPreviewSize(rawValue: previewSizeRaw) ?? .small }
     private func setPreviewSize(_ s: CRPreviewSize) { previewSizeRaw = s.rawValue }
+
+    private func isEnabled(_ tab: CRTab) -> Bool {
+        switch tab {
+        case .html: return htmlEnabled
+        case .css: return cssEnabled
+        case .js: return jsEnabled
+        }
+    }
 
     private func combinedHTML() -> String {
         var out = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n"
         out += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
         if cssEnabled {
-            out += "<style>\n\(cssCode)\n</style>\n"
+            let css = cssCode.replacingOccurrences(of: "</style", with: "<\\/style", options: .caseInsensitive)
+            out += "<style>\n\(css)\n</style>\n"
         }
         out += "</head>\n<body>\n"
         if htmlEnabled {
             out += htmlCode + "\n"
         }
         if jsEnabled {
-            out += "<script>\n\(jsCode)\n</script>\n"
+            let js = jsCode.replacingOccurrences(of: "</script", with: "<\\/script", options: .caseInsensitive)
+            out += "<script>\n\(js)\n</script>\n"
         }
         out += "</body>\n</html>"
         return out
     }
 
+    private func wrongPlaceHint() -> String? {
+        guard htmlEnabled else { return nil }
+        let h = htmlCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty, !h.contains("<") else { return nil }
+        let jsLike = ["function", "console.", "document.", "=>", "let ", "const ", "var "]
+        if jsLike.contains(where: { h.contains($0) }) {
+            return "HTML alaninda etiket yok ama JS gibi gorunuyor. Kodu JS sekmesine mi yapistirmak istedin?"
+        }
+        return nil
+    }
+
     private func run() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        console.clear()
-        runningHTML = combinedHTML()
-        runToken += 1
+        host.console.clear()
+        if let hint = wrongPlaceHint() {
+            host.console.add(level: "sys", message: hint)
+        }
+        host.load(combinedHTML())
         Haptics.light()
     }
 
     private func refresh() {
-        reloadToken += 1
+        host.reload()
         Haptics.light()
     }
 
@@ -310,7 +508,7 @@ struct CodeRunnerView: View {
         htmlCode = ""
         cssCode = ""
         jsCode = ""
-        console.clear()
+        host.console.clear()
     }
 
     private func applyTemplate(_ t: CRTemplate) {
@@ -367,6 +565,7 @@ struct CodeRunnerView: View {
                 }
             }
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .confirmationDialog("Tüm alanları ve konsolu sil?", isPresented: $showClearAllConfirm, titleVisibility: .visible) {
             Button("Tümünü temizle", role: .destructive) { clearAll() }
             Button("Vazgeç", role: .cancel) {}
@@ -386,21 +585,30 @@ struct CodeRunnerView: View {
 
     private var controlsHeader: some View {
         VStack(spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 Picker("", selection: $currentTab) {
                     ForEach(CRTab.allCases, id: \.self) { tab in
-                        Text(tab.title).tag(tab)
+                        Text(isEnabled(tab) ? tab.title : tab.title + " ○").tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
 
                 Menu {
-                    ForEach([CRTemplate.blank, .hello, .counter]) { t in
+                    ForEach(CRTemplate.allCases) { t in
                         Button(t.title) { pendingTemplate = t }
                     }
                 } label: {
                     Image(systemName: "doc.badge.plus")
                         .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                }
+
+                Menu {
+                    Button("Bu alanı temizle (\(currentTab.title))") { clearCurrent() }
+                    Button("Tümünü temizle", role: .destructive) { showClearAllConfirm = true }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 18, weight: .semibold))
                         .frame(width: 32, height: 32)
                 }
             }
@@ -409,16 +617,19 @@ struct CodeRunnerView: View {
                 Toggle(isOn: enabledBindingForCurrentTab) {
                     Text("\(currentTab.title) aktif")
                         .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
                 }
                 .toggleStyle(.switch)
                 .fixedSize()
 
                 Spacer()
 
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Text("Yazı")
                         .font(.system(size: 11))
                         .foregroundColor(.gray)
+                        .lineLimit(1)
+                        .fixedSize()
                     Button {
                         fontSize = max(10, fontSize - 1)
                     } label: {
@@ -426,23 +637,12 @@ struct CodeRunnerView: View {
                     }
                     Text("\(Int(fontSize))")
                         .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 20)
+                        .frame(width: 22)
                     Button {
                         fontSize = min(28, fontSize + 1)
                     } label: {
                         Image(systemName: "plus.circle")
                     }
-                }
-
-                Button("Temizle") { clearCurrent() }
-                    .font(.system(size: 12, weight: .semibold))
-
-                Button {
-                    showClearAllConfirm = true
-                } label: {
-                    Text("Tümünü temizle")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.red)
                 }
             }
 
@@ -472,58 +672,21 @@ struct CodeRunnerView: View {
 
     private var editorColumn: some View {
         CodeEditorView(text: bindingForCurrentTab, fontSize: CGFloat(fontSize))
+            .id(currentTab)
             .background(Color(.secondarySystemBackground))
-    }
-
-    private var consolePanel: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Konsol")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.gray)
-                Spacer()
-                Button("Konsolu temizle") { console.clear() }
-                    .font(.system(size: 11))
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, 4)
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(console.lines) { line in
-                            Text(line.message)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(line.level == "error" ? .red : (line.level == "warn" ? .yellow : .gray))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(line.id)
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 4)
-                }
-                .onChange(of: console.lines.count) { _ in
-                    if let last = console.lines.last {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
-                    }
-                }
-            }
-        }
-        .frame(height: 90)
-        .background(Color(.secondarySystemBackground))
     }
 
     private var previewColumn: some View {
         VStack(spacing: 0) {
-            CodeRunnerWebView(html: runningHTML, runToken: runToken, reloadToken: reloadToken, consoleStore: console)
+            PreviewWebView(webView: host.webView)
             Divider()
-            consolePanel
+            ConsolePanel(store: host.console)
         }
     }
 
     private var fullscreenPreview: some View {
         ZStack(alignment: .topTrailing) {
-            CodeRunnerWebView(html: runningHTML, runToken: runToken, reloadToken: reloadToken, consoleStore: console)
+            PreviewWebView(webView: host.webView)
                 .ignoresSafeArea()
             Button {
                 setPreviewSize(.large)
