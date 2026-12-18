@@ -1,4 +1,3 @@
-# project.yml
 name: DarkTools
 options:
   bundleIdPrefix: com.dark
@@ -68,6 +67,8 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - audio
         NSAppTransportSecurity:
