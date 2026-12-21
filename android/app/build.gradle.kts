@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.dark.rat"
+    namespace = "com.hukumdar.app"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.dark.rat"
+        applicationId = "com.hukumdar.app"
         minSdk = 24
         targetSdk = 34
         versionCode = 1
