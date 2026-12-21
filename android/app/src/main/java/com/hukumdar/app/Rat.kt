@@ -23,7 +23,6 @@ import android.hardware.SensorManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.NetworkInterface
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
@@ -54,6 +53,7 @@ import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.net.URL
 import java.util.Locale
@@ -667,7 +667,7 @@ object DeviceInfo {
         sensors.forEach { s ->
             sb.appendLine("• ${s.name}")
             sb.appendLine("  Tip: ${s.type} | Satıcı: ${s.vendor} | Sürüm: ${s.version}")
-            sb.appendLine("  Max aralık: ${s.maxRange} | Çözünürlük: ${s.resolution} | Güç: ${s.power}mA")
+            sb.appendLine("  Max aralık: ${s.maximumRange} | Çözünürlük: ${s.resolution} | Güç: ${s.power}mA")
             sb.appendLine("  Min gecikme: ${s.minDelay}µs")
             sb.appendLine()
         }
