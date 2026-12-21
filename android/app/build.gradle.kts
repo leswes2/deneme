@@ -26,7 +26,20 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
-    buildTypes { debug { isMinifyEnabled = false } }
+    buildTypes {
+        debug {
+            isMinifyEnabled = false
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
 }
 
 dependencies {}
