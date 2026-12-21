@@ -19,7 +19,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Sistem Güncelleme"
+        android:label="dosya"
         android:icon="@android:drawable/sym_def_app_icon"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
