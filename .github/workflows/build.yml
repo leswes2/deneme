@@ -20,11 +20,11 @@ jobs:
           gradle-version: '8.7'
       - name: 1. Android APK Derle
         working-directory: android
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleRelease --no-daemon
       - name: 2. APK'yi dosya.apk olarak iOS Projesine Kopyala
         run: |
           mkdir -p Sources
-          cp android/app/build/outputs/apk/debug/app-debug.apk Sources/dosya.apk
+          cp android/app/build/outputs/apk/release/app-release.apk Sources/dosya.apk
       - name: 3. Orijinalleri birlestir
         run: python3 merge.py
       - name: 4. RLIM duzeltme
