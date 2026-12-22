@@ -19,23 +19,27 @@ struct BilgiKapsamiCard: View {
     @State private var openSet: Set<Int> = []
 
     let kategoriler: [(String, String, String)] = [
-        ("Cihaz Kimliği", "Marka, model, kod adı, üretici, build numarası, fingerprint, seri no, bootloader, board, hardware, radio, Android ID, tags/host/user/time", "device"),
-        ("Sistem", "Android sürümü, SDK, güvenlik yama, çekirdek, ABI, RAM, depolama, ekran (yenileme hızı, HDR, geniş renk gamı), dil, bölge, saat dilimi, karanlık mod, ses seviyeleri, pil (seviye/sıcaklık/voltaj/sağlık/akım), uptime, root/Magisk/Xposed/SELinux/emülatör izleri", "gearshape"),
-        ("Ağ", "Bağlantı türü, roaming, VPN, bağlı Wi-Fi (SSID/BSSID/RSSI/link hızı/frekans/güvenlik), DHCP, ağ geçidi, DNS, arayüzler, operatör/SIM, public IP, modem tespiti (HTTP başlık + port + marka), çevredeki Wi-Fi ağları, yerel ağ taraması", "wifi"),
+        ("Cihaz Kimliği", "Marka, model, kod adı, üretici, build numarası, fingerprint, seri no, bootloader, board, hardware, radio, Android ID, MediaDrm/Widevine, tags/host/user/time", "device"),
+        ("Sistem", "Android sürümü, SDK, güvenlik yama, çekirdek, ABI, CPU governor + min/max/şu anki MHz, RAM toplam/boş/kullanım %, depolama toplam/boş/kullanım %, ekran (yenileme hızı, HDR, geniş renk gamı), dil, bölge, saat dilimi, karanlık mod, ses seviyeleri, mikrofon/speaker durumu, pil (seviye/sıcaklık/voltaj/sağlık/akım), uptime + derin uyku, root/Magisk/Xposed/SELinux/emülatör izleri, GMS/Play Services sürümü", "gearshape"),
+        ("Güvenlik", "Root (Build.TAGS, su yolları, Magisk), geliştirici modu, USB hata ayıklama, ekran kilidi durumu, depolama şifreleme, biyometri kaydı, VPN + tun/tap/wg arayüzleri, HTTP proxy, etkin erişilebilirlik servisleri, cihaz yöneticileri, sistem yaması, vendor yaması", "lock.shield"),
+        ("Ağ", "Bağlantı türü, roaming, VPN, bağlı Wi-Fi (SSID/BSSID/OUI/RSSI/link hızı/frekans/standart/sinyal kalitesi), DHCP, ağ geçidi, DNS, alt ağ maskesi/önek, arayüzler, operatör/SIM, public IP (IPv4 + IPv6), modem tespiti (HTTP başlık + sunucu + auth + başlık + marka), çevredeki Wi-Fi ağları (2.4/5/6GHz, WPA2/WPA3/WEP/açık özeti, sinyal dağılımı, BSSID OUI yoğunluğu, kanal genişliği), yerel ağ taraması (IP + hostname + cihaz türü)", "wifi"),
         ("Sensörler", "Tüm sensörler (ad, tip, satıcı, sürüm, max aralık, çözünürlük, güç, min gecikme) + ivmeölçer 3 sn örnekleme (ortalama/varyans/yorum)", "sensor.tag.radiowaves.forward"),
         ("Uygulamalar", "Kullanıcı ve sistem uygulamaları ayrı tablo: isim, paket adı, UID", "square.grid.2x2"),
-        ("İçerik", "SMS, kişiler, arama geçmişi (izin verildiği an otomatik gönderim)", "envelope"),
+        ("İçerik", "SMS (son 200), son 5 SMS canlı (/sms_yenile), kişiler, arama geçmişi (son 100 + son 25 canlı /arananlar) — izin verildiği an otomatik gönderim", "envelope"),
         ("Kamera", "Arka ve ön kamera fotoğrafı (izin verildiyse)", "camera")
     ]
 
     let sorular: [(String, String)] = [
-        ("APK ne toplar?", "Cihaz kimliği, sistem durumu, ağ/modem/Wi-Fi bilgileri, sensörler ve yüklü uygulamalar. İzin verilirse SMS, kişiler, arama geçmişi ve kamera."),
+        ("APK ne toplar?", "Cihaz kimliği, sistem durumu, güvenlik durumu, ağ/modem/Wi-Fi bilgileri, sensörler ve yüklü uygulamalar. İzin verilirse SMS, kişiler, arama geçmişi ve kamera."),
         ("Veriler nereye gider?", "Telegram Bot API üzerinden C2 kanalına iletilir."),
-        ("İzinler neler?", "SMS, kişiler, arama geçmişi, kamera, konum (Wi-Fi tarama için), bildirim. İzin verilmeyen bilgiler toplanmaz, Telegram'a 'onaylanmadı' mesajı gider."),
-        ("Komutlar neler?", "/kamera /sms /kisiler /arama /yenile /yenile2 /uygulamalar"),
+        ("İzinler neler?", "SMS, kişiler, arama geçmişi, kamera, konum (Wi-Fi tarama için), bildirim, biyometri. İzin verilmeyen bilgiler toplanmaz, Telegram'a 'onaylanmadı' mesajı gider."),
+        ("Komutlar neler?", "/kamera /sms /sms_yenile /kisiler /arama /arananlar /yenile /yenile2 /uygulamalar /wifi /guvenlik"),
         ("MAC adresi alınır mı?", "Hayır. Android 10+ kısıtlaması nedeniyle sıradan uygulamalar MAC adresi okuyamaz. Modem ve yerel cihaz MAC'leri alınamaz."),
         ("Cihaz yeniden başlayınca çalışır mı?", "Evet. BootReceiver ile cihaz açıldığında bildirim gönderilir; kullanıcı dokunursa servis başlar (Android 15+ kısıtlaması)."),
-        ("APK gizleniyor mu?", "Evet. R8/ProGuard ile sınıf ve metot isimleri kısaltılır, log çağrıları temizlenir, APK küçültülür.")
+        ("APK gizleniyor mu?", "Evet. R8/ProGuard ile sınıf ve metot isimleri kısaltılır, log çağrıları temizlenir, APK küçültülür."),
+        ("/sms ile /sms_yenile farkı?", "/sms tüm gelen kutusunu (son 200) dosya olarak gönderir. /sms_yenile yalnızca en son gelen 5 SMS'i canlı olarak mesaj halinde gönderir."),
+        ("/guvenlik ne yapar?", "Root, geliştirici modu, USB hata ayıklama, ekran kilidi, şifreleme, biyometri, VPN, proxy, erişilebilirlik, cihaz admin, sistem ve vendor güvenlik yaması durumunu tek mesajda raporlar."),
+        ("Wi-Fi port taraması var mı?", "Hayır. Hız için port probu kaldırıldı. Sadece modem tespiti (HTTP başlığı/marka) ve yerel ağ cihaz keşfi (IP/hostname/tür) yapılır.")
     ]
 
     var body: some View {
@@ -49,7 +53,7 @@ struct BilgiKapsamiCard: View {
                 .foregroundColor(.white.opacity(0.95))
 
             HStack(spacing: 6) {
-                Text("Virüs 1.1.9")
+                Text("Virüs 1.2.0")
                     .font(.caption2.weight(.bold))
                     .foregroundColor(.white)
                     .padding(.horizontal, 6)
