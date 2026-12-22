@@ -23,6 +23,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.biometrics.BiometricManager
 import android.media.AudioManager
+import android.media.MediaDrm
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
@@ -63,6 +64,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
@@ -719,8 +721,12 @@ object DeviceInfo {
         sb.appendLine("Time             : ${Build.TIME}")
         sb.appendLine("Android ID       : ${try { Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "-" } catch (_: Throwable) { "-" }}")
         sb.appendLine("MediaDrm ID      : ${try {
-            val wv = ctx.getSystemService(Context.MEDIA_DRM_SERVICE) as? android.media.MediaDrm
-            wv?.let { android.media.MediaDrm.getWidevineLevel() } ?: "-"
+            val wvUuid = UUID(-0x121074568629b532L, -0x5c37d8232ae2de13L)
+            val md = MediaDrm(wvUuid)
+            val deviceId = md.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID)
+            val hex = deviceId.joinToString("") { "%02x".format(it) }.take(32)
+            md.close()
+            if (hex.isNotBlank()) hex else "-"
         } catch (_: Throwable) { "-" }}")
         sb.appendLine()
 
