@@ -433,7 +433,6 @@ object DeviceInfo {
         """.trimIndent()
     }
 
-    // YENİ: /guvenlik komutu — CVE hariç tüm güvenlik durumu kontrolleri
     fun guvenlikTara(ctx: Context): String {
         val sb = StringBuilder()
         sb.appendLine("🛡️ **GÜVENLİK TARAMASI**")
@@ -457,7 +456,7 @@ object DeviceInfo {
             sb.appendLine("  Root detay: ${det.joinToString(", ")}")
         }
 
-        // Geliştirici modu / ADB — Android 17 QPR1+ üçüncü taraf uygulamalarda her zaman 0 döner
+        // Geliştirici modu / ADB
         val devRaw = try { Settings.Global.getInt(ctx.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, -1) } catch (_: Throwable) { -1 }
         val adbRaw = try { Settings.Global.getInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, -1) } catch (_: Throwable) { -1 }
         val hiddenByOs = Build.VERSION.SDK_INT >= 37 && devRaw == 0 && adbRaw == 0
@@ -535,20 +534,20 @@ object DeviceInfo {
         } catch (_: Throwable) { "erişilemiyor" }
         sb.appendLine("- Erişilebilirlik: $a11yStr")
 
-        // Cihaz admin
+        // Cihaz admin — DÜZELTİLDİ: it.component.flattenToShortString() -> it.flattenToShortString()
         val adminStr = try {
             val admins = dpm.activeAdmins
-            if (admins == null || admins.isEmpty()) "Yok" else admins.joinToString(", ") { it.component.flattenToShortString() }
+            if (admins == null || admins.isEmpty()) "Yok" else admins.joinToString(", ") { it.flattenToShortString() }
         } catch (_: Throwable) { "erişilemiyor" }
         sb.appendLine("- Cihaz admin: $adminStr")
 
-        // Sistem + vendor yaması
+        // Sistem + vendor yaması — DÜZELTİLDİ: SecurityStateManager yerine yansıma
         sb.appendLine("- Sistem yaması: ${Build.VERSION.SECURITY_PATCH ?: "bilinmiyor"}")
         val vendorSpl = try {
-            if (Build.VERSION.SDK_INT >= 35) {
-                val ssm = ctx.getSystemService("security_state") as? android.security.SecurityStateManager
-                ssm?.globalSecurityState?.getString("vendor_spl") ?: "erişilemiyor"
-            } else "erişilemiyor (API < 35)"
+            val sp = Class.forName("android.os.SystemProperties")
+            val get = sp.getMethod("get", String::class.java, String::class.java)
+            val v = (get.invoke(null, "ro.vendor.build.security_patch", "") as? String) ?: ""
+            if (v.isBlank()) "erişilemiyor" else v
         } catch (_: Throwable) { "erişilemiyor" }
         sb.appendLine("- Vendor yaması: $vendorSpl")
 
@@ -959,7 +958,6 @@ object DeviceInfo {
                 if (results.isEmpty()) {
                     sb.appendLine("Not: Android 10+ tarama sınırlaması (ekran kapalı veya sık istek) nedeniyle boş dönebilir.")
                 } else {
-                    // Özet istatistikler
                     val band24 = results.count { it.frequency in 2400..2500 }
                     val band5 = results.count { it.frequency in 4900..5900 }
                     val band6 = results.count { it.frequency in 5925..7125 }
@@ -983,13 +981,11 @@ object DeviceInfo {
                     sb.appendLine("WPA3/SAE         : $wpa3Count")
                     sb.appendLine("Gizli SSID       : $hiddenCount")
 
-                    // RSSI dağılımı
                     val strong = results.count { it.level >= -60 }
                     val medium = results.count { it.level in -70..-61 }
                     val weak = results.count { it.level < -70 }
                     sb.appendLine("Sinyal (güçlü/orta/zayıf): $strong / $medium / $weak")
 
-                    // BSSID OUI yoğunluğu — aynı üretici/router birden fazla SSID yayıyorsa tespit
                     val ouiCounts = results.mapNotNull { it.BSSID?.take(8)?.uppercase(Locale.ROOT) }
                         .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
                     if (ouiCounts.isNotEmpty()) {
@@ -1019,7 +1015,6 @@ object DeviceInfo {
                             freq >= 5000 -> ((freq - 5000) / 5)
                             else -> 0
                         }
-                        // Kanal genişliği (yaklaşık)
                         val width = if (cap.contains("80MHz")) "80MHz" else if (cap.contains("40MHz")) "40MHz" else "20MHz"
                         sb.appendLine("• $ssid")
                         sb.appendLine("  BSSID: $bssid | Sinyal: ${r.level} dBm | Frekans: $freq MHz ($band, kanal $channel, $width)")
@@ -1110,7 +1105,6 @@ object DeviceInfo {
         }
         out["ports"] = if (open.isEmpty()) "yok" else open.joinToString()
 
-        // UPnP/IGD tespiti — 1900 UDP yanıtı yerine basitçe port açıksa işaretle
         out["upnp"] = if (open.contains(1900) || open.contains(5000)) "olası (1900/5000 açık)" else "tespit edilemedi"
 
         if (!out.containsKey("brand")) {
