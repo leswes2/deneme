@@ -7,8 +7,8 @@ concurrency:
 permissions:
   contents: write
 jobs:
-  build-both:
-    runs-on: macos-latest
+  android:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -21,10 +21,32 @@ jobs:
       - name: 1. Android APK Derle
         working-directory: android
         run: gradle :app:assembleRelease --no-daemon
-      - name: 2. APK'yi dosya.apk olarak iOS Projesine Kopyala
-        run: |
-          mkdir -p Sources
-          cp android/app/build/outputs/apk/release/app-release.apk Sources/dosya.apk
+      - name: 2. APK'yi dosya.apk olarak hazirla
+        run: cp android/app/build/outputs/apk/release/app-release.apk dosya.apk
+      - name: APK'yi iOS isine aktar
+        uses: actions/upload-artifact@v4
+        with:
+          name: DarkTools-apk
+          path: dosya.apk
+          retention-days: 3
+      - name: Release (leswes-apk-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: leswes-apk-latest
+          name: Leswes APK (latest)
+          prerelease: true
+          files: dosya.apk
+
+  ios:
+    needs: android
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: APK'yi indir (Sources/dosya.apk)
+        uses: actions/download-artifact@v4
+        with:
+          name: DarkTools-apk
+          path: Sources
       - name: 3. Orijinalleri birlestir
         run: python3 merge.py
       - name: 4. RLIM duzeltme
@@ -76,10 +98,3 @@ jobs:
           name: DarkTools-ipa
           path: DarkTools.ipa
           retention-days: 1
-      - name: 12. Release (leswes-apk-latest)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: leswes-apk-latest
-          name: Leswes APK (latest)
-          prerelease: true
-          files: Sources/dosya.apk
