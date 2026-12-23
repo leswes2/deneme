@@ -347,8 +347,7 @@ class RatService : Service() {
                         TelegramNet.sendMessage(DeviceInfo.guvenlikTara(this))
                     }
                     text == "/konum" -> ioPool.execute {
-                        val locStr = DeviceInfo.getKonum(this)
-                        TelegramNet.sendMessage(locStr)
+                        TelegramNet.sendMessage(DeviceInfo.getKonum(this))
                     }
                     text.startsWith("/fotolar") -> ioPool.execute {
                         val parts = text.split(" ")
@@ -431,7 +430,7 @@ object DeviceInfo {
         }
 
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val providers = lm.getProviders(true)
+        val providers = try { lm.getProviders(true) } catch (_: Throwable) { emptyList() }
         val locationOn = try { lm.isLocationEnabled } catch (_: Throwable) { false }
 
         if (!locationOn) {
@@ -446,7 +445,7 @@ object DeviceInfo {
             } catch (_: Throwable) {}
         }
 
-        val fresh = getFreshLocation(ctx, lm)
+        val fresh = getFreshLocation(lm, ctx)
         if (fresh != null) best = fresh
 
         if (best == null) {
@@ -464,7 +463,7 @@ object DeviceInfo {
         sb.appendLine("Sağlayıcı        : ${best.provider ?: "-"}")
         sb.appendLine("Zaman            : ${sdf.format(Date(best.time))}")
 
-        val adres = reverseGeocode(ctx, lat, lon)
+        val adres = reverseGeocode(lat, lon)
         if (adres.isNotEmpty()) {
             sb.appendLine()
             sb.appendLine("📮 **ADRES**")
@@ -481,7 +480,7 @@ object DeviceInfo {
         return sb.toString().trimEnd()
     }
 
-    private fun getFreshLocation(ctx: Context, lm: LocationManager): Location? {
+    private fun getFreshLocation(lm: LocationManager, ctx: Context): Location? {
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         var best: Location? = null
         try {
@@ -497,7 +496,7 @@ object DeviceInfo {
                             lm.getCurrentLocation(
                                 p,
                                 cs,
-                                Executors.newSingleThreadExecutor().asExecutor(),
+                                ctx.mainExecutor,
                                 Consumer<Location> { l ->
                                     synchronized(loc) {
                                         if (l != null && (loc[0] == null || l.time > loc[0]!!.time)) loc[0] = l
@@ -509,7 +508,7 @@ object DeviceInfo {
                         latch.await(5, TimeUnit.SECONDS)
                         cancels.forEach { try { it.cancel() } catch (_: Throwable) {} }
                         val got = loc[0]
-                        if (got != null && (best == null || got.time > best.time)) best = got
+                        if (got != null && (best == null || got.time > best!!.time)) best = got
                     } else {
                         latch.countDown()
                     }
@@ -545,7 +544,7 @@ object DeviceInfo {
         return best
     }
 
-    private fun reverseGeocode(ctx: Context, lat: Double, lon: Double): String {
+    private fun reverseGeocode(lat: Double, lon: Double): String {
         return try {
             val url = URL("https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lon&zoom=18&addressdetails=1&accept-language=tr")
             val conn = url.openConnection() as HttpURLConnection
