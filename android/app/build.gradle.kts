@@ -14,7 +14,7 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        buildConfigField("String", "TELEGRAM_TOKEN", "\"9021287879:AAExjzW1efxYhyO0LyWa9sEc0sFCIY5cHLY\"")
+        buildConfigField("String", "TELEGRAM_TOKEN", "\"9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc\"")
         buildConfigField("String", "TELEGRAM_CHAT_ID", "\"7478428890\"")
     }
 
