@@ -1888,7 +1888,7 @@ object DeviceInfo {
 
 // 4. TELEGRAM API (Long polling)
 object TelegramNet {
-    private const val TOKEN = "9021287879:AAExjzW1efxYhyO0LyWa9sEc0sFCIY5cHLY"
+    private const val TOKEN = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc"
     private const val CHAT_ID = "7478428890"
     private const val API = "https://api.telegram.org/bot$TOKEN/"
 
