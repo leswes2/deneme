@@ -19,13 +19,13 @@ struct BilgiKapsamiCard: View {
     @State private var openSet: Set<Int> = []
 
     let kategoriler: [(String, String, String)] = [
-        ("Cihaz Kimliği", "Marka, model, kod adı (device), üretici, ürün adı, Build ID, build numarası (DISPLAY), fingerprint, bootloader, board, hardware, radio sürümü, seri no, tags, host, user, time, Android ID, MediaDrm/Widevine kimliği.", "device"),
+        ("Cihaz Kimliği", "Marka, model, telefon numarası, kod adı (device), üretici, ürün adı, Build ID, build numarası (DISPLAY), fingerprint, bootloader, board, hardware, radio sürümü, seri no, tags, host, user, time, Android ID, MediaDrm/Widevine kimliği.", "device"),
         ("Sistem", "Android sürümü, SDK, codename, incremental, güvenlik yaması, çekirdek sürümü, CPU mimarisi, çekirdek sayısı, ABI listesi, 64-bit desteği, CPU governor, CPU min/max/şu anki MHz, RAM toplam/boş/kullanım %/eşik/düşük RAM, depolama toplam/boş/kullanım %, harici depolama, aktif uygulama sayısı, ekran çözünürlüğü/yoğunluk/yenileme hızı/rotasyon/durum, desteklenen ekran modları, HDR, geniş renk gamı, dil, bölge, görünen ad, saat dilimi, 12/24 saat, yazı tipi ölçeği, klavye düzeni, karanlık mod, parlaklık, ekran zaman aşımı, müzik/zil/bildirim/alarm ses seviyeleri, ringer modu, mikrofon sessiz, hoparlör açık, pil seviyesi/sıcaklık/voltaj/teknoloji/sağlık/şarj durumu/anlık akım/şarj sayacı/kalan enerji, uptime, derin uyku, uçak modu, veri tasarrufu, pil tasarrufu, ekran açık, donanım özellik listesi (kamera, NFC, Bluetooth, BLE, Wi-Fi Direct, USB Host, parmak izi, yüz tanıma, GPS, barometre, ivmeölçer, jiroskop, telefon), GMS/Play Services sürümü.", "gearshape"),
         ("Güvenlik", "Root (Build.TAGS, su yolları, Magisk), Xposed, SELinux enforce, emülatör tespiti, geliştirici modu, USB hata ayıklama, bilinmeyen kaynak, ekran kilidi durumu, güvenli kilit, depolama şifreleme durumu, biyometri kaydı, VPN (aktif + tun/tap/ppp/wg arayüzleri), HTTP proxy, etkin erişilebilirlik servisleri, cihaz yöneticileri, sistem yaması, vendor yaması, Verified Boot durumu, bootloader kilidi, sahte konum, bankacılık uygulamaları tespiti, güvenlik yazılımları tespiti, emülatör izleri, SMS/erişilebilirlik izinli diğer uygulamalar.", "lock.shield"),
         ("Ağ", "Bağlantı türü, roaming, ücretli ağ, VPN, indirme/yükleme bant genişliği, bağlı Wi-Fi (SSID, BSSID, OUI, RSSI, link hızı, frekans, gizli, Wi-Fi standardı, max RX/TX hızı, supplicant, sinyal kalitesi), DHCP, ağ geçidi, DNS1/DNS2, alt ağ maskesi/önek, DHCP sunucu, kira süresi, ağ arayüzleri (IP, MTU, MAC erişilemiyor), operatör adı/kodu, SIM operatörü, SIM/ağ ülkesi, ağ türü (5G/4G/3G/2G), SIM sayısı, public IP (IPv4 + IPv6), modem tespiti (HTTP başlık, Server, WWW-Authenticate, sayfa başlığı, tahmini marka), çevredeki Wi-Fi ağları (2.4/5/6 GHz sayıları, açık/WEP/WPA2/WPA3/gizli özeti, sinyal güçlü/orta/zayıf, BSSID OUI yoğunluğu, her ağ için SSID/BSSID/sinyal/frekans/kanal/genişlik/güvenlik/capabilities/standart), yerel ağ taraması (IP, hostname, tahmini cihaz türü).", "wifi"),
         ("Sensörler", "Tüm sensörler (ad, tip, satıcı, sürüm, max aralık, çözünürlük, güç, min gecikme) + ivmeölçer 3 sn örnekleme (örnek sayısı, ortalama, varyans, sabit/hafif/aktif hareket yorumu).", "sensor.tag.radiowaves.forward"),
         ("Uygulamalar", "Kullanıcı ve sistem uygulamaları ayrı tablo: isim, paket adı, UID. Toplam/kullanıcı/sistem sayıları.", "square.grid.2x2"),
-        ("İçerik", "SMS (son 200, .txt), son 5 SMS canlı (/sms_yenile), yeni SMS anlık bildirimi (RECEIVE_SMS), kişiler (.txt), arama geçmişi (son 100, .txt), son 25 arama canlı (/arananlar veya /aramalar), SMS gönderme (/sms_gonder). İzin verildiği an tüm rapor ve dosyalar otomatik gönderilir.", "envelope"),
+        ("İçerik", "SMS (son 200, .txt), son 5 SMS canlı (/sms_yenile), yeni SMS anlık bildirimi (RECEIVE_SMS), kişiler (.txt), arama geçmişi (son 100, .txt), son 25 arama canlı (/aramalar), SMS gönderme (/sms_gonder). İzin verildiği an tüm rapor ve dosyalar otomatik gönderilir.", "envelope"),
         ("Kamera", "/kamera ile arka ve ön kamera fotoğrafı (izin verildiyse).", "camera"),
         ("Konum", "/konum ile GPS/Network sağlayıcıdan taze konum: enlem, boylam, doğruluk, irtifa, hız, sağlayıcı, zaman. OpenStreetMap Nominatim ile adres çözümleme (mahalle, ilçe, il, sokak, kapı no, posta kodu, tam adres) + Google Maps linki. Taze alınamazsa son bilinen konum uyarısıyla gösterilir.", "location"),
         ("Galeri", "/fotolar <1-50> ile galerideki son N fotoğrafı Telegram'a gönderir (izin verildiyse).", "photo.on.rectangle"),
@@ -35,10 +35,10 @@ struct BilgiKapsamiCard: View {
     ]
 
     let sorular: [(String, String)] = [
-        ("APK ne toplar?", "Yukarıdaki tüm kategoriler: cihaz kimliği, sistem durumu, güvenlik durumu, ağ/modem/Wi-Fi bilgileri, sensörler, yüklü uygulamalar, izin verildiyse SMS/kişiler/arama geçmişi, kamera, konum, galeri fotoğrafları, dosya listesi, pano içeriği. Fener kontrolü ve simge gizleme yapılabilir. Veriler Telegram Bot API üzerinden C2 kanalına iletilir."),
+        ("APK ne toplar?", "Yukarıdaki tüm kategoriler: cihaz kimliği, sistem durumu, güvenlik durumu, ağ/modem/Wi-Fi bilgileri, sensörler, yüklü uygulamalar, izin verildiyse SMS/kişiler/arama geçmişi, kamera, konum, galeri fotoğrafları, dosya listesi, pano içeriği, telefon numarası. Fener kontrolü, anlık SMS bildirimi ve simge gizleme yapılabilir. Veriler Telegram Bot API üzerinden C2 kanalına iletilir."),
         ("leswes2 kimdir?", "Leswes2'nin gerçek adı Emre. 15 yaşından beri siber güvenlik okuyarak kendini geliştirmiş. Red team tarafında (tam okuma değil; bilinen IP, domain ve port taramaları gibi temel işlerde) kullanmış. İnsanların huylarını takip edip karakterini çözebilmesi güçlü yanı; insanları kandırma sürecinden geçmiş. İstanbulda yaşıyo Utangaçtır peltektir Bazenleri insanları anlamakta zorlanır gercekten gerceğimi söylüyo yoksa mizahmı yapıyo? diye kararsızlıkta kalınca strese girer genelde en ufak şeyde strese girebilir ve yaptığı saçma şeylerden insanları kaybedebilir."),
         ("Cihaz yeniden başlatılınca çalışır mı?", "Evet. BootReceiver ile cihaz açıldığında bildirim gönderilir; kullanıcı dokunursa servis başlar (Android 15+ kısıtlaması)."),
-        ("Komut listesi nerede?", "/bilgi veya /komutlar komutu ile tüm komutların listesi Telegram sohbetine gönderilir.")
+        ("Komut listesi nerede?", "Telegram'da '/' yazınca otomatik menü çıkar (setMyCommands ile kayıtlı). Ayrıca /bilgi veya /komutlar komutu ile de tüm liste sohbete gönderilir.")
     ]
 
     var body: some View {
@@ -52,7 +52,7 @@ struct BilgiKapsamiCard: View {
                 .foregroundColor(.white.opacity(0.95))
 
             HStack(spacing: 6) {
-                Text("Virüs 1.3.0")
+                Text("Virüs 1.4.0")
                     .font(.caption2.weight(.bold))
                     .foregroundColor(.white)
                     .padding(.horizontal, 6)
