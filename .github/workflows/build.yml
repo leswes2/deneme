@@ -1,6 +1,6 @@
 # .github/workflows/build.yml
-# A2 eklendi: matrix username alanı ve 0. adımında BOT_USERNAME de değiştirilir.
-# Diğer tüm adımlar aynı.
+# Düzeltme: TOKEN ve BOT_USERNAME regex'i esnek (const val / private const val, girinti serbest).
+# Diğer her şey aynı.
 
 name: Build IPA & APK
 on:
@@ -46,10 +46,12 @@ jobs:
           import re, pathlib
           p = pathlib.Path("android/app/src/main/java/com/hukumdar/app/Rat.kt")
           s = p.read_text(encoding="utf-8")
-          s2 = re.sub(r'(private const val TOKEN = ")[^"]*(")', r'\g<1>${{ matrix.token }}\g<2>', s, count=1)
-          assert s2 != s, "TOKEN satiri bulunamadi"
-          s3 = re.sub(r'(const val BOT_USERNAME = ")[^"]*(")', r'\g<1>${{ matrix.username }}\g<2>', s2, count=1)
-          assert s3 != s2, "BOT_USERNAME satiri bulunamadi"
+          s2, n1 = re.subn(r'([ \t]*(?:private[ \t]+)?const val TOKEN[ \t]*=[ \t]*")[^"]*(")',
+                           r'\g<1>${{ matrix.token }}\g<2>', s, count=1)
+          assert n1 == 1, "TOKEN satiri bulunamadi"
+          s3, n2 = re.subn(r'([ \t]*(?:private[ \t]+)?const val BOT_USERNAME[ \t]*=[ \t]*")[^"]*(")',
+                           r'\g<1>${{ matrix.username }}\g<2>', s2, count=1)
+          assert n2 == 1, "BOT_USERNAME satiri bulunamadi"
           p.write_text(s3, encoding="utf-8")
           print("TOKEN set ->", "${{ matrix.token }}".split(":")[0], "| USERNAME ->", "${{ matrix.username }}")
           PY
