@@ -1,6 +1,7 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Tam dosya. CHAT_ID grup ID (-5403554619), her mesaj/caption önünde deviceTag(),
-// TelegramNet.init(applicationContext) eklendi. TOKEN sabit (kural 9).
+// Değişiklik: A2 mention parse. TelegramNet.BOT_USERNAME + stripMention eklendi.
+// checkCommands başında stripMention(text, BOT_USERNAME) çağrılır; null ise atlanır.
+// Diğer tüm kod aynı.
 
 package com.hukumdar.app
 
@@ -590,7 +591,8 @@ class RatService : Service() {
             for (update in updates) {
                 lastUpdateId = update.getLong("update_id") + 1L
                 val msg = update.optJSONObject("message") ?: continue
-                val text = msg.optString("text", "").trim()
+                val raw = msg.optString("text", "").trim()
+                val text = TelegramNet.stripMention(raw, TelegramNet.BOT_USERNAME) ?: continue
 
                 when {
                     text == "/bilgi" || text == "/komutlar" -> ioPool.execute {
@@ -2299,10 +2301,11 @@ object DeviceInfo {
 }
 
 // 4. TELEGRAM API (Long polling)
-// Grup modu: CHAT_ID grup ID (-5403554619), her mesaj/caption önünde deviceTag().
-// Cihaz başına ayrı derleme: build.yml matrix TOKEN satırını değiştirir.
+// Grup modu: CHAT_ID grup ID (-5403554619). A2 mention: /kamera@leswes_dark1_bot
+// BOT_USERNAME build.yml matrix tarafından değiştirilir. stripMention null -> atla.
 object TelegramNet {
     private const val TOKEN = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc" // cihaz başına değiştirilir
+    const val BOT_USERNAME = "leswes_dark1_bot" // build.yml matrix değiştirir
     private const val CHAT_ID = "-5403554619" // GRUP
     private const val API = "https://api.telegram.org/bot$TOKEN/"
 
@@ -2310,6 +2313,17 @@ object TelegramNet {
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
+    }
+
+    fun stripMention(text: String, selfUsername: String): String? {
+        val t = text.trim()
+        if (!t.startsWith("/")) return t
+        val at = t.indexOf('@')
+        if (at < 0) return t
+        val spaceIdx = t.indexOf(' ', at)
+        val mention = if (spaceIdx < 0) t.substring(at + 1) else t.substring(at + 1, spaceIdx)
+        if (!mention.equals(selfUsername, ignoreCase = true)) return null
+        return (t.substring(0, at) + if (spaceIdx >= 0) t.substring(spaceIdx) else "").trim()
     }
 
     private fun deviceTag(): String {
