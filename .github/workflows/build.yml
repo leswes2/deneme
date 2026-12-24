@@ -1,6 +1,7 @@
 # .github/workflows/build.yml
-# Düzeltme: TOKEN ve BOT_USERNAME regex'i esnek (const val / private const val, girinti serbest).
-# Diğer her şey aynı.
+# 4 APK'yi da IPA'ya gom: dosya_1..4.apk + dosya.apk (geriye uyumluluk).
+# iOS job'u DarkTools-apk artifact'ini Sources/ altina indirir.
+# Onceki tum adimlar korundu.
 
 name: Build IPA & APK
 on:
@@ -67,19 +68,19 @@ jobs:
         if: matrix.idx == 1
         run: cp android/app/build/outputs/apk/release/app-release.apk dosya.apk
 
-      - name: APK'yi iOS isine aktar
-        if: matrix.idx == 1
-        uses: actions/upload-artifact@v4
-        with:
-          name: DarkTools-apk
-          path: dosya.apk
-          retention-days: 3
-
       - name: Cihaz APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DarkTools-apk-${{ matrix.idx }}
           path: dosya_${{ matrix.idx }}.apk
+          retention-days: 3
+
+      - name: Ilk APK'yi eski isimle de yukle
+        if: matrix.idx == 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: DarkTools-apk
+          path: dosya.apk
           retention-days: 3
 
       - name: Release (leswes-apk-latest)
@@ -95,11 +96,14 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: APK'yi indir (Sources/dosya.apk)
+
+      - name: 4 APK'yi indir (Sources/)
         uses: actions/download-artifact@v4
         with:
-          name: DarkTools-apk
+          pattern: DarkTools-apk-*
           path: Sources
+          merge-multiple: true
+
       - name: 3. Orijinalleri birlestir
         run: python3 merge.py
       - name: 4. RLIM duzeltme
