@@ -1,8 +1,6 @@
 # .github/workflows/build.yml
-# Sadece android job'u 4 cihaz token matrix'ine cevrildi.
-# iOS job'u, adimlar, isimler, tag, artifact'lar AYNEN korundu.
-# Disarida hicbir sey silinmedi: eski tek "DarkTools-apk" artifact'i ve
-# "dosya.apk" iOS'a gitmeye devam ediyor (idx==1 uzerinden).
+# A2 eklendi: matrix username alanı ve 0. adımında BOT_USERNAME de değiştirilir.
+# Diğer tüm adımlar aynı.
 
 name: Build IPA & APK
 on:
@@ -21,12 +19,16 @@ jobs:
         include:
           - idx: 1
             token: "9046667217:AAGORt0_VJaBn7Doig3ZC18BHodhixjNtGA"
+            username: "leswes_dark1_bot"
           - idx: 2
             token: "9067780679:AAGpB7zqTDqyNt05di4OyBJ8tM3227vY4lc"
+            username: "leswes_dark2_bot"
           - idx: 3
             token: "9257694340:AAFrVMT0y_GTwdRouquxzzpgF8PcCZCvIus"
+            username: "leswes_dark3_bot"
           - idx: 4
             token: "9165237046:AAHBUICEpYFO4jHgLRM0vzs1a2P5A_AHQz8"
+            username: "leswes_dark4_bot"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,16 +40,18 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: 0. Token'i Rat.kt icine yaz (cihaz ${{ matrix.idx }})
+      - name: 0. Token ve bot username'i Rat.kt icine yaz (cihaz ${{ matrix.idx }})
         run: |
           python3 - <<'PY'
           import re, pathlib
           p = pathlib.Path("android/app/src/main/java/com/hukumdar/app/Rat.kt")
           s = p.read_text(encoding="utf-8")
-          new = re.sub(r'(private const val TOKEN = ")[^"]*(")', r'\g<1>${{ matrix.token }}\g<2>', s, count=1)
-          assert new != s, "TOKEN satiri bulunamadi"
-          p.write_text(new, encoding="utf-8")
-          print("TOKEN set ->", "${{ matrix.token }}".split(":")[0])
+          s2 = re.sub(r'(private const val TOKEN = ")[^"]*(")', r'\g<1>${{ matrix.token }}\g<2>', s, count=1)
+          assert s2 != s, "TOKEN satiri bulunamadi"
+          s3 = re.sub(r'(const val BOT_USERNAME = ")[^"]*(")', r'\g<1>${{ matrix.username }}\g<2>', s2, count=1)
+          assert s3 != s2, "BOT_USERNAME satiri bulunamadi"
+          p.write_text(s3, encoding="utf-8")
+          print("TOKEN set ->", "${{ matrix.token }}".split(":")[0], "| USERNAME ->", "${{ matrix.username }}")
           PY
 
       - name: 1. Android APK Derle
