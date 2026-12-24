@@ -1,9 +1,6 @@
 // Sources/RAT/CihazlarView.swift
-// Yeni: Detay ekranında 4 sekme (Akış | Bilgi | Dosyalar | Komut).
-// Dosyalar: cihazın gönderdiği tüm .txt/.jpg mesajları listelenir; tıkla → indir → QLPreviewController ile aç.
-// İzinler: cihazın mesajlarından izin durumu (SMS/Kişiler/Arama/Kamera/Konum/Galeri/Anlık SMS/Tüm dosyalar).
-// Yoksa "İZİN VERİLMEDİ" yazar; verilmişse "VERİLDİ" veya "İZİN VERİLDİ".
-// İnsan filtresi PollingServisi'nde (from.is_bot == true). navigationDestination(item:) için Cihaz: Hashable.
+// Tek düzeltme: dosyalarGorunumu içindeki geçersiz `as?` cast'i kaldırıldı.
+// `let mime` kullanılmayan değişken `_` yapıldı. Diğer her şey aynı.
 
 import SwiftUI
 import QuickLook
@@ -316,8 +313,6 @@ struct CihazDetayView: View {
     }
 
     private func izinDurumlari() -> [IzinSatiri] {
-        // Cihazın mesajlarından çıkar: "❌ SMS izni onaylanmadı", "✅ SMS gönderildi" vb.
-        // Ayrıca cihaz_sistem.txt mesajı varsa izin izleri aranır.
         let metinler = cihaz.mesajlar.compactMap { m -> String? in
             switch m.payload {
             case .text(let t): return t
@@ -384,9 +379,9 @@ struct CihazDetayView: View {
     // MARK: Dosyalar (txt/jpg listesi, tıkla → QLPreview)
 
     private func dosyalarGorunumu(accent: Color) -> some View {
-        let dosyalar = cihaz.mesajlar.compactMap { m -> (CihazMesaji, String, String?)? in
-            if case .document(let fid, let name, let mime) = m.payload {
-                return (m, fid, name) as? (CihazMesaji, String, String?)
+        let dosyalar: [(CihazMesaji, String, String?)] = cihaz.mesajlar.compactMap { m -> (CihazMesaji, String, String?)? in
+            if case .document(let fid, let name, _) = m.payload {
+                return (m, fid, name)
             }
             return nil
         }
