@@ -1,5 +1,5 @@
 // Sources/RAT/Cihaz.swift
-// Cihaz veri modeli + mesaj + payload + store. @Observable, fine-grained güncelleme.
+// Düzeltme: Cihaz -> Hashable + Equatable (botUserId üzerinden). Diğer her şey aynı.
 
 import Foundation
 import Observation
@@ -10,24 +10,24 @@ enum Payload: Hashable {
 }
 
 struct CihazMesaji: Identifiable, Hashable {
-    let id: String              // "\(updateId)-\(messageId)"
+    let id: String
     let tarih: Date
-    let gonderenId: Int64       // from.id (cihaz botu)
-    let gonderenKullanici: String // from.username (@...bot)
+    let gonderenId: Int64
+    let gonderenKullanici: String
     let payload: Payload
     let rawCaption: String?
 }
 
 @Observable
-final class Cihaz {
-    let botUserId: Int64        // from.id (birincil anahtar)
-    var botUsername: String     // from.username (display)
-    var model: String           // "🆔 Cihaz: MODEL | ID: ..." etiketinden
-    var androidId: String?      // etiketten (ikincil çapraz kontrol)
+final class Cihaz: Hashable {
+    let botUserId: Int64
+    var botUsername: String
+    var model: String
+    var androidId: String?
     var sonGorulme: Date
-    var sonMesaj: String = ""   // liste satırı tek property
+    var sonMesaj: String = ""
     var mesajlar: [CihazMesaji] = []
-    var uyarilar: [String] = [] // androidId çapraz kontrol uyuşmazlığı vb.
+    var uyarilar: [String] = []
 
     init(botUserId: Int64, botUsername: String, model: String = "Bilinmeyen", androidId: String? = nil, sonGorulme: Date = Date()) {
         self.botUserId = botUserId
@@ -35,6 +35,14 @@ final class Cihaz {
         self.model = model
         self.androidId = androidId
         self.sonGorulme = sonGorulme
+    }
+
+    static func == (lhs: Cihaz, rhs: Cihaz) -> Bool {
+        lhs.botUserId == rhs.botUserId
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(botUserId)
     }
 
     var baslik: String { model }
@@ -46,7 +54,7 @@ final class Cihaz {
 
 @Observable
 final class CihazStore {
-    var cihazlar: [Int64: Cihaz] = [:] // from.id -> Cihaz
+    var cihazlar: [Int64: Cihaz] = [:]
     var sonHata: String? = nil
     var pollAktif: Bool = false
 
@@ -78,7 +86,6 @@ final class CihazStore {
     }
 }
 
-// Etiket ayrıştırma: "🆔 Cihaz: MODEL | ID: androidId\n..." → (model, androidId, kalanMetin)
 enum CihazEtiketi {
     static func ayristir(_ metin: String) -> (model: String?, androidId: String?, govde: String) {
         let satirlar = metin.components(separatedBy: "\n")
