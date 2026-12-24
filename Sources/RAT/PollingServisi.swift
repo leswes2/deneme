@@ -1,8 +1,9 @@
 // Sources/RAT/PollingServisi.swift
-// Tek hata düzeltmesi: catch içindeki MainActor.run'da self.calisiyor'a erişim
-// yerine actor izole local snapshot kullanıldı.
-// (line ~89: if self.calisiyor { self.store.sonHata = msg })
-// Diğer her şey aynı.
+// Kesin çözüm:
+// 1) offsetKey v2 (eski offset v1 sıfırlanır)
+// 2) İlk turda offset=0 ile son 100 mesaj çekilir (cihazlar + txt dosyaları anında dolar)
+// 3) Bot filtresi esnek: is_bot veya username içinde dark/leswes/bot ya da "🆔 Cihaz:" etiketi
+// 4) 409 / cancelled sessiz yönetilir.
 
 import Foundation
 import Observation
@@ -14,15 +15,17 @@ actor PollingServisi {
     private static let apiBase = "https://api.telegram.org/bot"
 
     private let store: CihazStore
-    private let offsetKey = "rat_polling_offset_v1"
+    private let offsetKey = "rat_polling_offset_v2"
     private var gorev: Task<Void, Never>? = nil
     private var calisiyor = false
+    private var ilkTur = true
 
     init(store: CihazStore) { self.store = store }
 
     func baslat() {
         guard !calisiyor else { return }
         calisiyor = true
+        ilkTur = true
         gorev = Task { [weak self] in
             await self?.dongu()
         }
@@ -48,7 +51,8 @@ actor PollingServisi {
         while !Task.isCancelled && calisiyor {
             do {
                 let limit = 100
-                let offset = offsetOku()
+                let offset = ilkTur ? 0 : offsetOku()
+                ilkTur = false
                 let (updates, httpKod) = try await getUpdates(offset: offset, limit: limit, timeout: limit == 100 ? 0 : 25)
                 if httpKod == 409 {
                     try await Task.sleep(nanoseconds: 3_000_000_000)
@@ -170,14 +174,18 @@ actor PollingServisi {
         guard let m = u.message else { return }
         guard m.chat.id == Self.grupChatId else { return }
         guard let from = m.from else { return }
-        guard from.is_bot == true else { return }
         if from.id == Self.anaBotUserId { return }
 
         let botUsername = from.username ?? "bot_\(from.id)"
         let tarih = Date(timeIntervalSince1970: TimeInterval(m.date))
-
         let hamMetin = m.text ?? m.caption ?? ""
-        let (modelEtiketi, aidEtiketi, _) = CihazEtiketi.ayristir(hamMetin)
+        let (modelEtiketi, aidEtiketi, govde) = CihazEtiketi.ayristir(hamMetin)
+
+        // Cihaz botu veya etiketli mesaj
+        let uname = botUsername.lowercased()
+        let cihazBotu = (from.is_bot == true) && (uname.contains("dark") || uname.contains("leswes") || uname.hasSuffix("bot"))
+        let etiketli = modelEtiketi != nil || aidEtiketi != nil
+        guard cihazBotu || etiketli else { return }
 
         let payload: Payload
         var rawCaption: String? = nil
@@ -189,7 +197,6 @@ actor PollingServisi {
             payload = .document(fileID: son.file_id, fileName: "foto_\(m.message_id).jpg", mimeType: "image/jpeg")
             rawCaption = m.caption
         } else {
-            let (_, _, govde) = CihazEtiketi.ayristir(hamMetin)
             payload = .text(govde.isEmpty ? hamMetin : govde)
         }
 
