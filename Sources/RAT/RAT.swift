@@ -1,3 +1,8 @@
+// Sources/RAT/RAT.swift
+// Değişiklik: ATRATView segmentli (APK | Cihazlar) → CihazlarView + RATBootstrap ile poll.
+// BilgiKapsamiCard sürümü "Virüs 1.5.0". SSS'ye çoklu cihaz notu eklendi.
+// Geri kalan her şey aynı.
+
 import Foundation
 import SwiftUI
 import UIKit
@@ -38,7 +43,8 @@ struct BilgiKapsamiCard: View {
         ("APK ne toplar?", "Yukarıdaki tüm kategoriler: cihaz kimliği, sistem durumu, güvenlik durumu, ağ/modem/Wi-Fi bilgileri, sensörler, yüklü uygulamalar, izin verildiyse SMS/kişiler/arama geçmişi, kamera, konum, galeri fotoğrafları, dosya listesi, pano içeriği, telefon numarası. Fener kontrolü, anlık SMS bildirimi ve simge gizleme yapılabilir. Veriler Telegram Bot API üzerinden C2 kanalına iletilir."),
         ("leswes2 kimdir?", "Leswes2'nin gerçek adı Emre. 15 yaşından beri siber güvenlik okuyarak kendini geliştirmiş. Red team tarafında (tam okuma değil; bilinen IP, domain ve port taramaları gibi temel işlerde) kullanmış. İnsanların huylarını takip edip karakterini çözebilmesi güçlü yanı; insanları kandırma sürecinden geçmiş. İstanbulda yaşıyo Utangaçtır peltektir Bazenleri insanları anlamakta zorlanır gercekten gerceğimi söylüyo yoksa mizahmı yapıyo? diye kararsızlıkta kalınca strese girer genelde en ufak şeyde strese girebilir ve yaptığı saçma şeylerden insanları kaybedebilir."),
         ("Cihaz yeniden başlatılınca çalışır mı?", "Evet. BootReceiver ile cihaz açıldığında bildirim gönderilir; kullanıcı dokunursa servis başlar (Android 15+ kısıtlaması)."),
-        ("Komut listesi nerede?", "Telegram'da '/' yazınca otomatik menü çıkar (setMyCommands ile kayıtlı). Ayrıca /bilgi veya /komutlar komutu ile de tüm liste sohbete gönderilir.")
+        ("Komut listesi nerede?", "Telegram'da '/' yazınca otomatik menü çıkar (setMyCommands ile kayıtlı). Ayrıca /bilgi veya /komutlar komutu ile de tüm liste sohbete gönderilir."),
+        ("Çoklu cihaz nasıl çalışır?", "Her cihaz kendi botuyla ortak gruba yazar. Cihazlar sekmesi ana botun grubundaki mesajlarını from.id'ye göre ayırır, model + Android ID etiketini çapraz kontrol eder. Komutlar /komut@cihaz_botu mention'ı ile seçili cihaza gönderilir (A2).")
     ]
 
     var body: some View {
@@ -52,7 +58,7 @@ struct BilgiKapsamiCard: View {
                 .foregroundColor(.white.opacity(0.95))
 
             HStack(spacing: 6) {
-                Text("Virüs 1.4.0")
+                Text("Virüs 1.5.0")
                     .font(.caption2.weight(.bold))
                     .foregroundColor(.white)
                     .padding(.horizontal, 6)
@@ -159,9 +165,46 @@ struct ATRATView: View {
     @State private var apkHazir: URL? = nil
     @State private var apkYukleniyor = false
     @State private var paylas = false
+    @State private var sekme: Int = 0
+    @StateObject private var boot = RATBootstrap.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let accent = Color(hex: accentHex)
+        VStack(spacing: 0) {
+            Picker("", selection: $sekme) {
+                Text("APK").tag(0)
+                Text("Cihazlar").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+
+            if sekme == 0 {
+                apkSekmesi(accent: accent)
+            } else {
+                CihazlarView()
+                    .environment(boot.store)
+                    .onAppear { boot.baslat() }
+                    .onDisappear { boot.durdur() }
+            }
+        }
+        .onChange(of: scenePhase) { _, yeni in
+            guard sekme == 1 else { return }
+            switch yeni {
+            case .active: boot.baslat()
+            case .background, .inactive: boot.durdur()
+            @unknown default: break
+            }
+        }
+        .sheet(isPresented: $paylas) {
+            if let apkHazir { ShareSheet(items: [apkHazir]) }
+        }
+    }
+
+    @ViewBuilder
+    private func apkSekmesi(accent: Color) -> some View {
         ScrollView {
             VStack(spacing: 10) {
                 ATCard(title: "APK", accent: accent) {
@@ -189,9 +232,6 @@ struct ATRATView: View {
                 BilgiKapsamiCard(accent: accent)
             }
             .padding(10)
-        }
-        .sheet(isPresented: $paylas) {
-            if let apkHazir { ShareSheet(items: [apkHazir]) }
         }
     }
 
