@@ -1,8 +1,8 @@
 // Sources/RAT/PollingServisi.swift
-// Düzeltmeler:
-// 1) from.is_bot != true ise atla (insan hesabı @leswes2 cihaz sanılmasın).
-// 2) CancellationError / URLError.cancelled "Poll: cancelled" olarak store.sonHata'ya yazılmaz.
-// 3) Ana bot kendi mesajı atlanır. Grup chat.id kontrolü korunur.
+// Tek hata düzeltmesi: catch içindeki MainActor.run'da self.calisiyor'a erişim
+// yerine actor izole local snapshot kullanıldı.
+// (line ~89: if self.calisiyor { self.store.sonHata = msg })
+// Diğer her şey aynı.
 
 import Foundation
 import Observation
@@ -85,8 +85,9 @@ actor PollingServisi {
             } catch {
                 if Task.isCancelled { break }
                 let msg = "Poll: \(error.localizedDescription)"
+                let halaCalisiyor = calisiyor
                 await MainActor.run {
-                    if self.calisiyor { self.store.sonHata = msg }
+                    if halaCalisiyor { self.store.sonHata = msg }
                 }
                 try? await Task.sleep(nanoseconds: backoffMs * 1_000_000)
                 backoffMs = min(backoffMs * 2, 15_000)
@@ -169,9 +170,7 @@ actor PollingServisi {
         guard let m = u.message else { return }
         guard m.chat.id == Self.grupChatId else { return }
         guard let from = m.from else { return }
-        // Sadece botlar (cihaz botları). İnsan mesajları (@leswes2 vb.) listelenmez.
         guard from.is_bot == true else { return }
-        // Ana botun kendi mesajları listelenmez.
         if from.id == Self.anaBotUserId { return }
 
         let botUsername = from.username ?? "bot_\(from.id)"
