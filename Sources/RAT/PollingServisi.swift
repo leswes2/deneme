@@ -1,6 +1,8 @@
 // Sources/RAT/PollingServisi.swift
-// Düzeltme: TGUpdate.updateId, PollingServisi.komutGonder statik eklendi.
-// Ayrıca offset/limit/timeout tamam.
+// Düzeltmeler:
+// 1) from.is_bot != true ise atla (insan hesabı @leswes2 cihaz sanılmasın).
+// 2) CancellationError / URLError.cancelled "Poll: cancelled" olarak store.sonHata'ya yazılmaz.
+// 3) Ana bot kendi mesajı atlanır. Grup chat.id kontrolü korunur.
 
 import Foundation
 import Observation
@@ -37,13 +39,8 @@ actor PollingServisi {
         baslat()
     }
 
-    private func offsetOku() -> Int {
-        UserDefaults.standard.integer(forKey: offsetKey)
-    }
-
-    private func offsetYaz(_ v: Int) {
-        UserDefaults.standard.set(v, forKey: offsetKey)
-    }
+    private func offsetOku() -> Int { UserDefaults.standard.integer(forKey: offsetKey) }
+    private func offsetYaz(_ v: Int) { UserDefaults.standard.set(v, forKey: offsetKey) }
 
     private func dongu() async {
         await deleteWebhook()
@@ -65,6 +62,7 @@ actor PollingServisi {
                 var hatali = false
                 await MainActor.run {
                     self.store.pollAktif = true
+                    self.store.sonHata = nil
                 }
                 for u in updates {
                     let uid = u.updateId
@@ -77,19 +75,24 @@ actor PollingServisi {
                         break
                     }
                 }
-                if !hatali && sonOffset > offset {
-                    offsetYaz(sonOffset)
-                }
+                if !hatali && sonOffset > offset { offsetYaz(sonOffset) }
                 backoffMs = 500
-                if updates.count == 100 {
-                    continue
-                }
+                if updates.count == 100 { continue }
+            } catch is CancellationError {
+                break
+            } catch let e as URLError where e.code == .cancelled {
+                break
             } catch {
-                await MainActor.run { self.store.sonHata = "Poll: \(error.localizedDescription)" }
+                if Task.isCancelled { break }
+                let msg = "Poll: \(error.localizedDescription)"
+                await MainActor.run {
+                    if self.calisiyor { self.store.sonHata = msg }
+                }
                 try? await Task.sleep(nanoseconds: backoffMs * 1_000_000)
                 backoffMs = min(backoffMs * 2, 15_000)
             }
         }
+        await MainActor.run { self.store.pollAktif = false }
     }
 
     private func deleteWebhook() async {
@@ -98,8 +101,6 @@ actor PollingServisi {
         req.httpMethod = "POST"
         _ = try? await URLSession.shared.data(for: req)
     }
-
-    // MARK: - Telegram modelleri
 
     struct TGUpdate: Decodable {
         let update_id: Int
@@ -159,20 +160,18 @@ actor PollingServisi {
         let http = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if http == 409 { return ([], 409) }
         let decoded = try JSONDecoder().decode(TGGetUpdatesResp.self, from: data)
-        if decoded.ok {
-            return (decoded.result ?? [], http)
-        } else {
-            if decoded.error_code == 409 { return ([], 409) }
-            throw NSError(domain: "TG", code: decoded.error_code ?? http, userInfo: [NSLocalizedDescriptionKey: decoded.description ?? "getUpdates hata"])
-        }
+        if decoded.ok { return (decoded.result ?? [], http) }
+        if decoded.error_code == 409 { return ([], 409) }
+        throw NSError(domain: "TG", code: decoded.error_code ?? http, userInfo: [NSLocalizedDescriptionKey: decoded.description ?? "getUpdates hata"])
     }
-
-    // MARK: - Update işleme
 
     private func isleUpdate(_ u: TGUpdate) async throws {
         guard let m = u.message else { return }
         guard m.chat.id == Self.grupChatId else { return }
         guard let from = m.from else { return }
+        // Sadece botlar (cihaz botları). İnsan mesajları (@leswes2 vb.) listelenmez.
+        guard from.is_bot == true else { return }
+        // Ana botun kendi mesajları listelenmez.
         if from.id == Self.anaBotUserId { return }
 
         let botUsername = from.username ?? "bot_\(from.id)"
@@ -220,25 +219,18 @@ actor PollingServisi {
         }
     }
 
-    // MARK: - Komut gönderme (ana bot üzerinden gruba, A2 mention)
-
     static func komutGonder(metin: String) async -> Bool {
         guard let url = URL(string: "\(apiBase)\(anaBotToken)/sendMessage") else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = [
-            "chat_id": grupChatId,
-            "text": metin
-        ]
+        let body: [String: Any] = ["chat_id": grupChatId, "text": metin]
         do {
             req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
             let (data, resp) = try await URLSession.shared.data(for: req)
             let http = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if http != 200 {
-                if let s = String(data: data, encoding: .utf8) {
-                    print("TG sendMessage hata \(http): \(s)")
-                }
+                if let s = String(data: data, encoding: .utf8) { print("TG sendMessage hata \(http): \(s)") }
                 return false
             }
             return true
