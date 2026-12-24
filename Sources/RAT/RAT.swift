@@ -1,18 +1,40 @@
 // Sources/RAT/RAT.swift
-// Değişiklik: ATRATView segmentli (APK | Cihazlar) → CihazlarView + RATBootstrap ile poll.
-// BilgiKapsamiCard sürümü "Virüs 1.5.0". SSS'ye çoklu cihaz notu eklendi.
-// Geri kalan her şey aynı.
+// Değişiklik: CihazlarAPI 4 APK (dosya_1..4.apk) + geriye uyumluluk (dosya.apk).
+// ATRATView APK sekmesi: 4 buton — APK 1 (dark1_bot) .. APK 4 (dark4_bot).
+// BilgiKapsamiCard "Virüs 1.5.0" korunur, SSS'ye çoklu cihaz notu zaten var.
 
 import Foundation
 import SwiftUI
 import UIKit
 
 enum CihazlarAPI {
-    static func apkIndir() async throws -> URL {
-        guard let bundleURL = Bundle.main.url(forResource: "dosya", withExtension: "apk") else {
+    struct APKSecenek: Identifiable, Hashable {
+        let id: Int
+        let dosyaAdi: String   // bundle içindeki kaynak adı (uzantısız)
+        let etiket: String     // "APK 1 (dark1_bot)"
+        let bot: String        // "leswes_dark1_bot"
+    }
+
+    static let secenekler: [APKSecenek] = [
+        APKSecenek(id: 1, dosyaAdi: "dosya_1", etiket: "APK 1 (dark1_bot)", bot: "leswes_dark1_bot"),
+        APKSecenek(id: 2, dosyaAdi: "dosya_2", etiket: "APK 2 (dark2_bot)", bot: "leswes_dark2_bot"),
+        APKSecenek(id: 3, dosyaAdi: "dosya_3", etiket: "APK 3 (dark3_bot)", bot: "leswes_dark3_bot"),
+        APKSecenek(id: 4, dosyaAdi: "dosya_4", etiket: "APK 4 (dark4_bot)", bot: "leswes_dark4_bot")
+    ]
+
+    static func apkIndir(_ secenek: APKSecenek) async throws -> URL {
+        let ad = secenek.dosyaAdi
+        guard let bundleURL = Bundle.main.url(forResource: ad, withExtension: "apk") else {
+            // geriye uyumluluk: eski tek dosya.apk
+            if let eski = Bundle.main.url(forResource: "dosya", withExtension: "apk") {
+                let dst = FileManager.default.temporaryDirectory.appendingPathComponent("\(ad).apk")
+                try? FileManager.default.removeItem(at: dst)
+                try FileManager.default.copyItem(at: eski, to: dst)
+                return dst
+            }
             throw URLError(.fileDoesNotExist)
         }
-        let dst = FileManager.default.temporaryDirectory.appendingPathComponent("dosya.apk")
+        let dst = FileManager.default.temporaryDirectory.appendingPathComponent("\(ad).apk")
         try? FileManager.default.removeItem(at: dst)
         try FileManager.default.copyItem(at: bundleURL, to: dst)
         return dst
@@ -165,6 +187,7 @@ struct ATRATView: View {
     @State private var apkHazir: URL? = nil
     @State private var apkYukleniyor = false
     @State private var paylas = false
+    @State private var seciliAPK: Int = 1
     @State private var sekme: Int = 0
     @StateObject private var boot = RATBootstrap.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -208,20 +231,32 @@ struct ATRATView: View {
         ScrollView {
             VStack(spacing: 10) {
                 ATCard(title: "APK", accent: accent) {
-                    Button { Task { await apkIndir() } } label: {
-                        HStack {
-                            Image(systemName: "square.and.arrow.up")
-                            Text(apkYukleniyor ? "Hazırlanıyor..." : "dosya.apk Gönder")
-                                .font(.subheadline.weight(.semibold))
+                    VStack(spacing: 8) {
+                        ForEach(CihazlarAPI.secenekler) { secenek in
+                            Button {
+                                seciliAPK = secenek.id
+                                Task { await apkIndir(secenek) }
+                            } label: {
+                                HStack {
+                                    Image(systemName: "square.and.arrow.up")
+                                    Text(apkYukleniyor && seciliAPK == secenek.id ? "Hazırlanıyor..." : secenek.etiket)
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Text("@\(secenek.bot)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundColor(.white.opacity(0.7))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .padding(.horizontal, 10)
+                                .background(LinearGradient(colors: [accent.opacity(0.9), accent.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .foregroundColor(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(apkYukleniyor)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(LinearGradient(colors: [accent.opacity(0.9), accent.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .foregroundColor(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(apkYukleniyor)
 
                     if let apkHazir {
                         Text(apkHazir.lastPathComponent).font(.caption2.monospaced()).foregroundColor(.gray)
@@ -235,10 +270,10 @@ struct ATRATView: View {
         }
     }
 
-    private func apkIndir() async {
+    private func apkIndir(_ secenek: CihazlarAPI.APKSecenek) async {
         apkYukleniyor = true; hata = nil
         defer { apkYukleniyor = false }
-        do { apkHazir = try await CihazlarAPI.apkIndir(); paylas = true }
+        do { apkHazir = try await CihazlarAPI.apkIndir(secenek); paylas = true }
         catch { hata = "APK: \(error.localizedDescription)" }
     }
 }
