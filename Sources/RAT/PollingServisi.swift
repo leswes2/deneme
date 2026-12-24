@@ -1,9 +1,6 @@
 // Sources/RAT/PollingServisi.swift
-// Kesin çözüm:
-// 1) offsetKey v2 (eski offset v1 sıfırlanır)
-// 2) İlk turda offset=0 ile son 100 mesaj çekilir (cihazlar + txt dosyaları anında dolar)
-// 3) Bot filtresi esnek: is_bot veya username içinde dark/leswes/bot ya da "🆔 Cihaz:" etiketi
-// 4) 409 / cancelled sessiz yönetilir.
+// Tek ana bot poll. Bot-to-Bot modu açık → cihaz botlarının mesajları gelir.
+// offsetKey v3 + ilk tur offset=0 + esnek bot filtresi.
 
 import Foundation
 import Observation
@@ -15,7 +12,7 @@ actor PollingServisi {
     private static let apiBase = "https://api.telegram.org/bot"
 
     private let store: CihazStore
-    private let offsetKey = "rat_polling_offset_v2"
+    private let offsetKey = "rat_polling_offset_v3"
     private var gorev: Task<Void, Never>? = nil
     private var calisiyor = false
     private var ilkTur = true
@@ -181,11 +178,12 @@ actor PollingServisi {
         let hamMetin = m.text ?? m.caption ?? ""
         let (modelEtiketi, aidEtiketi, govde) = CihazEtiketi.ayristir(hamMetin)
 
-        // Cihaz botu veya etiketli mesaj
+        // Cihaz botu veya etiketli mesaj kabul; insan komutları atla.
         let uname = botUsername.lowercased()
         let cihazBotu = (from.is_bot == true) && (uname.contains("dark") || uname.contains("leswes") || uname.hasSuffix("bot"))
         let etiketli = modelEtiketi != nil || aidEtiketi != nil
         guard cihazBotu || etiketli else { return }
+        if hamMetin.hasPrefix("/") && !etiketli { return }
 
         let payload: Payload
         var rawCaption: String? = nil
