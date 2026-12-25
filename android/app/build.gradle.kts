@@ -1,3 +1,7 @@
+// android/app/build.gradle.kts
+// Eski düz token satırları kaldırıldı (BuildConfig kullanılmıyor, Rat.kt sabit const kullanıyor).
+// İleride gerekirse build.yml'den geçici değer yazılır; repo'da sır durmaz.
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,12 +17,9 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
-
-        buildConfigField("String", "TELEGRAM_TOKEN", "\"9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc\"")
-        buildConfigField("String", "TELEGRAM_CHAT_ID", "\"7478428890\"")
     }
 
-    buildFeatures { buildConfig = true }
+    buildFeatures { buildConfig = false }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
