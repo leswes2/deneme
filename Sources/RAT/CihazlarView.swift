@@ -1,8 +1,7 @@
 // Sources/RAT/CihazlarView.swift
-// 1) Uzun basma → bağlam menüsü: Sil + Toplu Sil (çoklu seçim).
-// 2) Kalıcılık CihazStore içinde; sekmeden çıkıp girmek listeyi silmez.
-// 3) Akış: dosyalar da doğrudan metin olarak gösterilir (getFile + içerik çözülür).
-//    .txt ise metin içeriği balon içinde görünür; jpg ise "Dosyayı al" butonu kalır.
+// Tek değişiklik: TelegramDosya.token placeholder'a çekildi.
+// build.yml ios job'undaki 3b adımı ANA_BOT_TOKEN secret'ından yazar.
+// Diğer her şey aynı.
 
 import SwiftUI
 import QuickLook
@@ -235,7 +234,7 @@ struct CihazDetayView: View {
     @State private var onizlemeURL: URL? = nil
     @State private var onizlemeHata: String? = nil
     @State private var dosyaYukleniyorID: String? = nil
-    @State private var metinOnbellek: [String: String] = [:] // fileID -> içerik
+    @State private var metinOnbellek: [String: String] = [:]
 
     enum Sekme: String, CaseIterable, Identifiable {
         case akis = "Akış"
@@ -279,7 +278,6 @@ struct CihazDetayView: View {
         }
     }
 
-    // Akışta görünen .txt dosyalarının içeriğini önceden indir (metin olarak görünsün).
     private func onbellegeAl() async {
         let dosyalar: [(String, String)] = cihaz.mesajlar.compactMap { m in
             if case .document(let fid, let name, _) = m.payload {
@@ -327,8 +325,6 @@ struct CihazDetayView: View {
         .background(Color.white.opacity(0.04))
     }
 
-    // MARK: Akış
-
     private func akisGorunumu(accent: Color) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -358,8 +354,6 @@ struct CihazDetayView: View {
         return nil
     }
 
-    // MARK: Bilgi
-
     private func bilgiGorunumu(accent: Color) -> some View {
         ScrollView {
             VStack(spacing: 10) {
@@ -383,8 +377,6 @@ struct CihazDetayView: View {
             .padding(12)
         }
     }
-
-    // MARK: İzin kartı
 
     private struct IzinSatiri: Identifiable {
         let id = UUID()
@@ -464,8 +456,6 @@ struct CihazDetayView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    // MARK: Dosyalar
-
     private func dosyalarGorunumu(accent: Color) -> some View {
         let dosyalar: [(CihazMesaji, String, String?)] = cihaz.mesajlar.compactMap { m -> (CihazMesaji, String, String?)? in
             if case .document(let fid, let name, _) = m.payload {
@@ -536,8 +526,6 @@ struct CihazDetayView: View {
             onizlemeHata = "Dosya açılamadı: \(error.localizedDescription)"
         }
     }
-
-    // MARK: Komut
 
     private func komutGorunumu(accent: Color) -> some View {
         ScrollView {
@@ -676,7 +664,6 @@ private struct MesajBalonu: View {
                             .lineLimit(1)
                     }
                     if let metin, !metin.isEmpty {
-                        // .txt içeriği doğrudan metin olarak
                         Text(acik ? metin : String(metin.prefix(800)))
                             .font(.caption2.monospaced())
                             .foregroundColor(.white.opacity(0.85))
@@ -777,7 +764,7 @@ struct QLPreviewSarmal: UIViewControllerRepresentable {
 // MARK: - Telegram dosya indirme
 
 enum TelegramDosya {
-    private static let token = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc"
+    private static let token = "REPLACE_WITH_SECRET"
 
     struct GetFileResp: Decodable {
         let ok: Bool
