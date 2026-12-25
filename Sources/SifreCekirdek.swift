@@ -4,6 +4,26 @@ import Security
 import LocalAuthentication
 
 // MARK: - Modeller
+enum SifXAlanTur: String, Codable, CaseIterable {
+    case metin, gizli, link, uzunNot
+
+    var ad: String {
+        switch self {
+        case .metin: return "Metin"
+        case .gizli: return "Gizli"
+        case .link: return "Link"
+        case .uzunNot: return "Uzun not"
+        }
+    }
+}
+
+struct SifXOzelAlan: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var ad = ""
+    var deger = ""
+    var tur = SifXAlanTur.metin
+}
+
 struct SifXHesap: Codable, Identifiable, Equatable {
     var id = UUID()
     var platform = ""
@@ -14,6 +34,36 @@ struct SifXHesap: Codable, Identifiable, Equatable {
     var notlar = ""
     var favori = false
     var tarih = Date()
+    // İsteğe bağlı: eski kayıtlarda bu anahtar yok, nil olarak çözülür
+    var alanlar: [SifXOzelAlan]? = nil
+}
+
+extension SifXHesap {
+    // Yeni kayıtta alanlar, eski kayıtta dolu sabit bilgiler
+    var tumAlanlar: [SifXOzelAlan] {
+        if let a = alanlar { return a }
+        var l: [SifXOzelAlan] = []
+        if !kullanici.isEmpty { l.append(SifXOzelAlan(ad: "Kullanıcı adı / e-posta", deger: kullanici, tur: .metin)) }
+        if !sifre.isEmpty { l.append(SifXOzelAlan(ad: "Şifre", deger: sifre, tur: .gizli)) }
+        if !site.isEmpty { l.append(SifXOzelAlan(ad: "Site adresi", deger: site, tur: .link)) }
+        if !notlar.isEmpty { l.append(SifXOzelAlan(ad: "Not", deger: notlar, tur: .uzunNot)) }
+        return l
+    }
+
+    var ilkGizli: String? {
+        tumAlanlar.first(where: { $0.tur == .gizli && !$0.deger.isEmpty })?.deger
+    }
+
+    var altBilgi: String? {
+        tumAlanlar.first(where: { $0.tur == .metin && !$0.deger.isEmpty })?.deger
+    }
+
+    // Gizli değerler aramaya dahil edilmez
+    func eslesir(_ q: String) -> Bool {
+        if q.isEmpty { return true }
+        if platform.localizedCaseInsensitiveContains(q) || etiket.localizedCaseInsensitiveContains(q) { return true }
+        return tumAlanlar.contains { $0.tur != .gizli && $0.deger.localizedCaseInsensitiveContains(q) }
+    }
 }
 
 struct SifXKart: Codable, Identifiable, Equatable {
