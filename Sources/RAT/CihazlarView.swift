@@ -1,7 +1,6 @@
 // Sources/RAT/CihazlarView.swift
-// Tek değişiklik: TelegramDosya.token placeholder'a çekildi.
-// build.yml ios job'undaki 3b adımı ANA_BOT_TOKEN secret'ından yazar.
-// Diğer her şey aynı.
+// Tek değişiklik: komutGorunumu içindeki "Sistem & Bilgi" grubuna ("/anlik", "Anlık ekran dökümü") satırı eklendi.
+// Başka hiçbir satır silinmedi/değiştirilmedi.
 
 import SwiftUI
 import QuickLook
@@ -546,7 +545,8 @@ struct CihazDetayView: View {
                         ("/guvenlik", "Güvenlik taraması"),
                         ("/wifi", "Wi-Fi/ağ/modem"),
                         ("/uygulamalar", "Uygulamalar"),
-                        ("/konum", "Konum + adres")
+                        ("/konum", "Konum + adres"),
+                        ("/anlik", "Anlık ekran dökümü")
                     ]),
                     ("Medya & İçerik", [
                         ("/kamera", "Arka + ön kamera"),
