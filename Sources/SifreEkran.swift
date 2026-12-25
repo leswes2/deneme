@@ -459,12 +459,7 @@ struct SifXIcerik: View {
 
     // Hesaplar
     private var filtreliHesaplar: [SifXHesap] {
-        let l = store.hesaplar.filter { h in
-            ara.isEmpty || h.platform.localizedCaseInsensitiveContains(ara)
-                || h.kullanici.localizedCaseInsensitiveContains(ara)
-                || h.etiket.localizedCaseInsensitiveContains(ara)
-                || h.site.localizedCaseInsensitiveContains(ara)
-        }
+        let l = store.hesaplar.filter { $0.eslesir(ara) }
         return l.sorted { a, b in
             if a.favori != b.favori { return a.favori }
             return a.platform.localizedCaseInsensitiveCompare(b.platform) == .orderedAscending
@@ -491,13 +486,15 @@ struct SifXIcerik: View {
             .frame(width: 42, height: 42)
             VStack(alignment: .leading, spacing: 3) {
                 Text(h.platform.isEmpty ? "(adsız)" : h.platform).font(sifXMono(14, .bold)).foregroundColor(sifXYazi)
-                if !h.kullanici.isEmpty { Text(h.kullanici).font(sifXMono(12)).foregroundColor(sifXSoluk) }
+                if let alt = h.altBilgi {
+                    Text(alt).font(sifXMono(12)).foregroundColor(sifXSoluk).lineLimit(1)
+                }
                 if !h.etiket.isEmpty { Text("#" + h.etiket).font(sifXMono(10)).foregroundColor(accent) }
             }
             Spacer()
             if h.favori { Image(systemName: "star.fill").font(.system(size: 12)).foregroundColor(accent) }
-            if !h.sifre.isEmpty {
-                Button { SifXPano.kopyala(h.sifre) } label: {
+            if let gizli = h.ilkGizli {
+                Button { SifXPano.kopyala(gizli) } label: {
                     Image(systemName: "key.fill").foregroundColor(accent).padding(8)
                 }.buttonStyle(.plain)
             }
@@ -548,96 +545,6 @@ struct SifXIcerik: View {
                          kaydet: { store.ekleKart($0) },
                          sil: { store.silKart(k.id) })
         }
-    }
-}
-
-// MARK: - Hesap formu
-struct SifXHesapForm: View {
-    @State private var h: SifXHesap
-    let yeni: Bool
-    let kaydet: (SifXHesap) -> Void
-    let sil: () -> Void
-    @Environment(\.presentationMode) private var pm
-    @AppStorage("accentHex") private var accentHex = Theme.defaultHex
-    @State private var silOnay = false
-    @State private var uzunluk = 20
-    @State private var uretilen = ""
-
-    init(h: SifXHesap, yeni: Bool, kaydet: @escaping (SifXHesap) -> Void, sil: @escaping () -> Void) {
-        _h = State(initialValue: h)
-        self.yeni = yeni
-        self.kaydet = kaydet
-        self.sil = sil
-    }
-
-    var body: some View {
-        let accent = sifXNeon(accentHex)
-        let gecerli = !h.platform.trimmingCharacters(in: .whitespaces).isEmpty
-        ZStack {
-            SifXArka()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    SifXUstBar(baslik: yeni ? "YENİ HESAP" : "HESAP", aktif: gecerli,
-                               iptal: { pm.wrappedValue.dismiss() },
-                               kaydet: {
-                                   var x = h
-                                   x.tarih = Date()
-                                   kaydet(x)
-                                   Haptics.success()
-                                   pm.wrappedValue.dismiss()
-                               })
-                    SifXAlan(baslik: "Platform", metin: $h.platform, ipucu: "örn: Instagram")
-                    SifXAlan(baslik: "Kullanıcı adı / e-posta", metin: $h.kullanici, ipucu: "kullanıcı adı", kopya: true)
-                    SifXAlan(baslik: "Şifre", metin: $h.sifre, ipucu: "şifre", monoYazi: true, gizlenebilir: true, kopya: true)
-                    SifXGucBar(sifre: h.sifre)
-                    HStack(spacing: 12) {
-                        SifXDugme(t: "ŞİFRE ÜRET", dolu: true) {
-                            let p = SifXUret.rastgele(uzunluk: uzunluk)
-                            h.sifre = p
-                            uretilen = p
-                            Haptics.light()
-                            SifXToast.shared.goster("Şifre üretildi ve forma yazıldı")
-                        }
-                        Stepper(value: $uzunluk, in: 8...64) {
-                            Text("UZUNLUK \(uzunluk)").font(sifXMono(11, .bold)).foregroundColor(sifXSoluk)
-                        }
-                    }
-                    if !uretilen.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("ÜRETİLEN ŞİFRE").font(sifXMono(10, .bold)).kerning(1).foregroundColor(sifXSoluk)
-                            Text(uretilen).font(sifXMono(16, .bold)).foregroundColor(accent)
-                                .shadow(color: accent.opacity(0.5), radius: 4)
-                                .fixedSize(horizontal: false, vertical: true)
-                            SifXDugme(t: "KOPYALA") { SifXPano.kopyala(uretilen) }
-                        }
-                        .sifXKutu(accent)
-                    }
-                    SifXAlan(baslik: "Site adresi", metin: $h.site, ipucu: "https://", klavye: .URL)
-                    SifXAlan(baslik: "Etiket", metin: $h.etiket, ipucu: "örn: sosyal, oyun")
-                    SifXAlan(baslik: "Not", metin: $h.notlar, ipucu: "not")
-                    Toggle(isOn: $h.favori) {
-                        Text("FAVORİ").font(sifXMono(12, .bold)).foregroundColor(sifXYazi)
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: accent))
-                    if !gecerli {
-                        Text("Kaydetmek için platform adı gerekli.").font(sifXMono(11)).foregroundColor(Color(hex: "F5A524"))
-                    }
-                    if !yeni {
-                        SifXDugme(t: "SİL") { silOnay = true }
-                    }
-                }
-                .padding(16)
-            }
-        }
-        .environment(\.colorScheme, .dark)
-        .alert("Silinsin mi?", isPresented: $silOnay) {
-            Button("Sil", role: .destructive) {
-                sil()
-                pm.wrappedValue.dismiss()
-            }
-            Button("Vazgeç", role: .cancel) {}
-        }
-        .sifXToastKatman()
     }
 }
 
