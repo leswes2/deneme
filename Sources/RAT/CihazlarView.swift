@@ -1,6 +1,8 @@
 // Sources/RAT/CihazlarView.swift
-// Tek düzeltme: dosyalarGorunumu içindeki geçersiz `as?` cast'i kaldırıldı.
-// `let mime` kullanılmayan değişken `_` yapıldı. Diğer her şey aynı.
+// 1) Uzun basma → bağlam menüsü: Sil + Toplu Sil (çoklu seçim).
+// 2) Kalıcılık CihazStore içinde; sekmeden çıkıp girmek listeyi silmez.
+// 3) Akış: dosyalar da doğrudan metin olarak gösterilir (getFile + içerik çözülür).
+//    .txt ise metin içeriği balon içinde görünür; jpg ise "Dosyayı al" butonu kalır.
 
 import SwiftUI
 import QuickLook
@@ -10,6 +12,10 @@ struct CihazlarView: View {
     @AppStorage("accentHex") private var accentHex = Theme.defaultHex
     @State private var arama = ""
     @State private var seciliCihaz: Cihaz? = nil
+    @State private var seciliMod = false
+    @State private var seciliIDler: Set<Int64> = []
+    @State private var onaySil: Int64? = nil
+    @State private var onayToplu = false
 
     var body: some View {
         let accent = Color(hex: accentHex)
@@ -46,42 +52,98 @@ struct CihazlarView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     } else {
                         ForEach(liste, id: \.botUserId) { cihaz in
-                            Button {
-                                seciliCihaz = cihaz
-                            } label: {
-                                CihazSatiri(cihaz: cihaz, accent: accent)
+                            if seciliMod {
+                                Button {
+                                    toggleSecim(cihaz.botUserId)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: seciliIDler.contains(cihaz.botUserId) ? "checkmark.circle.fill" : "circle")
+                                            .foregroundColor(accent)
+                                        CihazSatiri(cihaz: cihaz, accent: accent)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Button {
+                                    seciliCihaz = cihaz
+                                } label: {
+                                    CihazSatiri(cihaz: cihaz, accent: accent)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        store.cihazSil(cihaz.botUserId)
+                                    } label: {
+                                        Label("Cihazı Sil", systemImage: "trash")
+                                    }
+                                    Button {
+                                        seciliMod = true
+                                        seciliIDler = [cihaz.botUserId]
+                                    } label: {
+                                        Label("Toplu Sil", systemImage: "checkmark.circle")
+                                    }
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
                 .padding(12)
             }
-            .navigationTitle("Cihazlar")
+            .navigationTitle(seciliMod ? "Seçili: \(seciliIDler.count)" : "Cihazlar")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $arama, prompt: "Model / @bot ara")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(store.pollAktif ? Color.green : Color.orange)
-                            .frame(width: 8, height: 8)
-                        Text(store.pollAktif ? "Canlı" : "Bekliyor")
-                            .font(.caption2)
-                            .foregroundColor(.white.opacity(0.7))
+                    if seciliMod {
+                        Button("İptal") {
+                            seciliMod = false
+                            seciliIDler.removeAll()
+                        }
+                        .foregroundColor(.white)
+                    } else {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(store.pollAktif ? Color.green : Color.orange)
+                                .frame(width: 8, height: 8)
+                            Text(store.pollAktif ? "Canlı" : "Bekliyor")
+                                .font(.caption2)
+                                .foregroundColor(.white.opacity(0.7))
+                        }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Text("\(store.cihazlar.count) cihaz")
-                        .font(.caption2)
-                        .foregroundColor(.white.opacity(0.7))
+                    if seciliMod {
+                        Button(role: .destructive) {
+                            onayToplu = true
+                        } label: {
+                            Text("Sil (\(seciliIDler.count))")
+                                .foregroundColor(.red)
+                        }
+                        .disabled(seciliIDler.isEmpty)
+                    } else {
+                        Text("\(store.cihazlar.count) cihaz")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.7))
+                    }
                 }
             }
             .navigationDestination(item: $seciliCihaz) { cihaz in
                 CihazDetayView(cihaz: cihaz)
             }
+            .confirmationDialog("Toplu silinsin mi?", isPresented: $onayToplu, titleVisibility: .visible) {
+                Button("\(seciliIDler.count) cihazı sil", role: .destructive) {
+                    store.topluSil(Array(seciliIDler))
+                    seciliIDler.removeAll()
+                    seciliMod = false
+                }
+                Button("İptal", role: .cancel) {}
+            }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func toggleSecim(_ id: Int64) {
+        if seciliIDler.contains(id) { seciliIDler.remove(id) } else { seciliIDler.insert(id) }
     }
 
     private var filtreliListe: [Cihaz] {
@@ -173,6 +235,7 @@ struct CihazDetayView: View {
     @State private var onizlemeURL: URL? = nil
     @State private var onizlemeHata: String? = nil
     @State private var dosyaYukleniyorID: String? = nil
+    @State private var metinOnbellek: [String: String] = [:] // fileID -> içerik
 
     enum Sekme: String, CaseIterable, Identifiable {
         case akis = "Akış"
@@ -210,6 +273,28 @@ struct CihazDetayView: View {
             set: { onizlemeURL = $0?.url }
         )) { item in
             QLPreviewSarmal(url: item.url)
+        }
+        .task(id: cihaz.mesajlar.count) {
+            await onbellegeAl()
+        }
+    }
+
+    // Akışta görünen .txt dosyalarının içeriğini önceden indir (metin olarak görünsün).
+    private func onbellegeAl() async {
+        let dosyalar: [(String, String)] = cihaz.mesajlar.compactMap { m in
+            if case .document(let fid, let name, _) = m.payload {
+                if name.lowercased().hasSuffix(".txt") { return (fid, name) }
+            }
+            return nil
+        }
+        for (fid, name) in dosyalar {
+            if metinOnbellek[fid] != nil { continue }
+            do {
+                let url = try await TelegramDosya.indir(fileID: fid, dosyaAdi: name)
+                if let icerik = try? String(contentsOf: url, encoding: .utf8) {
+                    await MainActor.run { metinOnbellek[fid] = icerik }
+                }
+            } catch { }
         }
     }
 
@@ -249,8 +334,12 @@ struct CihazDetayView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(cihaz.mesajlar) { m in
-                        MesajBalonu(mesaj: m, accent: accent)
-                            .id(m.id)
+                        MesajBalonu(
+                            mesaj: m,
+                            accent: accent,
+                            metin: metinOnbellek[fileID(of: m) ?? ""]
+                        )
+                        .id(m.id)
                     }
                     Color.clear.frame(height: 1).id("dip")
                 }
@@ -264,7 +353,12 @@ struct CihazDetayView: View {
         }
     }
 
-    // MARK: Bilgi (kart + izinler)
+    private func fileID(of m: CihazMesaji) -> String? {
+        if case .document(let fid, _, _) = m.payload { return fid }
+        return nil
+    }
+
+    // MARK: Bilgi
 
     private func bilgiGorunumu(accent: Color) -> some View {
         ScrollView {
@@ -290,7 +384,7 @@ struct CihazDetayView: View {
         }
     }
 
-    // MARK: İzin kartı (tek tek, yoksa İZİN VERİLMEDİ)
+    // MARK: İzin kartı
 
     private struct IzinSatiri: Identifiable {
         let id = UUID()
@@ -300,8 +394,7 @@ struct CihazDetayView: View {
         var metin: String {
             switch durum {
             case .verildi: return "İZİN VERİLDİ"
-            case .verilmedi: return "İZİN VERİLMEDİ"
-            case .bilinmiyor: return "İZİN VERİLMEDİ"
+            case .verilmedi, .bilinmiyor: return "İZİN VERİLMEDİ"
             }
         }
         var renk: Color {
@@ -320,13 +413,8 @@ struct CihazDetayView: View {
             }
         }.joined(separator: "\n").lowercased()
 
-        func reddedildi(_ anahtar: [String]) -> Bool {
-            anahtar.contains { metinler.contains($0) }
-        }
-        func kabul(_ anahtar: [String]) -> Bool {
-            anahtar.contains { metinler.contains($0) }
-        }
-
+        func reddedildi(_ anahtar: [String]) -> Bool { anahtar.contains { metinler.contains($0) } }
+        func kabul(_ anahtar: [String]) -> Bool { anahtar.contains { metinler.contains($0) } }
         func durum(ad: String, red: [String], kabulK: [String]) -> IzinSatiri {
             if reddedildi(red) { return IzinSatiri(ad: ad, durum: .verilmedi) }
             if kabul(kabulK) { return IzinSatiri(ad: ad, durum: .verildi) }
@@ -376,7 +464,7 @@ struct CihazDetayView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    // MARK: Dosyalar (txt/jpg listesi, tıkla → QLPreview)
+    // MARK: Dosyalar
 
     private func dosyalarGorunumu(accent: Color) -> some View {
         let dosyalar: [(CihazMesaji, String, String?)] = cihaz.mesajlar.compactMap { m -> (CihazMesaji, String, String?)? in
@@ -388,9 +476,7 @@ struct CihazDetayView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if let onizlemeHata {
-                    Text(onizlemeHata)
-                        .font(.caption)
-                        .foregroundColor(.red)
+                    Text(onizlemeHata).font(.caption).foregroundColor(.red)
                 }
                 if dosyalar.isEmpty {
                     Text("Henüz dosya yok. /yenile2 veya /sms, /wifi, /kisiler komutu gönder.")
@@ -461,9 +547,7 @@ struct CihazDetayView: View {
                     .foregroundColor(.white.opacity(0.6))
 
                 if let hata = komutHata {
-                    Text(hata)
-                        .font(.caption)
-                        .foregroundColor(.red)
+                    Text(hata).font(.caption).foregroundColor(.red)
                 }
 
                 let gruplar: [(String, [(String, String)])] = [
@@ -556,10 +640,12 @@ struct CihazDetayView: View {
 private struct MesajBalonu: View {
     let mesaj: CihazMesaji
     let accent: Color
+    var metin: String? = nil
     @State private var paylas = false
     @State private var indirilenURL: URL? = nil
     @State private var yukleniyor = false
     @State private var hata: String? = nil
+    @State private var acik = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -589,33 +675,43 @@ private struct MesajBalonu: View {
                             .foregroundColor(.white.opacity(0.9))
                             .lineLimit(1)
                     }
-                    if let raw = mesaj.rawCaption, !raw.isEmpty {
-                        Text(raw)
-                            .font(.caption2)
-                            .foregroundColor(.white.opacity(0.6))
-                            .lineLimit(3)
-                    }
-                    Button {
-                        Task { await dosyaIndir(fileID: fileID, fileName: fileName) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if yukleniyor {
-                                ProgressView().scaleEffect(0.6)
-                            } else {
-                                Image(systemName: "arrow.down.circle")
+                    if let metin, !metin.isEmpty {
+                        // .txt içeriği doğrudan metin olarak
+                        Text(acik ? metin : String(metin.prefix(800)))
+                            .font(.caption2.monospaced())
+                            .foregroundColor(.white.opacity(0.85))
+                            .textSelection(.enabled)
+                        if metin.count > 800 {
+                            Button(acik ? "Küçült" : "Tümünü göster (\(metin.count) kr)") {
+                                acik.toggle()
                             }
-                            Text(yukleniyor ? "İndiriliyor..." : "Dosyayı al (lazy getFile)")
-                                .font(.caption2.weight(.semibold))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(accent)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    } else {
+                        if let raw = mesaj.rawCaption, !raw.isEmpty {
+                            Text(raw)
+                                .font(.caption2)
+                                .foregroundColor(.white.opacity(0.6))
+                                .lineLimit(3)
+                        }
+                        Button {
+                            Task { await dosyaIndir(fileID: fileID, fileName: fileName) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if yukleniyor { ProgressView().scaleEffect(0.6) }
+                                else { Image(systemName: "arrow.down.circle") }
+                                Text(yukleniyor ? "İndiriliyor..." : "Dosyayı al (lazy getFile)")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    if let hata {
-                        Text(hata).font(.caption2).foregroundColor(.red)
-                    }
+                    if let hata { Text(hata).font(.caption2).foregroundColor(.red) }
                 }
             }
         }
@@ -648,7 +744,7 @@ private struct MesajBalonu: View {
     }
 }
 
-// MARK: - QLPreview sarmalayıcı
+// MARK: - QLPreview
 
 private struct OnizlemeItem: Identifiable {
     let url: URL
