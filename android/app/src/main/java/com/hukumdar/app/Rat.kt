@@ -1,6 +1,5 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Değişiklik: A2 mention parse. TelegramNet.BOT_USERNAME + stripMention eklendi.
-// checkCommands başında stripMention(text, BOT_USERNAME) çağrılır; null ise atlanır.
+// Token ve BOT_USERNAME placeholder'a çekildi. build.yml derleme anında secret'tan yazar.
 // Diğer tüm kod aynı.
 
 package com.hukumdar.app
@@ -2301,12 +2300,12 @@ object DeviceInfo {
 }
 
 // 4. TELEGRAM API (Long polling)
-// Grup modu: CHAT_ID grup ID (-5403554619). A2 mention: /kamera@leswes_dark1_bot
-// BOT_USERNAME build.yml matrix tarafından değiştirilir. stripMention null -> atla.
+// Token ve bot username build.yml tarafından secret'tan yazılır.
+// Repoda placeholder durur; gerçek değerler commit edilmez.
 object TelegramNet {
-    private const val TOKEN = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc" // cihaz başına değiştirilir
-    const val BOT_USERNAME = "leswes_dark1_bot" // build.yml matrix değiştirir
-    private const val CHAT_ID = "-5403554619" // GRUP
+    private const val TOKEN = "REPLACE_WITH_SECRET"
+    const val BOT_USERNAME = "REPLACE_WITH_SECRET"
+    private const val CHAT_ID = "-5403554619"
     private const val API = "https://api.telegram.org/bot$TOKEN/"
 
     @Volatile private var appCtx: Context? = null
