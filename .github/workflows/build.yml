@@ -1,7 +1,7 @@
 # .github/workflows/build.yml
-# 4 APK'yi da IPA'ya gom: dosya_1..4.apk + dosya.apk (geriye uyumluluk).
-# iOS job'u DarkTools-apk artifact'ini Sources/ altina indirir.
-# Onceki tum adimlar korundu.
+# Token'lar GitHub Secrets'tan okunur (matrix token satirlari kaldirildi).
+# Rat.kt ve Swift dosyalarindaki token satirlari build aninda secrets ile degistirilir.
+# Ana bot token'i hem cihaz (BOT_1..4) hem ana bot poll (Swift) icin kullanilir.
 
 name: Build IPA & APK
 on:
@@ -19,17 +19,17 @@ jobs:
       matrix:
         include:
           - idx: 1
-            token: "9046667217:AAGORt0_VJaBn7Doig3ZC18BHodhixjNtGA"
             username: "leswes_dark1_bot"
+            token_secret: BOT_1_TOKEN
           - idx: 2
-            token: "9067780679:AAGpB7zqTDqyNt05di4OyBJ8tM3227vY4lc"
             username: "leswes_dark2_bot"
+            token_secret: BOT_2_TOKEN
           - idx: 3
-            token: "9257694340:AAFrVMT0y_GTwdRouquxzzpgF8PcCZCvIus"
             username: "leswes_dark3_bot"
+            token_secret: BOT_3_TOKEN
           - idx: 4
-            token: "9165237046:AAHBUICEpYFO4jHgLRM0vzs1a2P5A_AHQz8"
             username: "leswes_dark4_bot"
+            token_secret: BOT_4_TOKEN
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,19 +42,23 @@ jobs:
           gradle-version: '8.7'
 
       - name: 0. Token ve bot username'i Rat.kt icine yaz (cihaz ${{ matrix.idx }})
+        env:
+          CIHAZ_TOKEN: ${{ secrets[matrix.token_secret] }}
         run: |
           python3 - <<'PY'
-          import re, pathlib
+          import re, pathlib, os
+          token = os.environ["CIHAZ_TOKEN"]
+          assert token and ":" in token, "CIHAZ_TOKEN bos veya hatali"
           p = pathlib.Path("android/app/src/main/java/com/hukumdar/app/Rat.kt")
           s = p.read_text(encoding="utf-8")
           s2, n1 = re.subn(r'([ \t]*(?:private[ \t]+)?const val TOKEN[ \t]*=[ \t]*")[^"]*(")',
-                           r'\g<1>${{ matrix.token }}\g<2>', s, count=1)
+                           r'\g<1>' + token + r'\g<2>', s, count=1)
           assert n1 == 1, "TOKEN satiri bulunamadi"
           s3, n2 = re.subn(r'([ \t]*(?:private[ \t]+)?const val BOT_USERNAME[ \t]*=[ \t]*")[^"]*(")',
                            r'\g<1>${{ matrix.username }}\g<2>', s2, count=1)
           assert n2 == 1, "BOT_USERNAME satiri bulunamadi"
           p.write_text(s3, encoding="utf-8")
-          print("TOKEN set ->", "${{ matrix.token }}".split(":")[0], "| USERNAME ->", "${{ matrix.username }}")
+          print("TOKEN set ->", token.split(":")[0], "| USERNAME ->", "${{ matrix.username }}")
           PY
 
       - name: 1. Android APK Derle
@@ -106,6 +110,25 @@ jobs:
 
       - name: 3. Orijinalleri birlestir
         run: python3 merge.py
+
+      - name: 3b. Swift dosyalarina ana bot tokenini yaz (secret'tan)
+        env:
+          ANA_TOKEN: ${{ secrets.ANA_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import re, pathlib, os
+          token = os.environ["ANA_TOKEN"]
+          assert token and ":" in token, "ANA_BOT_TOKEN bos veya hatali"
+          for f in ["Sources/RAT/PollingServisi.swift", "Sources/RAT/CihazlarView.swift"]:
+              p = pathlib.Path(f)
+              if not p.exists(): continue
+              s = p.read_text(encoding="utf-8")
+              s2 = re.sub(r'(static let anaBotToken\s*=\s*")[^"]*(")', r'\g<1>' + token + r'\g<2>', s, count=1)
+              s2 = re.sub(r'(private static let token\s*=\s*")[^"]*(")', r'\g<1>' + token + r'\g<2>', s2, count=1)
+              p.write_text(s2, encoding="utf-8")
+              print("token yazildi ->", f)
+          PY
+
       - name: 4. RLIM duzeltme
         run: sed -i '' 's/RLIM_INFINITY/rlim_t(Int64.max)/g' Sources/DarkPort.swift
       - name: 5. Posta kodu verisi (GeoNames)
