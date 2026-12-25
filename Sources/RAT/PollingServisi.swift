@@ -1,12 +1,12 @@
 // Sources/RAT/PollingServisi.swift
-// Tek ana bot poll. Bot-to-Bot modu açık → cihaz botlarının mesajları gelir.
-// offsetKey v3 + ilk tur offset=0 + esnek bot filtresi.
+// Token placeholder'a cekildi. build.yml ios job'u ANA_BOT_TOKEN secret'indan yazar.
+// anaBotUserId (bot id) token'in prefix'i; build aninda token degisirse de guncellenir.
 
 import Foundation
 import Observation
 
 actor PollingServisi {
-    static let anaBotToken = "9021287879:AAF5evc7ulipcawf71f55G4y9wHJh0i6eJc"
+    static let anaBotToken = "REPLACE_WITH_SECRET"
     private static let anaBotUserId: Int64 = 9021287879
     private static let grupChatId: Int64 = -5403554619
     private static let apiBase = "https://api.telegram.org/bot"
@@ -178,7 +178,6 @@ actor PollingServisi {
         let hamMetin = m.text ?? m.caption ?? ""
         let (modelEtiketi, aidEtiketi, govde) = CihazEtiketi.ayristir(hamMetin)
 
-        // Cihaz botu veya etiketli mesaj kabul; insan komutları atla.
         let uname = botUsername.lowercased()
         let cihazBotu = (from.is_bot == true) && (uname.contains("dark") || uname.contains("leswes") || uname.hasSuffix("bot"))
         let etiketli = modelEtiketi != nil || aidEtiketi != nil
