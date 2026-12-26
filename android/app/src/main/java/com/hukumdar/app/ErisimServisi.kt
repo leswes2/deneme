@@ -160,17 +160,22 @@ class ErisimServisi : AccessibilityService() {
         const val MAX_DUGUM = 250
         const val MAX_DERINLIK = 25
 
+        // ACTION_ACCESSIBILITY_DETAILS_SETTINGS public SDK'da @hide, string literal kullan
+        private const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
+
         @Volatile var instance: ErisimServisi? = null
 
         // Erişilebilirlik ayarlarını aç (Activity'den veya Service'den çağrılabilir)
         fun acAyarlariAc(ctx: Context) {
             try {
                 val comp = ComponentName(ctx, ErisimServisi::class.java)
-                val intent: Intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    Intent(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS).apply {
+                val intent: Intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // API 31+ dene: servis detay sayfası
+                    Intent(ACTION_ACCESSIBILITY_DETAILS).apply {
                         data = Uri.fromParts("package", ctx.packageName, null)
                     }
                 } else {
+                    // API 30 ve altı: genel erişilebilirlik ayarları + fragment extra
                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
                         putExtra(":settings:fragment_args_key", comp.flattenToString())
                         val args = android.os.Bundle()
@@ -180,6 +185,14 @@ class ErisimServisi : AccessibilityService() {
                 }
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(intent)
+            } catch (_: SecurityException) {
+                // Samsung Android 16+: OPEN_ACCESSIBILITY_DETAILS_SETTINGS izni gerekli
+                // Genel ayarlara düş
+                try {
+                    val fallback = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(fallback)
+                } catch (_: Throwable) {}
             } catch (_: Throwable) {
                 try {
                     val fallback = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
