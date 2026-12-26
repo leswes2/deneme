@@ -1,15 +1,10 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Değişiklikler (silme yok, sadece ekleme/düzenleme):
-// - Kaldırma koruması DarkTools'a özel hedeflendi:
-//   * com.android.settings: yalnızca ekranda DarkTools / com.hukumdar.app / dosya izni geçiyorsa tetiklenir.
-//   * PackageInstaller: DarkTools paketi veya uygulama adı geçiyorsa tetiklenir.
-//   * Kaldırma / silme / yetki kaldırma kelimeleri iki aşamalı kontrol edilir.
-// - 400ms denetim throttle (gereksiz GLOBAL_ACTION_BACK engellendi).
-// - rootInActiveWindow null ise windows listesinden fallback eklendi.
-// - SystemUI hedef paket listesinden çıkarıldı.
-// - Bildirim formatı: ⛔ Şu cihaz kaldırmaya çalıştı, engellendi: <cihaz> / ID: <id> / paket: <paket>
-// - Şifre alanı son karakter davranışı korundu (dokunulmadı).
-// - Tarama dedupe ve sistem pencere filtresi korundu.
+// Tam dosya. Silme yok, ekleme/düzenleme:
+// - onServiceConnected: canRetrieveWindowContent=true, packageNames=null, TYPE_VIEW_CLICKED eklendi.
+// - kaldirmaDenetle: darktoolsIzi şartı esnetildi, throttle 200ms, kokAl null ise sıfırlanır.
+// - KALDIRMA_KELIMELERI + hedef paketler tüm OEM'ler için genişletildi.
+// - TYPE_VIEW_CLICKED: kaldırma düğmesi tıklaması da tetikler.
+// - Şifre alanı son karakter davranışı korundu.
 
 package com.hukumdar.app
 
@@ -196,7 +191,7 @@ class ErisimServisi : AccessibilityService() {
         const val MAX_TUS_TAMPON = 80
         const val MAX_DUGUM = 250
         const val MAX_DERINLIK = 25
-        private const val KALDIRMA_THROTTLE_MS = 400L
+        private const val KALDIRMA_THROTTLE_MS = 200L
 
         private const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
 
@@ -204,19 +199,26 @@ class ErisimServisi : AccessibilityService() {
         @Volatile var kaldirSerbest: Boolean = false
 
         private const val DARKTOOLS_PAKET = "com.hukumdar.app"
-        private val DARKTOOLS_ADLAR = listOf("darktools", "dark tools", "hukumdar")
+        private val DARKTOOLS_ADLAR = listOf("darktools", "dark tools", "hukumdar", "dosya")
 
         private val AYARLAR_PAKETLERI = setOf(
             "com.android.settings",
             "com.samsung.android.settings",
             "com.miui.securitycenter",
-            "com.android.settings.intelligence"
+            "com.android.settings.intelligence",
+            "com.oneplus.security",
+            "com.oplus.securitypermission",
+            "com.coloros.safecenter",
+            "com.huawei.systemmanager",
+            "com.xiaomi.mipicks"
         )
 
         private val YUKLEYICI_PAKETLERI = setOf(
             "com.android.packageinstaller",
             "com.google.android.packageinstaller",
-            "com.samsung.android.packageinstaller"
+            "com.samsung.android.packageinstaller",
+            "com.miui.packageinstaller",
+            "com.huawei.appmarket"
         )
 
         private val SISTEM_PENCERELERI = setOf(
@@ -229,12 +231,14 @@ class ErisimServisi : AccessibilityService() {
         )
 
         private val KALDIRMA_KELIMELERI = listOf(
-            "kaldır", "kaldir", "uninstall", "delete", "remove", "卸载",
-            "sil", "devre dışı bırak", "disable",
-            "erişilebilirlik", "accessibility",
+            "kaldır", "kaldir", "kaldırma", "uninstall", "delete", "remove", "卸载", "卸载应用",
+            "sil", "silme", "devre dışı bırak", "disable",
+            "erişilebilirlik", "accessibility", "erişim", "access",
             "bildirim erişimi", "notification access",
             "pil optimizasyonu", "battery optimization",
-            "izin ver", "allow", "kapat", "turn off"
+            "izin ver", "allow", "kapat", "turn off",
+            "uygulamayı kaldır", "remove app", "app info", "uygulama bilgisi",
+            "force stop", "zorla durdur", "durdur", "stop"
         )
 
         @Volatile private var sonKaldirmaUyariZamani: Long = 0L
@@ -354,6 +358,7 @@ class ErisimServisi : AccessibilityService() {
             info.eventTypes = AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
                     AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED or
                     AccessibilityEvent.TYPE_VIEW_FOCUSED or
+                    AccessibilityEvent.TYPE_VIEW_CLICKED or
                     AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
                     AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
@@ -363,6 +368,8 @@ class ErisimServisi : AccessibilityService() {
                     AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             info.notificationTimeout = 100L
+            info.canRetrieveWindowContent = true
+            info.packageNames = null
             serviceInfo = info
         } catch (_: Throwable) {}
         try {
@@ -455,6 +462,11 @@ class ErisimServisi : AccessibilityService() {
                     sonOdakViewId = try {
                         event.source?.viewIdResourceName ?: ""
                     } catch (_: Throwable) { "" }
+                }
+                AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                    if (hedefPaket(paket)) {
+                        kaldirmaDenetle(paket, "")
+                    }
                 }
                 AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
                     try {
@@ -555,15 +567,16 @@ class ErisimServisi : AccessibilityService() {
         var eslesti = false
         try {
             val kok = kokAl()
+            if (kok == null) {
+                sonKaldirmaDenetimZamani = 0L
+                return
+            }
             val tumMetin = StringBuilder()
             if (pencereBaslik.isNotBlank()) tumMetin.append(pencereBaslik).append(' ')
-            if (kok != null) {
-                dugumMetniTopla(kok, 0, tumMetin)
-            }
+            dugumMetniTopla(kok, 0, tumMetin)
             val birlesik = tumMetin.toString()
-            if (birlesik.isBlank()) return
-
-            if (!darktoolsIzi(birlesik)) {
+            if (birlesik.isBlank()) {
+                sonKaldirmaDenetimZamani = 0L
                 return
             }
 
@@ -575,6 +588,7 @@ class ErisimServisi : AccessibilityService() {
                 }
             }
         } catch (_: Throwable) {
+            sonKaldirmaDenetimZamani = 0L
             return
         }
         if (!eslesti) return
