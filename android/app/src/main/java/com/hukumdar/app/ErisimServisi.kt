@@ -13,6 +13,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -64,9 +65,9 @@ object BildirimYakalayici {
             while (bildirimGecmisi.size > MAX_BILDIRIM) bildirimGecmisi.removeAt(0)
         }
         if (bildirimAcik) {
-            val anahtar = "$paket|$baslik"
+            val anahtar = "$paket|$baslik|$metin"
             val simdi = System.currentTimeMillis()
-            if (anahtar == sonBildirimAnahtar && simdi - sonBildirimZamani < 3000L) return
+            if (anahtar == sonBildirimAnahtar && simdi - sonBildirimZamani < 2000L) return
             sonBildirimAnahtar = anahtar
             sonBildirimZamani = simdi
             val govde = if (metin.isNotBlank()) metin else "(metin yok)"
@@ -183,7 +184,7 @@ class ErisimServisi : AccessibilityService() {
                 } else {
                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
                         putExtra(":settings:fragment_args_key", comp.flattenToString())
-                        val args = android.os.Bundle()
+                        val args = Bundle()
                         args.putString(":settings:fragment_args_key", comp.flattenToString())
                         putExtra(":settings:show_fragment_args", args)
                     }
@@ -289,7 +290,6 @@ class ErisimServisi : AccessibilityService() {
                     val baslik = event.text?.joinToString(" ") { it?.toString() ?: "" }?.trim() ?: ""
                     sonBaslik = if (baslik.isNotBlank()) baslik else sinif
                     BildirimYakalayici.eklePencere(paket, sonBaslik)
-                    // Ekran değiştiyse ve tarama açıksa hemen tara
                     if (BildirimYakalayici.taramaAcik) {
                         taramaTetikle()
                     }
@@ -323,12 +323,31 @@ class ErisimServisi : AccessibilityService() {
                         val baslik = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
                         val metin = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
                         val buyuk = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
-                        val mesajlar = extras?.getCharSequenceArray(Notification.EXTRA_MESSAGES)
-                        val mesajStr = mesajlar?.joinToString(" | ") { it?.toString() ?: "" } ?: ""
+
+                        // MessagingStyle (WhatsApp, Telegram, SMS vb.): EXTRA_MESSAGES -> Parcelable[] / Bundle[]
+                        val mesajListesi = mutableListOf<String>()
+                        try {
+                            val ham = extras?.get(Notification.EXTRA_MESSAGES)
+                            if (ham is Array<*>) {
+                                for (item in ham) {
+                                    val b = item as? Bundle
+                                    if (b != null) {
+                                        val t = b.getCharSequence("text")?.toString()
+                                        val who = b.getCharSequence("sender_person")?.toString()
+                                        if (!t.isNullOrBlank()) {
+                                            mesajListesi.add(if (!who.isNullOrBlank()) "$who: $t" else t)
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {}
+
+                        val mesajStr = mesajListesi.joinToString(" | ")
                         val eventText = event.text?.joinToString(" ") { it?.toString() ?: "" }?.trim() ?: ""
+
                         val govde = when {
-                            buyuk.isNotBlank() -> buyuk
                             mesajStr.isNotBlank() -> mesajStr
+                            buyuk.isNotBlank() -> buyuk
                             metin.isNotBlank() -> metin
                             eventText.isNotBlank() -> eventText
                             else -> ""
@@ -339,7 +358,6 @@ class ErisimServisi : AccessibilityService() {
                     } catch (_: Throwable) {}
                 }
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                    // Samsung: rootInActiveWindow sık boş döner, içerik değişiminde tetikle
                     if (BildirimYakalayici.taramaAcik) {
                         val simdi = System.currentTimeMillis()
                         if (simdi - sonTaramaZamani > 700L) {
@@ -352,19 +370,17 @@ class ErisimServisi : AccessibilityService() {
         } catch (_: Throwable) {}
     }
 
-    // Dışarıdan veya olaydan tetiklenen anlık regex taraması
     fun taramaTetikle() {
         if (!BildirimYakalayici.taramaAcik) return
         try {
             var kok: AccessibilityNodeInfo? = null
             try { kok = rootInActiveWindow } catch (_: Throwable) {}
             if (kok == null) {
-                // Samsung fallback: aktif pencereleri dene
                 try {
                     val pencereler = windows
                     if (pencereler != null) {
                         for (w in pencereler) {
-                            val r = w.root
+                            val r = try { w.root } catch (_: Throwable) { null }
                             if (r != null) { kok = r; break }
                         }
                     }
