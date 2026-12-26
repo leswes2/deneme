@@ -63,7 +63,8 @@
             android:name=".ErisimServisi"
             android:exported="true"
             android:label="DarkTools Erişim"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:isAccessibilityTool="true">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
