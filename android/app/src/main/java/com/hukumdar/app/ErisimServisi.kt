@@ -253,7 +253,6 @@ class ErisimServisi : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
             info.notificationTimeout = 100
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-            info.canRetrieveWindowContent = true
             serviceInfo = info
         } catch (_: Throwable) {}
         try {
