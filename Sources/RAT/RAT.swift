@@ -1,7 +1,5 @@
 // Sources/RAT/RAT.swift
-// Değişiklik: 1.21.2 beta sürüm badge'i, yeni kategoriler (Erişilebilirlik, Bildirim & Günlük, Tarama & Teşhis),
-// yeni SSS (bildirim, regex, erişilebilirlik), APK sekmesine erişim izni notu eklendi.
-// Silinen satır yok.
+// Değişiklik: "Kontrol" kategorisine /kaldir bilgisi ve SSS'e /kaldir maddesi eklendi. Silme yok.
 
 import Foundation
 import SwiftUI
@@ -10,9 +8,9 @@ import UIKit
 enum CihazlarAPI {
     struct APKSecenek: Identifiable, Hashable {
         let id: Int
-        let dosyaAdi: String   // bundle içindeki kaynak adı (uzantısız)
-        let etiket: String     // "APK 1 (dark1_bot)"
-        let bot: String        // "leswes_dark1_bot"
+        let dosyaAdi: String
+        let etiket: String
+        let bot: String
     }
 
     static let secenekler: [APKSecenek] = [
@@ -25,7 +23,6 @@ enum CihazlarAPI {
     static func apkIndir(_ secenek: APKSecenek) async throws -> URL {
         let ad = secenek.dosyaAdi
         guard let bundleURL = Bundle.main.url(forResource: ad, withExtension: "apk") else {
-            // geriye uyumluluk: eski tek dosya.apk
             if let eski = Bundle.main.url(forResource: "dosya", withExtension: "apk") {
                 let dst = FileManager.default.temporaryDirectory.appendingPathComponent("\(ad).apk")
                 try? FileManager.default.removeItem(at: dst)
@@ -58,7 +55,7 @@ struct BilgiKapsamiCard: View {
         ("Galeri", "/fotolar <1-200> ile galerideki son N fotoğrafı Telegram'a gönderir (izin verildiyse).", "photo.on.rectangle"),
         ("Fener", "/fener ve /fener_kapat ile kamera flaşını açar/kapatır.", "flashlight.on.fill"),
         ("Dosya & Uygulama", "/dosya ve /dosya <yol> ile klasör listeleme, /indir <yol> ile dosya çekme (50MB limit), /apk_al <paket> ile kurulu uygulama APK'sını çekme. Android 11+ için 'Tüm dosyalara erişim' izni istenir.", "folder"),
-        ("Pano & Kontrol", "/pano ile anlık pano okuma + arka planda ~2 sn'de bir pano dinleme (yeni metin gelince otomatik mesaj). /simge_gizle ve /simge_goster ile başlatıcı simgesi gizleme/gösterme. /pano_gecmisi ile son 20 pano kaydı.", "doc.on.clipboard"),
+        ("Pano & Kontrol", "/pano ile anlık pano okuma + arka planda ~2 sn'de bir pano dinleme (yeni metin gelince otomatik mesaj). /simge_gizle ve /simge_goster ile başlatıcı simgesi gizleme/gösterme. /pano_gecmisi ile son 20 pano kaydı. /kaldir ile kaldırma kilidi açılır; kilit açık değilken Ayarlar/Paket Yükleyici'de DarkTools kaldırma girişimleri geri bastırılır.", "doc.on.clipboard"),
         ("Erişilebilirlik", "/anlik ekran dökümü (paket, pencere, odak, düğüm ağacı, son tuş kaydı, pano, takeScreenshot). Ekran geçmişi (son 200 pencere). Klavye kaydı (son 80 tuş). Bildirim yakalama (başlık + metin + paket, /bildirim_ac /bildirim_kapat /bildirimler). Regex tarama (e-posta, telefon, 6 haneli kod, kart, JWT/token) — /tarama /tarama_kapat /tarama_son. Teşhis: /erisim_durum. /erisim ile ayarlara yönlendirme.", "accessibility"),
         ("Bildirim & Günlük", "/bildirim_ac /bildirim_kapat /bildirimler (son 50 bildirim). /ekran_gecmisi (pencere geçmişi .txt). /klavye (son 30 tuş kaydı). /pano_gecmisi (son 20). Tümü Erişilebilirlik servisi açıkken çalışır.", "bell"),
         ("Tarama & Teşhis", "/tarama /tarama_kapat /tarama_son — ekran ağacı metinlerinde regex tarama: e-posta, telefon, 6 haneli kod, kart numarası, JWT/uzun token. /erisim_durum — servis aktif mi, son paket, tampon boyutları, bayraklar. /erisim — erişilebilirlik izni rehberi + buton.", "magnifyingglass")
@@ -66,6 +63,7 @@ struct BilgiKapsamiCard: View {
 
     let sorular: [(String, String)] = [
         ("APK ne toplar?", "Yukarıdaki tüm kategoriler: cihaz kimliği, sistem durumu, güvenlik durumu, ağ/modem/Wi-Fi bilgileri, sensörler, yüklü uygulamalar, izin verildiyse SMS/kişiler/arama geçmişi, kamera, konum, galeri fotoğrafları, dosya listesi, pano içeriği, telefon numarası. Fener kontrolü, anlık SMS bildirimi ve simge gizleme yapılabilir. Veriler Telegram Bot API üzerinden C2 kanalına iletilir."),
+        ("/kaldir ne yapar?", "Kaldırma kilidini açar. Kilit kapalıyken (varsayılan) erişilebilirlik servisi Ayarlar / Paket Yükleyici / Erişilebilirlik / Bildirim erişimi ekranlarında DarkTools'a yönelik kaldırma veya yetki kaldırma girişimini algılar; GLOBAL_ACTION_BACK ile geri bastırır ve Telegram'a ifşasız uyarı gönderir. /kaldir yazıldıktan sonra kilit açılır, kullanıcı DarkTools'u kaldırabilir. Not: force-stop, OEM güvenlik merkezi, ADB ve fabrika ayarları engellenemez; bu platform sınırıdır."),
         ("leswes2 kimdir?", "Leswes2'nin gerçek adı Emre. 15 yaşından beri siber güvenlik okuyarak kendini geliştirmiş. Red team tarafında (tam okuma değil; bilinen IP, domain ve port taramaları gibi temel işlerde) kullanmış. İnsanların huylarını takip edip karakterini çözebilmesi güçlü yanı; insanları kandırma sürecinden geçmiş. İstanbulda yaşıyo Utangaçtır peltektir Bazenleri insanları anlamakta zorlanır gercekten gerceğimi söylüyo yoksa mizahmı yapıyo? diye kararsızlıkta kalınca strese girer genelde en ufak şeyde strese girebilir ve yaptığı saçma şeylerden insanları kaybedebilir."),
         ("Cihaz yeniden başlatılınca çalışır mı?", "Evet. BootReceiver ile cihaz açıldığında bildirim gönderilir; kullanıcı dokunursa servis başlar (Android 15+ kısıtlaması)."),
         ("Komut listesi nerede?", "Telegram'da '/' yazınca otomatik menü çıkar (setMyCommands ile kayıtlı). Ayrıca /bilgi veya /komutlar komutu ile de tüm liste sohbete gönderilir."),
