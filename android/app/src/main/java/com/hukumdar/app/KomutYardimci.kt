@@ -1,9 +1,5 @@
 // android/app/src/main/java/com/hukumdar/app/KomutYardimci.kt
-// Değişiklikler (silme yok, ekleme):
-// - /kaldir: ErisimServisi.kaldirSerbestBirak() + onay mesajı.
-// - /tarama_son: BildirimYakalayici.taramaSonMetni() (boş/uzun yanıt dosya).
-// - /ekran_gecmisi: boşsa açıklama, 4000+ dosya, sendDocument hatası yakalanır.
-// Mevcut dallar korunur.
+// Değişiklik: /kilitle dalı eklendi. /kaldir korundu.
 
 package com.hukumdar.app
 
@@ -88,6 +84,15 @@ object KomutYardimci {
                     ErisimServisi.kaldirSerbestBirak()
                     val kimlik = ErisimServisi.cihazKimligi(ctx)
                     TelegramNet.sendMessage("✅ Kaldırma serbest. Kullanıcı kaldırabilir.\n📱 $kimlik")
+                }
+                true
+            }
+
+            "/kilitle" -> {
+                ioPool.execute {
+                    ErisimServisi.kilitle()
+                    val kimlik = ErisimServisi.cihazKimligi(ctx)
+                    TelegramNet.sendMessage("🔒 Kaldırma kilidi aktif. Silme engellenecek.\n📱 $kimlik")
                 }
                 true
             }
