@@ -41,7 +41,6 @@ object BildirimYakalayici {
     val panoGecmisi = java.util.Collections.synchronizedList(mutableListOf<String>())
     val taramaSon = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
-    // EKLENDİ: panonun kopyalandığı anki uygulama paketi
     @Volatile var sonPanoPaket: String = ""
     @Volatile var sonPanoZamani: Long = 0L
 
@@ -251,10 +250,11 @@ class ErisimServisi : AccessibilityService() {
 
     fun tusTamponBoyut(): Int = synchronized(tusTampon) { tusTampon.size }
 
+    fun sonAktifPaket(): String = sonPaket
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        // DÜZELTME: serviceInfo dinamik ataması kaldırıldı. XML'deki ayarlar korunur.
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 val nm = getSystemService(NotificationManager::class.java)
@@ -374,7 +374,6 @@ class ErisimServisi : AccessibilityService() {
         } catch (_: Throwable) {}
     }
 
-    // DÜZELTME: Boolean döner; başarısızsa false
     fun taramaTetikle(): Boolean {
         if (!BildirimYakalayici.taramaAcik) return false
         try {
