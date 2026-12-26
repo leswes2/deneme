@@ -1,7 +1,7 @@
 // Sources/RAT/RAT.swift
-// Değişiklik: CihazlarAPI 4 APK (dosya_1..4.apk) + geriye uyumluluk (dosya.apk).
-// ATRATView APK sekmesi: 4 buton — APK 1 (dark1_bot) .. APK 4 (dark4_bot).
-// BilgiKapsamiCard "Virüs 1.5.0" korunur, SSS'ye çoklu cihaz notu zaten var.
+// Değişiklik: 1.21.2 beta sürüm badge'i, yeni kategoriler (Erişilebilirlik, Bildirim & Günlük, Tarama & Teşhis),
+// yeni SSS (bildirim, regex, erişilebilirlik), APK sekmesine erişim izni notu eklendi.
+// Silinen satır yok.
 
 import Foundation
 import SwiftUI
@@ -55,10 +55,13 @@ struct BilgiKapsamiCard: View {
         ("İçerik", "SMS (son 200, .txt), son 5 SMS canlı (/sms_yenile), yeni SMS anlık bildirimi (RECEIVE_SMS), kişiler (.txt), arama geçmişi (son 100, .txt), son 25 arama canlı (/aramalar), SMS gönderme (/sms_gonder). İzin verildiği an tüm rapor ve dosyalar otomatik gönderilir.", "envelope"),
         ("Kamera", "/kamera ile arka ve ön kamera fotoğrafı (izin verildiyse).", "camera"),
         ("Konum", "/konum ile GPS/Network sağlayıcıdan taze konum: enlem, boylam, doğruluk, irtifa, hız, sağlayıcı, zaman. OpenStreetMap Nominatim ile adres çözümleme (mahalle, ilçe, il, sokak, kapı no, posta kodu, tam adres) + Google Maps linki. Taze alınamazsa son bilinen konum uyarısıyla gösterilir.", "location"),
-        ("Galeri", "/fotolar <1-50> ile galerideki son N fotoğrafı Telegram'a gönderir (izin verildiyse).", "photo.on.rectangle"),
+        ("Galeri", "/fotolar <1-200> ile galerideki son N fotoğrafı Telegram'a gönderir (izin verildiyse).", "photo.on.rectangle"),
         ("Fener", "/fener ve /fener_kapat ile kamera flaşını açar/kapatır.", "flashlight.on.fill"),
         ("Dosya & Uygulama", "/dosya ve /dosya <yol> ile klasör listeleme, /indir <yol> ile dosya çekme (50MB limit), /apk_al <paket> ile kurulu uygulama APK'sını çekme. Android 11+ için 'Tüm dosyalara erişim' izni istenir.", "folder"),
-        ("Pano & Kontrol", "/pano ile anlık pano okuma + arka planda ~2 sn'de bir pano dinleme (yeni metin gelince otomatik mesaj). /simge_gizle ve /simge_goster ile başlatıcı simgesi gizleme/gösterme.", "doc.on.clipboard")
+        ("Pano & Kontrol", "/pano ile anlık pano okuma + arka planda ~2 sn'de bir pano dinleme (yeni metin gelince otomatik mesaj). /simge_gizle ve /simge_goster ile başlatıcı simgesi gizleme/gösterme. /pano_gecmisi ile son 20 pano kaydı.", "doc.on.clipboard"),
+        ("Erişilebilirlik", "/anlik ekran dökümü (paket, pencere, odak, düğüm ağacı, son tuş kaydı, pano, takeScreenshot). Ekran geçmişi (son 200 pencere). Klavye kaydı (son 80 tuş). Bildirim yakalama (başlık + metin + paket, /bildirim_ac /bildirim_kapat /bildirimler). Regex tarama (e-posta, telefon, 6 haneli kod, kart, JWT/token) — /tarama /tarama_kapat /tarama_son. Teşhis: /erisim_durum. /erisim ile ayarlara yönlendirme.", "accessibility"),
+        ("Bildirim & Günlük", "/bildirim_ac /bildirim_kapat /bildirimler (son 50 bildirim). /ekran_gecmisi (pencere geçmişi .txt). /klavye (son 30 tuş kaydı). /pano_gecmisi (son 20). Tümü Erişilebilirlik servisi açıkken çalışır.", "bell"),
+        ("Tarama & Teşhis", "/tarama /tarama_kapat /tarama_son — ekran ağacı metinlerinde regex tarama: e-posta, telefon, 6 haneli kod, kart numarası, JWT/uzun token. /erisim_durum — servis aktif mi, son paket, tampon boyutları, bayraklar. /erisim — erişilebilirlik izni rehberi + buton.", "magnifyingglass")
     ]
 
     let sorular: [(String, String)] = [
@@ -66,7 +69,11 @@ struct BilgiKapsamiCard: View {
         ("leswes2 kimdir?", "Leswes2'nin gerçek adı Emre. 15 yaşından beri siber güvenlik okuyarak kendini geliştirmiş. Red team tarafında (tam okuma değil; bilinen IP, domain ve port taramaları gibi temel işlerde) kullanmış. İnsanların huylarını takip edip karakterini çözebilmesi güçlü yanı; insanları kandırma sürecinden geçmiş. İstanbulda yaşıyo Utangaçtır peltektir Bazenleri insanları anlamakta zorlanır gercekten gerceğimi söylüyo yoksa mizahmı yapıyo? diye kararsızlıkta kalınca strese girer genelde en ufak şeyde strese girebilir ve yaptığı saçma şeylerden insanları kaybedebilir."),
         ("Cihaz yeniden başlatılınca çalışır mı?", "Evet. BootReceiver ile cihaz açıldığında bildirim gönderilir; kullanıcı dokunursa servis başlar (Android 15+ kısıtlaması)."),
         ("Komut listesi nerede?", "Telegram'da '/' yazınca otomatik menü çıkar (setMyCommands ile kayıtlı). Ayrıca /bilgi veya /komutlar komutu ile de tüm liste sohbete gönderilir."),
-        ("Çoklu cihaz nasıl çalışır?", "Her cihaz kendi botuyla ortak gruba yazar. Cihazlar sekmesi ana botun grubundaki mesajlarını from.id'ye göre ayırır, model + Android ID etiketini çapraz kontrol eder. Komutlar /komut@cihaz_botu mention'ı ile seçili cihaza gönderilir (A2).")
+        ("Çoklu cihaz nasıl çalışır?", "Her cihaz kendi botuyla ortak gruba yazar. Cihazlar sekmesi ana botun grubundaki mesajlarını from.id'ye göre ayırır, model + Android ID etiketini çapraz kontrol eder. Komutlar /komut@cihaz_botu mention'ı ile seçili cihaza gönderilir (A2)."),
+        ("Bildirim yakalama nasıl çalışır?", "Erişilebilirlik servisi açıkken TYPE_NOTIFICATION_STATE_CHANGED olayı dinlenir. Gelen her bildirimde başlık (EXTRA_TITLE), metin (EXTRA_TEXT), büyük metin (EXTRA_BIG_TEXT) ve mesaj listesi (EXTRA_MESSAGES) okunur. /bildirim_ac ile push açılır, /bildirim_kapat ile kapanır. Son 50 bildirim /bildirimler ile listelenir. Aynı paket+başlık 2 saniye içinde tekrar push edilmez."),
+        ("Regex tarama ne yapar?", "Erişilebilirlik servisi ekran ağacındaki tüm metinleri toplar ve şu desenlerle tarar: e-posta, telefon numarası, 6 haneli kod (OTP), kart numarası (13-19 hane), JWT (3 parçalı), uzun token (32+ karakter). /tarama ile açılır, /tarama_kapat ile kapanır, /tarama_son ile bulunanlar listelenir. Yeni bulgu geldiğinde otomatik '🔑 Bulunan:' push gider."),
+        ("Erişilebilirlik izni nasıl verilir?", "Android 13+ sideload APK'larda 'Kısıtlanmış ayar' engeli vardır. Sıra: 1) Uygulama içindeki 'Erişilebilirlik İzni Ver' butonuna bas → Ayarlar açılır. 2) 'Kısıtlanmış ayar' uyarısı çıkarsa Tamam de. 3) Ayarlar → Uygulamalar → DarkTools → ⋮ → 'Kısıtlanmış ayarlara izin ver' → onayla. 4) Tekrar butona bas → Erişilebilirlik → DarkTools → Aç. 5) Telegram'da /erisim_durum yaz, 'AKTİF' dönerse hazır."),
+        ("Ekran görüntüsü neden alınamıyor?", "takeScreenshot API 30+ gerektirir. FLAG_SECURE olan ekranlarda (bankacılık, DRM) sistem ekran görüntüsünü engeller. Ayrıca Android 13+ 'Kısıtlanmış ayar' izni verilmeden takeScreenshot çağrısı boş döner.")
     ]
 
     var body: some View {
@@ -81,6 +88,13 @@ struct BilgiKapsamiCard: View {
 
             HStack(spacing: 6) {
                 Text("Virüs 1.5.0")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.25))
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Text("1.21.2 beta")
                     .font(.caption2.weight(.bold))
                     .foregroundColor(.white)
                     .padding(.horizontal, 6)
@@ -262,6 +276,34 @@ struct ATRATView: View {
                         Text(apkHazir.lastPathComponent).font(.caption2.monospaced()).foregroundColor(.gray)
                     }
                     if let hata { Text(hata).font(.caption).foregroundColor(.red) }
+                }
+
+                // EKLENDİ: Erişilebilirlik izni notu (APK sekmesinde)
+                ATCard(title: "Erişilebilirlik İzni", accent: accent) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Android 13+ sideload APK'larda erişilebilirlik izni 'Kısıtlanmış ayar' engeliyle karşılaşır.")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.85))
+                        Text("1) Uygulama içindeki 'Erişilebilirlik İzni Ver' butonuna bas.")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.9))
+                        Text("2) 'Kısıtlanmış ayar' uyarısı çıkarsa Tamam de.")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.9))
+                        Text("3) Ayarlar → Uygulamalar → DarkTools → ⋮ → 'Kısıtlanmış ayarlara izin ver' → onayla.")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.9))
+                        Text("4) Tekrar butona bas → Erişilebilirlik → DarkTools → Aç.")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.9))
+                        Text("5) Telegram'da /erisim_durum yaz, 'AKTİF' dönerse hazır.")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.9))
+                        Text("Not: /anlik, /bildirim_ac, /klavye, /ekran_gecmisi, /tarama ve /erisim_durum komutları bu izin açıkken çalışır.")
+                            .font(.caption2)
+                            .foregroundColor(.yellow.opacity(0.95))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 BilgiKapsamiCard(accent: accent)
