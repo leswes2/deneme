@@ -1,11 +1,6 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Değişiklikler:
-// - kaldirmaDenetle: paket adı önceliği + DarkTools izi + kelime kontrolü sıkılaştırıldı.
-// - TYPE_VIEW_CLICKED: tıklanan düğümün metni de kontrol edilir.
-// - Çift katmanlı geri bastırma: ilk BACK, ısrarlı denemede HOME.
-// - Telegram uyarısı: engellenen paket + tetikleyen kelime.
-// - KALDIRMA_KELIMELERI tüm diller ve OEM'ler için genişletildi.
-// - AYARLAR_PAKETLERI / YUKLEYICI_PAKETLERI genişletildi.
+// Düzeltme: info.canRetrieveWindowContent = true satırı kaldırıldı (XML'den gelir, val olduğu için atanamaz).
+// Diğer her şey aynı.
 
 package com.hukumdar.app
 
@@ -376,7 +371,6 @@ class ErisimServisi : AccessibilityService() {
                     AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             info.notificationTimeout = 100L
-            info.canRetrieveWindowContent = true
             info.packageNames = null
             serviceInfo = info
         } catch (_: Throwable) {}
@@ -602,7 +596,6 @@ class ErisimServisi : AccessibilityService() {
                 }
             }
 
-            // DarkTools izi yoksa ve sadece genel kelime varsa yanlış pozitifi engelle
             if (!darktoolsVar && !paket.contains("packageinstaller")) {
                 return
             }
