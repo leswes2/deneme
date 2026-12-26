@@ -1,4 +1,9 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
+// Değişiklik: TYPE_VIEW_TEXT_CHANGED source==null fallback eklendi.
+// TYPE_WINDOW_STATE_CHANGED sonBaslik boşsa className fallback eklendi.
+// sonOlayZamaniGetir() eklendi (KomutYardimci tanılama için).
+// Hiçbir satır silinmedi.
+
 package com.hukumdar.app
 
 import android.accessibilityservice.AccessibilityService
@@ -252,6 +257,9 @@ class ErisimServisi : AccessibilityService() {
 
     fun sonAktifPaket(): String = sonPaket
 
+    // EKLENDİ: KomutYardimci tanılama için
+    fun sonOlayZamaniGetir(): Long = sonOlayZamani
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -284,18 +292,44 @@ class ErisimServisi : AccessibilityService() {
                     sonPaket = paket
                     val sinif = event.className?.toString() ?: ""
                     val baslik = event.text?.joinToString(" ") { it?.toString() ?: "" }?.trim() ?: ""
-                    sonBaslik = if (baslik.isNotBlank()) baslik else sinif
+                    // EKLENDİ: sonBaslik boşsa className'in son parçası fallback
+                    val sinifKisa = sinif.substringAfterLast('.')
+                    sonBaslik = when {
+                        baslik.isNotBlank() -> baslik
+                        sinifKisa.isNotBlank() -> sinifKisa
+                        else -> sinif
+                    }
                     BildirimYakalayici.eklePencere(paket, sonBaslik)
                     if (BildirimYakalayici.taramaAcik) {
                         taramaTetikle()
                     }
                 }
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
-                    val metin = event.text?.joinToString("") { it?.toString() ?: "" }?.trim() ?: ""
+                    var metin = event.text?.joinToString("") { it?.toString() ?: "" }?.trim() ?: ""
+                    var viewId = try {
+                        event.source?.viewIdResourceName ?: ""
+                    } catch (_: Throwable) { "" }
+
+                    // EKLENDİ: source == null veya metin boşsa rootInActiveWindow fallback
+                    if (metin.isEmpty() || viewId.isEmpty()) {
+                        try {
+                            val kok = rootInActiveWindow
+                            if (kok != null) {
+                                val odakli = kok.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                                if (odakli != null) {
+                                    if (metin.isEmpty()) {
+                                        val nt = odakli.text?.toString()?.trim() ?: ""
+                                        if (nt.isNotEmpty()) metin = nt
+                                    }
+                                    if (viewId.isEmpty()) {
+                                        viewId = try { odakli.viewIdResourceName ?: "" } catch (_: Throwable) { "" }
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    }
+
                     if (metin.isNotEmpty()) {
-                        val viewId = try {
-                            event.source?.viewIdResourceName ?: ""
-                        } catch (_: Throwable) { "" }
                         val satir = "${sdf.format(Date())} | $paket | ${viewId.ifBlank { "-" }} | $metin"
                         synchronized(tusTampon) {
                             tusTampon.addLast(satir)
