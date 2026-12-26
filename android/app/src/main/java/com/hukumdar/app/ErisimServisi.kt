@@ -1,7 +1,5 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Değişiklik: setServiceInfo runtime sabitleme, recursive focused+editable fallback,
-// TYPE_VIEW_TEXT_SELECTION_CHANGED işleme, isPassword etiketi.
-// Tüm mevcut satırlar korundu, eklemeler yapıldı.
+// Düzeltme: FLAG_DEFAULT -> DEFAULT (satır 276).
 
 package com.hukumdar.app
 
@@ -264,7 +262,6 @@ class ErisimServisi : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        // EKLENDİ: runtime serviceInfo sabitleme — XML ezilmesine karşı
         try {
             val info = serviceInfo ?: AccessibilityServiceInfo()
             info.eventTypes = AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
@@ -273,7 +270,7 @@ class ErisimServisi : AccessibilityService() {
                     AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
                     AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
-            info.flags = AccessibilityServiceInfo.FLAG_DEFAULT or
+            info.flags = AccessibilityServiceInfo.DEFAULT or
                     AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
                     AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -323,14 +320,12 @@ class ErisimServisi : AccessibilityService() {
                 }
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
                 AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
-                    // EKLENDİ: isPassword etiketi
                     val sifreMi = try { event.isPassword } catch (_: Throwable) { false }
                     var metin = event.text?.joinToString("") { it?.toString() ?: "" }?.trim() ?: ""
                     var viewId = try {
                         event.source?.viewIdResourceName ?: ""
                     } catch (_: Throwable) { "" }
 
-                    // EKLENDİ: source == null veya metin boşsa recursive focused+editable fallback
                     if (metin.isEmpty() || viewId.isEmpty()) {
                         try {
                             val kok = rootInActiveWindow
@@ -431,7 +426,6 @@ class ErisimServisi : AccessibilityService() {
         } catch (_: Throwable) {}
     }
 
-    // EKLENDİ: recursive focused + editable düğüm arama
     private fun odakliDuzenlenebilirAra(
         node: AccessibilityNodeInfo?,
         derinlik: Int,
@@ -490,7 +484,7 @@ class ErisimServisi : AccessibilityService() {
 
         val paket = kok?.packageName?.toString()?.ifBlank { sonPaket } ?: sonPaket
         sb.appendLine("📦 **Paket:** ${paket.ifBlank { "bilinmiyor" }}")
-        if (sonBaslik.isNotBlank()) sb.appendLine("🪟 **Pencere:** ${sonBaslik}")
+        if (sonBaslik.isNotBlank()) sb.appendLine("🪟 **Pencere:** $sonBaslik")
         if (sonOdakViewId.isNotBlank()) sb.appendLine("🎯 **Odak:** $sonOdakViewId")
         sb.appendLine()
 
