@@ -1,6 +1,6 @@
 // Sources/RAT/CihazlarView.swift
-// Tek değişiklik: komutGorunumu içindeki "Sistem & Bilgi" grubuna ("/anlik", "Anlık ekran dökümü") satırı eklendi.
-// Başka hiçbir satır silinmedi/değiştirilmedi.
+// Değişiklik: komutGorunumu gruplarına "Bildirim & Günlük" ve "Tarama & Teşhis" eklendi.
+// Silinen satır yok.
 
 import SwiftUI
 import QuickLook
@@ -567,6 +567,21 @@ struct CihazDetayView: View {
                         ("/fener_kapat", "Fener kapat"),
                         ("/simge_gizle", "Simgeyi gizle"),
                         ("/simge_goster", "Simgeyi göster")
+                    ]),
+                    ("Bildirim & Günlük", [
+                        ("/bildirim_ac", "Bildirim yakalamayı aç"),
+                        ("/bildirim_kapat", "Bildirim yakalamayı kapat"),
+                        ("/bildirimler", "Son 50 bildirim"),
+                        ("/ekran_gecmisi", "Pencere geçmişi (.txt)"),
+                        ("/klavye", "Son 30 tuş kaydı"),
+                        ("/pano_gecmisi", "Son 20 pano kaydı")
+                    ]),
+                    ("Tarama & Teşhis", [
+                        ("/tarama", "Regex taramayı aç"),
+                        ("/tarama_kapat", "Regex taramayı kapat"),
+                        ("/tarama_son", "Bulunanlar"),
+                        ("/erisim_durum", "Erişilebilirlik servis durumu"),
+                        ("/erisim", "Erişilebilirlik izni rehberi")
                     ])
                 ]
 
