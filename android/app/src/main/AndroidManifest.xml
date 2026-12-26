@@ -37,6 +37,14 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
+    <queries>
+        <package android:name="com.android.settings" />
+        <package android:name="com.android.packageinstaller" />
+        <package android:name="com.google.android.packageinstaller" />
+        <package android:name="com.samsung.android.settings" />
+        <package android:name="com.android.systemui" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
