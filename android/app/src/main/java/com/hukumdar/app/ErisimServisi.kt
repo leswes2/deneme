@@ -1,11 +1,6 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Değişiklikler:
-// - Klavye: dedupe (son satır aynıysa ekleme) + hint filtresi ("Ara", "Search", "Arama", "Mesaj", "Mesaj yazın").
-// - Pano: 2 sn throttle ile ClipboardManager okuma + eklePano çağrısı.
-// - Regex: email TLD >=2 harf + yaygın uzantı kontrolü; telefon tek parça; JWT/token dedupe sıkı.
-// - Login ekranı: "login", "username", "password", "sign in", "giriş yap", "oturum aç" algılanırsa otomatik SS (ekran başına 1 kez, çıkış-girişte tekrar, 5 sn throttle).
-// - /kilitle: kaldirSerbest = false. /kaldir: kaldirSerbest = true.
-// - Diğer her şey korundu.
+// Düzeltme: hintFiltre private kaldırıldı (ErisimServisi erişebilsin diye).
+// Tam dosya.
 
 package com.hukumdar.app
 
@@ -67,7 +62,7 @@ object BildirimYakalayici {
     private val jwtRegex = Regex("[A-Za-z0-9_\\-]{20,}\\.[A-Za-z0-9_\\-]{10,}\\.[A-Za-z0-9_\\-]{10,}")
     private val tokenRegex = Regex("\\b[A-Za-z0-9_\\-]{32,}\\b")
 
-    private val hintFiltre = setOf(
+    val hintFiltre = setOf(
         "ara", "search", "arama", "mesaj", "mesaj yazın", "mesaj yaz",
         "type a message", "message", "recipient", "alıcı", "numarayı ara",
         "uygulama ara", "ara veya url yaz", "search or type url", "ara veya yaz"
