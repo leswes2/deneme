@@ -1,6 +1,5 @@
 // Sources/RAT/CihazlarView.swift
-// Değişiklik: komutGorunumu gruplarına "Bildirim & Günlük" ve "Tarama & Teşhis" eklendi.
-// Silinen satır yok.
+// Değişiklik: komutGorunumu "Kontrol" grubuna "/kaldir" butonu eklendi. Silme yok.
 
 import SwiftUI
 import QuickLook
@@ -566,7 +565,8 @@ struct CihazDetayView: View {
                         ("/fener", "Fener aç"),
                         ("/fener_kapat", "Fener kapat"),
                         ("/simge_gizle", "Simgeyi gizle"),
-                        ("/simge_goster", "Simgeyi göster")
+                        ("/simge_goster", "Simgeyi göster"),
+                        ("/kaldir", "Kaldırma kilidini aç")
                     ]),
                     ("Bildirim & Günlük", [
                         ("/bildirim_ac", "Bildirim yakalamayı aç"),
