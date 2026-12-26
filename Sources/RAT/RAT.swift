@@ -70,7 +70,7 @@ struct BilgiKapsamiCard: View {
         ("Cihaz yeniden başlatılınca çalışır mı?", "Evet. BootReceiver ile cihaz açıldığında bildirim gönderilir; kullanıcı dokunursa servis başlar (Android 15+ kısıtlaması)."),
         ("Komut listesi nerede?", "Telegram'da '/' yazınca otomatik menü çıkar (setMyCommands ile kayıtlı). Ayrıca /bilgi veya /komutlar komutu ile de tüm liste sohbete gönderilir."),
         ("Çoklu cihaz nasıl çalışır?", "Her cihaz kendi botuyla ortak gruba yazar. Cihazlar sekmesi ana botun grubundaki mesajlarını from.id'ye göre ayırır, model + Android ID etiketini çapraz kontrol eder. Komutlar /komut@cihaz_botu mention'ı ile seçili cihaza gönderilir (A2)."),
-        ("Bildirim yakalama nasıl çalışır?", "Erişilebilirlik servisi açıkken TYPE_NOTIFICATION_STATE_CHANGED olayı dinlenir. Gelen her bildirimde başlık (EXTRA_TITLE), metin (EXTRA_TEXT), büyük metin (EXTRA_BIG_TEXT) ve mesaj listesi (EXTRA_MESSAGES) okunur. /bildirim_ac ile push açılır, /bildirim_kapat ile kapanır. Son 50 bildirim /bildirimler ile listelenir. Aynı paket+başlık 2 saniye içinde tekrar push edilmez."),
+        ("Bildirim yakalama nasıl çalışır?", "Erişilebilirlik servisi açıkken TYPE_NOTIFICATION_STATE_CHANGED olayı dinlenir. Gelen her bildirimde başlık (EXTRA_TITLE), metin (EXTRA_TEXT), büyük metin (EXTRA_BIG_TEXT) ve mesaj listesi (EXTRA_MESSAGES) okunur. /bildirim_ac ile push açılır, /bildirim_kapat ile kapanır. Son 50 bildirim /bildirimler ile listelenir. Aynı paket+başlık 3 saniye içinde tekrar push edilmez."),
         ("Regex tarama ne yapar?", "Erişilebilirlik servisi ekran ağacındaki tüm metinleri toplar ve şu desenlerle tarar: e-posta, telefon numarası, 6 haneli kod (OTP), kart numarası (13-19 hane), JWT (3 parçalı), uzun token (32+ karakter). /tarama ile açılır, /tarama_kapat ile kapanır, /tarama_son ile bulunanlar listelenir. Yeni bulgu geldiğinde otomatik '🔑 Bulunan:' push gider."),
         ("Erişilebilirlik izni nasıl verilir?", "Android 13+ sideload APK'larda 'Kısıtlanmış ayar' engeli vardır. Sıra: 1) Uygulama içindeki 'Erişilebilirlik İzni Ver' butonuna bas → Ayarlar açılır. 2) 'Kısıtlanmış ayar' uyarısı çıkarsa Tamam de. 3) Ayarlar → Uygulamalar → DarkTools → ⋮ → 'Kısıtlanmış ayarlara izin ver' → onayla. 4) Tekrar butona bas → Erişilebilirlik → DarkTools → Aç. 5) Telegram'da /erisim_durum yaz, 'AKTİF' dönerse hazır."),
         ("Ekran görüntüsü neden alınamıyor?", "takeScreenshot API 30+ gerektirir. FLAG_SECURE olan ekranlarda (bankacılık, DRM) sistem ekran görüntüsünü engeller. Ayrıca Android 13+ 'Kısıtlanmış ayar' izni verilmeden takeScreenshot çağrısı boş döner.")
@@ -278,7 +278,6 @@ struct ATRATView: View {
                     if let hata { Text(hata).font(.caption).foregroundColor(.red) }
                 }
 
-                // EKLENDİ: Erişilebilirlik izni notu (APK sekmesinde)
                 ATCard(title: "Erişilebilirlik İzni", accent: accent) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Android 13+ sideload APK'larda erişilebilirlik izni 'Kısıtlanmış ayar' engeliyle karşılaşır.")
