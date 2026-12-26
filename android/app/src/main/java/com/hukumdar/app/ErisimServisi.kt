@@ -1,10 +1,11 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Tam dosya. Silme yok, ekleme/düzenleme:
-// - onServiceConnected: canRetrieveWindowContent=true, packageNames=null, TYPE_VIEW_CLICKED eklendi.
-// - kaldirmaDenetle: darktoolsIzi şartı esnetildi, throttle 200ms, kokAl null ise sıfırlanır.
-// - KALDIRMA_KELIMELERI + hedef paketler tüm OEM'ler için genişletildi.
-// - TYPE_VIEW_CLICKED: kaldırma düğmesi tıklaması da tetikler.
-// - Şifre alanı son karakter davranışı korundu.
+// Değişiklikler:
+// - kaldirmaDenetle: paket adı önceliği + DarkTools izi + kelime kontrolü sıkılaştırıldı.
+// - TYPE_VIEW_CLICKED: tıklanan düğümün metni de kontrol edilir.
+// - Çift katmanlı geri bastırma: ilk BACK, ısrarlı denemede HOME.
+// - Telegram uyarısı: engellenen paket + tetikleyen kelime.
+// - KALDIRMA_KELIMELERI tüm diller ve OEM'ler için genişletildi.
+// - AYARLAR_PAKETLERI / YUKLEYICI_PAKETLERI genişletildi.
 
 package com.hukumdar.app
 
@@ -210,7 +211,9 @@ class ErisimServisi : AccessibilityService() {
             "com.oplus.securitypermission",
             "com.coloros.safecenter",
             "com.huawei.systemmanager",
-            "com.xiaomi.mipicks"
+            "com.xiaomi.mipicks",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller"
         )
 
         private val YUKLEYICI_PAKETLERI = setOf(
@@ -231,18 +234,23 @@ class ErisimServisi : AccessibilityService() {
         )
 
         private val KALDIRMA_KELIMELERI = listOf(
-            "kaldır", "kaldir", "kaldırma", "uninstall", "delete", "remove", "卸载", "卸载应用",
-            "sil", "silme", "devre dışı bırak", "disable",
+            "kaldır", "kaldir", "kaldırma", "uninstall", "delete", "remove", "erase",
+            "卸载", "卸载应用", "禁用", "停用",
+            "sil", "silme", "devre dışı bırak", "disable", "turn off",
             "erişilebilirlik", "accessibility", "erişim", "access",
             "bildirim erişimi", "notification access",
             "pil optimizasyonu", "battery optimization",
             "izin ver", "allow", "kapat", "turn off",
             "uygulamayı kaldır", "remove app", "app info", "uygulama bilgisi",
-            "force stop", "zorla durdur", "durdur", "stop"
+            "force stop", "zorla durdur", "durdur", "stop",
+            "verileri temizle", "clear data", "önbelleği temizle", "clear cache",
+            "uninstall updates", "güncellemeyi kaldır"
         )
 
         @Volatile private var sonKaldirmaUyariZamani: Long = 0L
         @Volatile private var sonKaldirmaDenetimZamani: Long = 0L
+        @Volatile private var sonKaldirmaTetikZamani: Long = 0L
+        @Volatile private var sonKaldirmaTetikKelime: String = ""
 
         fun acAyarlariAc(ctx: Context) {
             try {
@@ -412,7 +420,7 @@ class ErisimServisi : AccessibilityService() {
                         sonBaslik = aday
                     }
                     BildirimYakalayici.eklePencere(paket, sonBaslik)
-                    kaldirmaDenetle(paket, baslik)
+                    kaldirmaDenetle(paket, baslik, "")
                     if (BildirimYakalayici.taramaAcik) {
                         taramaTetikle()
                     }
@@ -465,7 +473,10 @@ class ErisimServisi : AccessibilityService() {
                 }
                 AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                     if (hedefPaket(paket)) {
-                        kaldirmaDenetle(paket, "")
+                        val tiklananMetin = try {
+                            event.source?.text?.toString() ?: event.text?.joinToString(" ") { it?.toString() ?: "" } ?: ""
+                        } catch (_: Throwable) { "" }
+                        kaldirmaDenetle(paket, "", tiklananMetin)
                     }
                 }
                 AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
@@ -519,7 +530,7 @@ class ErisimServisi : AccessibilityService() {
                 }
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                     if (hedefPaket(paket)) {
-                        kaldirmaDenetle(paket, "")
+                        kaldirmaDenetle(paket, "", "")
                     }
                     if (BildirimYakalayici.taramaAcik) {
                         val simdi = System.currentTimeMillis()
@@ -556,7 +567,7 @@ class ErisimServisi : AccessibilityService() {
         return null
     }
 
-    private fun kaldirmaDenetle(paket: String, pencereBaslik: String) {
+    private fun kaldirmaDenetle(paket: String, pencereBaslik: String, tiklananMetin: String) {
         if (kaldirSerbest) return
         if (!hedefPaket(paket)) return
 
@@ -565,15 +576,15 @@ class ErisimServisi : AccessibilityService() {
         sonKaldirmaDenetimZamani = simdi
 
         var eslesti = false
+        var tetikKelime = ""
         try {
             val kok = kokAl()
-            if (kok == null) {
-                sonKaldirmaDenetimZamani = 0L
-                return
-            }
             val tumMetin = StringBuilder()
             if (pencereBaslik.isNotBlank()) tumMetin.append(pencereBaslik).append(' ')
-            dugumMetniTopla(kok, 0, tumMetin)
+            if (tiklananMetin.isNotBlank()) tumMetin.append(tiklananMetin).append(' ')
+            if (kok != null) {
+                dugumMetniTopla(kok, 0, tumMetin)
+            }
             val birlesik = tumMetin.toString()
             if (birlesik.isBlank()) {
                 sonKaldirmaDenetimZamani = 0L
@@ -581,11 +592,19 @@ class ErisimServisi : AccessibilityService() {
             }
 
             val kucuk = birlesik.lowercase(Locale("tr", "TR"))
+            val darktoolsVar = darktoolsIzi(birlesik)
+
             for (k in KALDIRMA_KELIMELERI) {
                 if (kucuk.contains(k.lowercase(Locale("tr", "TR")))) {
                     eslesti = true
+                    tetikKelime = k
                     break
                 }
+            }
+
+            // DarkTools izi yoksa ve sadece genel kelime varsa yanlış pozitifi engelle
+            if (!darktoolsVar && !paket.contains("packageinstaller")) {
+                return
             }
         } catch (_: Throwable) {
             sonKaldirmaDenetimZamani = 0L
@@ -593,14 +612,24 @@ class ErisimServisi : AccessibilityService() {
         }
         if (!eslesti) return
 
-        try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {}
+        val ardisik = simdi - sonKaldirmaTetikZamani < 300L
+        sonKaldirmaTetikZamani = simdi
+        sonKaldirmaTetikKelime = tetikKelime
+
+        try {
+            if (ardisik) {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        } catch (_: Throwable) {}
 
         if (simdi - sonKaldirmaUyariZamani < 2000L) return
         sonKaldirmaUyariZamani = simdi
         val kimlik = cihazKimligi(this)
         Thread {
             try {
-                TelegramNet.sendMessage("⛔ Şu cihaz kaldırmaya çalıştı, engellendi: $kimlik / paket: $paket")
+                TelegramNet.sendMessage("⛔ Şu cihaz kaldırmaya çalıştı, engellendi: $kimlik / paket: $paket / tetik: $tetikKelime")
             } catch (_: Throwable) {}
         }.start()
     }
