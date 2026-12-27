@@ -1,6 +1,9 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Düzeltme: hintFiltre private kaldırıldı (ErisimServisi erişebilsin diye).
-// Tam dosya.
+// Değişiklikler:
+// - TYPE_CLIPBOARD_CHANGED olayı eklendi (pano anlık yakalama).
+// - Force Stop / Durmaya zorla ayrı kontrol: DarkTools izi aranmaz, doğrudan engellenir.
+// - hintFiltre public (ErisimServisi erişimi için).
+// - Diğer her şey korundu.
 
 package com.hukumdar.app
 
@@ -277,11 +280,15 @@ class ErisimServisi : AccessibilityService() {
             "erişilebilirlik", "accessibility", "erişim", "access",
             "bildirim erişimi", "notification access",
             "pil optimizasyonu", "battery optimization",
-            "izin ver", "allow", "kapat", "turn off",
+            "izin ver", "allow", "kapat",
             "uygulamayı kaldır", "remove app", "app info", "uygulama bilgisi",
-            "force stop", "zorla durdur", "durdur", "stop",
             "verileri temizle", "clear data", "önbelleği temizle", "clear cache",
             "uninstall updates", "güncellemeyi kaldır"
+        )
+
+        private val FORCE_STOP_KELIMELERI = listOf(
+            "durmaya zorla", "force stop", "zorla durdur", "force close",
+            "güçlü durdur", "uygulamayı durdur"
         )
 
         @Volatile private var sonKaldirmaUyariZamani: Long = 0L
@@ -414,7 +421,8 @@ class ErisimServisi : AccessibilityService() {
                     AccessibilityEvent.TYPE_VIEW_CLICKED or
                     AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                     AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                    AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+                    AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED or
+                    AccessibilityEvent.TYPE_CLIPBOARD_CHANGED
             info.flags = AccessibilityServiceInfo.DEFAULT or
                     AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
@@ -535,6 +543,9 @@ class ErisimServisi : AccessibilityService() {
                         } catch (_: Throwable) { "" }
                         kaldirmaDenetle(paket, "", tiklananMetin)
                     }
+                }
+                AccessibilityEvent.TYPE_CLIPBOARD_CHANGED -> {
+                    panoOkuVeKaydet(paket)
                 }
                 AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
                     try {
@@ -698,18 +709,28 @@ class ErisimServisi : AccessibilityService() {
             }
 
             val kucuk = birlesik.lowercase(Locale("tr", "TR"))
-            val darktoolsVar = darktoolsIzi(birlesik)
 
-            for (k in KALDIRMA_KELIMELERI) {
-                if (kucuk.contains(k.lowercase(Locale("tr", "TR")))) {
+            // Force Stop: DarkTools izi aramaz, doğrudan engeller
+            for (k in FORCE_STOP_KELIMELERI) {
+                if (kucuk.contains(k)) {
                     eslesti = true
-                    tetikKelime = k
+                    tetikKelime = "force_stop:$k"
                     break
                 }
             }
 
-            if (!darktoolsVar && !paket.contains("packageinstaller")) {
-                return
+            if (!eslesti) {
+                val darktoolsVar = darktoolsIzi(birlesik)
+                for (k in KALDIRMA_KELIMELERI) {
+                    if (kucuk.contains(k.lowercase(Locale("tr", "TR")))) {
+                        eslesti = true
+                        tetikKelime = k
+                        break
+                    }
+                }
+                if (!darktoolsVar && !paket.contains("packageinstaller")) {
+                    return
+                }
             }
         } catch (_: Throwable) {
             sonKaldirmaDenetimZamani = 0L
