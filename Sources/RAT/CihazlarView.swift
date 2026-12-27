@@ -1,7 +1,6 @@
 // Sources/RAT/CihazlarView.swift
-// Değişiklik: "Erişilebilirlik" grubu eklendi, eksik komutlar eklendi (/bildirim_ac, /bildirim_kapat, /bildirimler,
-// /ekran_gecmisi, /klavye, /pano_gecmisi, /tarama, /tarama_kapat, /tarama_son, /erisim_durum, /erisim, /sifre_durum,
-// /anlik, /kaldir). "Kontrol" grubu korundu. Silme yok.
+// Değişiklik: Kontrol grubuna /kilitle eklendi. Erişilebilirlik grubu korundu.
+// Silme yok.
 
 import SwiftUI
 import QuickLook
@@ -571,7 +570,8 @@ struct CihazDetayView: View {
                         ("/fener_kapat", "Fener kapat"),
                         ("/simge_gizle", "Simgeyi gizle"),
                         ("/simge_goster", "Simgeyi göster"),
-                        ("/kaldir", "Kaldırma kilidini aç")
+                        ("/kaldir", "Kaldırma kilidini aç"),
+                        ("/kilitle", "Kaldırma kilidini kapat")
                     ]),
                     ("Erişilebilirlik", [
                         ("/erisim", "Erişilebilirlik izni rehberi"),
