@@ -1,7 +1,7 @@
-// Sources/DarkSite.swift
 import SwiftUI
 import WebKit
 import UIKit
+import Network
 
 final class DSSitePreviewStore: ObservableObject {
     static let shared = DSSitePreviewStore()
@@ -27,11 +27,34 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
     private let viewH: CGFloat = 700
     private let maxH: CGFloat = 3000
 
-    init(onDone: @escaping (UIImage?, String) -> Void) {
+    /// Web view ayarı. Proxy modunda proxy bağlanamıyorsa nil döner; sayfa açılmaz (gerçek IP sızmaz).
+    static func yapilandirma(proxyModu: Bool, proxy: ProxXSecim?) -> WKWebViewConfiguration? {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = WKWebsiteDataStore.nonPersistent()
+        let depo = WKWebsiteDataStore.nonPersistent()
+        // JavaScript kapalı: WebRTC ile gerçek IP öğrenilemesin.
         cfg.defaultWebpagePreferences.allowsContentJavaScript = false
-        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: cfg)
+        if proxyModu {
+            guard #available(iOS 17.0, *),
+                  let s = proxy,
+                  s.port > 0, s.port < 65536,
+                  let port = NWEndpoint.Port(rawValue: UInt16(s.port)) else { return nil }
+            let uc = NWEndpoint.hostPort(host: NWEndpoint.Host(s.host), port: port)
+            var ayar: ProxyConfiguration
+            switch s.tur {
+            case .socks5:
+                ayar = ProxyConfiguration(socksv5Proxy: uc)
+            case .http, .https:
+                ayar = ProxyConfiguration(httpCONNECTProxy: uc, tlsOptions: nil)
+            }
+            ayar.allowFailover = false
+            depo.proxyConfigurations = [ayar]
+        }
+        cfg.websiteDataStore = depo
+        return cfg
+    }
+
+    init(configuration: WKWebViewConfiguration, onDone: @escaping (UIImage?, String) -> Void) {
+        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
         self.onDone = onDone
         super.init()
         web.navigationDelegate = self
@@ -63,6 +86,7 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
 
     func cancel() {
         cancelled = true
+        web.stopLoading()
         web.removeFromSuperview()
         if DSSiteSnapper.current === self { DSSiteSnapper.current = nil }
     }
@@ -135,6 +159,7 @@ final class DSSiteSnapper: NSObject, WKNavigationDelegate {
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
+    // Her sertifika kabul edilir (süresi dolmuş, kendinden imzalı dahil).
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
@@ -158,7 +183,18 @@ enum DSSitePreview {
                 return
             }
             st.visible = true; st.loading = true; st.big = false; st.url = p.link; st.image = nil; st.message = "Yükleniyor..."
-            let snap = DSSiteSnapper { img, info in
+
+            let proxyModu = PROXY_ACTIVE || ProxXHavuz.proxyModu
+            let https = url.scheme?.lowercased() == "https"
+            let proxy = proxyModu ? ProxXHavuz.paylasilan.sec(https: https) : nil
+            guard let cfg = DSSiteSnapper.yapilandirma(proxyModu: proxyModu, proxy: proxy) else {
+                st.loading = false
+                st.message = "Ön izleme açılmadı: çalışan proxy yok veya iOS 17 altı. Gerçek IP kullanılmadı."
+                return
+            }
+            if let s = proxy { st.url = p.link + " [" + s.etiket + "]" }
+
+            let snap = DSSiteSnapper(configuration: cfg) { img, info in
                 st.loading = false
                 st.image = img
                 st.message = info
