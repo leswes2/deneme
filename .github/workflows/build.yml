@@ -1,7 +1,3 @@
-# .github/workflows/build.yml
-# Token'lar GitHub Secrets'tan okunur (matrix token satirlari kaldirildi).
-# Rat.kt ve Swift dosyalarindaki token satirlari build aninda secrets ile degistirilir.
-# Ana bot token'i hem cihaz (BOT_1..4) hem ana bot poll (Swift) icin kullanilir.
 
 name: Build IPA & APK
 on:
