@@ -1,4 +1,3 @@
-// Sources/ProxXHavuz.swift
 // Ortak proxy havuzu: IP ve port sorguları aynı listeyi kullanır.
 import Foundation
 import SwiftUI
@@ -29,6 +28,12 @@ enum ProxXDeneme<T> {
     case proxyOldu
 }
 
+private enum ProxXTest {
+    case temiz(String)
+    case sizdiriyor
+    case olu(String)
+}
+
 final class ProxXHavuz {
     static let paylasilan = ProxXHavuz()
     static let modAnahtari = "proxx_mod_proxy"
@@ -38,8 +43,15 @@ final class ProxXHavuz {
     private let kilit = NSLock()
     private var liste: [ProxXSecim] = []
     private var olu = Set<String>()
+    private var engelli = Set<String>()
+    private var dogrulanan: [String: Date] = [:]
     private var hatalar: [String] = []
     private var sayac = 0
+
+    // Yalnız testKilidi altında kullanılır.
+    private let testKilidi = NSLock()
+    private var gercekIPler = Set<String>()
+    private var ipZamani = Date.distantPast
 
     private init() { yenidenOku() }
 
@@ -50,8 +62,7 @@ final class ProxXHavuz {
         set { UserDefaults.standard.set(newValue, forKey: modAnahtari) }
     }
 
-    /// Elle seçilen proxy türü: "socks5" (varsayılan), "http" veya "https".
-    /// Listedeki tüm satırlar bu türde yorumlanır; tür tahmin edilmez.
+    /// Öneksiz satırların türü: "socks5" (varsayılan), "http" veya "https".
     static var turKodu: String {
         get {
             let k = UserDefaults.standard.string(forKey: turAnahtari) ?? "socks5"
@@ -99,15 +110,20 @@ final class ProxXHavuz {
         var yeni: [ProxXSecim] = []
         var gorulen = Set<String>()
         var hata: [String] = []
-        let tur = ProxXHavuz.secilenTur
+        let varsayilan = ProxXHavuz.secilenTur
         let metin = ProxXHavuz.elleListe
         for parca in metin.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             var s = String(parca).trimmingCharacters(in: .whitespaces)
             if s.isEmpty || s.hasPrefix("#") { continue }
-            // Tür elle seçilir: önek varsa yalnız atılır, satır seçili türde yorumlanır.
+            // Önek varsa satırın türü odur; yoksa seçili tür kullanılır.
+            var tur = varsayilan
             if let r = s.range(of: "://") {
                 let sema = String(s[s.startIndex..<r.lowerBound]).lowercased()
-                guard ["socks5", "http", "https"].contains(sema) else {
+                switch sema {
+                case "socks5": tur = .socks5
+                case "http": tur = .http
+                case "https": tur = .https
+                default:
                     hata.append("\(s): bilinmeyen önek '\(sema)'")
                     continue
                 }
@@ -132,6 +148,8 @@ final class ProxXHavuz {
         liste = yeni
         hatalar = hata
         olu.removeAll()
+        engelli.removeAll()
+        dogrulanan.removeAll()
         kilit.unlock()
     }
 
@@ -147,7 +165,7 @@ final class ProxXHavuz {
 
     func canliSayisi(https: Bool) -> Int {
         kilit.lock(); defer { kilit.unlock() }
-        return liste.filter { !olu.contains(anahtar($0, https: https)) }.count
+        return liste.filter { !olu.contains(anahtar($0, https: https)) && !engelli.contains($0.etiket) }.count
     }
 
     private func anahtar(_ s: ProxXSecim, https: Bool) -> String {
@@ -157,30 +175,67 @@ final class ProxXHavuz {
 
     // MARK: Seçim ve ölü eleme
 
-    /// Yalnızca elle seçilen türden canlı proxy seçer. Başka türe düşülmez.
-    /// Canlı proxy yoksa nil döner; çağıran gerçek IP'ye düşmemelidir.
+    /// Yalnız test edilmiş, gerçek IP'yi göstermeyen proxy döner.
+    /// nil dönerse çağıran gerçek IP'ye düşmemelidir.
     func sec(https: Bool) -> ProxXSecim? {
-        kilit.lock(); defer { kilit.unlock() }
-        let tur = ProxXHavuz.secilenTur
-        let aday = liste.filter { $0.tur == tur && !olu.contains(anahtar($0, https: https)) }
-        guard !aday.isEmpty else { return nil }
-        sayac += 1
-        return aday[sayac % aday.count]
+        return guvenliSec(https: https, yalnizSocks5: false)
     }
 
     /// Yalnızca SOCKS5 proxy seçer (port taraması yalnız SOCKS5 üzerinden tünellenir).
-    /// Seçili tür SOCKS5 değilse listede SOCKS5 satırı olmadığı için nil döner.
     func secSocks5() -> ProxXSecim? {
+        return guvenliSec(https: true, yalnizSocks5: true)
+    }
+
+    private func guvenliSec(https: Bool, yalnizSocks5: Bool) -> ProxXSecim? {
+        // Ana thread'de ağ testi yapılmaz (ekran donar); yalnız önceden doğrulanan verilir.
+        if Thread.isMainThread {
+            return aday(https: https, yalnizSocks5: yalnizSocks5, yalnizDogrulanan: true)
+        }
+        testKilidi.lock(); defer { testKilidi.unlock() }
+        guard gercekIPyiYenile() else { return nil }
+        for _ in 0..<10 {
+            if let s = aday(https: https, yalnizSocks5: yalnizSocks5, yalnizDogrulanan: true) { return s }
+            guard let s = aday(https: https, yalnizSocks5: yalnizSocks5, yalnizDogrulanan: false) else { return nil }
+            switch test(s, https: https) {
+            case .temiz(let cikis):
+                kilit.lock()
+                dogrulanan[anahtar(s, https: https)] = Date()
+                kilit.unlock()
+                emit("[i] Kullanılan proxy: \(s.etiket) -> çıkış IP: \(cikis)", .yellow)
+                return s
+            case .sizdiriyor:
+                kilit.lock()
+                engelli.insert(s.etiket)
+                kilit.unlock()
+                emit("[!] ENGELLENDİ: \(s.etiket) gerçek IP'ni gösteriyor.", .red)
+            case .olu(let neden):
+                olduIsaretle(s, https: https)
+                emit("[!] Atlandı: \(s.etiket) (\(neden))", .yellow)
+            }
+        }
+        return nil
+    }
+
+    private func aday(https: Bool, yalnizSocks5: Bool, yalnizDogrulanan: Bool) -> ProxXSecim? {
         kilit.lock(); defer { kilit.unlock() }
-        let aday = liste.filter { $0.tur == .socks5 && !olu.contains(anahtar($0, https: true)) }
-        guard !aday.isEmpty else { return nil }
+        let uygun = liste.filter { s in
+            let k = anahtar(s, https: https)
+            if olu.contains(k) || engelli.contains(s.etiket) { return false }
+            if yalnizSocks5 && s.tur != .socks5 { return false }
+            if yalnizDogrulanan {
+                guard let t = dogrulanan[k], Date().timeIntervalSince(t) < 600 else { return false }
+            }
+            return true
+        }
+        guard !uygun.isEmpty else { return nil }
         sayac += 1
-        return aday[sayac % aday.count]
+        return uygun[sayac % uygun.count]
     }
 
     func olduIsaretle(_ s: ProxXSecim, https: Bool) {
         kilit.lock()
         olu.insert(anahtar(s, https: https))
+        dogrulanan[anahtar(s, https: https)] = nil
         kilit.unlock()
     }
 
@@ -188,6 +243,85 @@ final class ProxXHavuz {
         kilit.lock()
         olu.removeAll()
         kilit.unlock()
+    }
+
+    // MARK: Gerçek IP ve sızıntı testi
+
+    private func getir(_ adres: String, proxy: ProxXSecim?) -> (metin: String?, hata: String) {
+        guard let url = URL(string: adres) else { return (nil, "adres hatalı") }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 6
+        cfg.timeoutIntervalForResource = 8
+        cfg.urlCache = nil
+        if let p = proxy { cfg.connectionProxyDictionary = p.sozluk }
+        let ses = URLSession(configuration: cfg)
+        let bekle = DispatchSemaphore(value: 0)
+        var metin: String? = nil
+        var hata = "zaman aşımı"
+        let is_ = ses.dataTask(with: url) { veri, cevap, sorun in
+            if let e = sorun {
+                hata = e.localizedDescription
+            } else if let h = cevap as? HTTPURLResponse, h.statusCode == 200, let v = veri {
+                metin = String(decoding: v, as: UTF8.self)
+            } else {
+                hata = "geçersiz cevap"
+            }
+            bekle.signal()
+        }
+        is_.resume()
+        let sonuc = bekle.wait(timeout: .now() + 9)
+        ses.invalidateAndCancel()
+        if sonuc == .timedOut { return (nil, "zaman aşımı") }
+        return (metin, hata)
+    }
+
+    /// Gerçek IP'yi proxy'siz öğrenir (60 sn saklar). Öğrenilemezse hiçbir proxy kullanılmaz.
+    private func gercekIPyiYenile() -> Bool {
+        if !gercekIPler.isEmpty && Date().timeIntervalSince(ipZamani) < 60 { return true }
+        var yeni = Set<String>()
+        for adres in ["https://api.ipify.org", "https://api64.ipify.org"] {
+            if let m = getir(adres, proxy: nil).metin {
+                let ip = m.trimmingCharacters(in: .whitespacesAndNewlines)
+                if isValidIP(ip) { yeni.insert(ip) }
+            }
+        }
+        if yeni.isEmpty {
+            gercekIPler.removeAll()
+            emit("[!] Gerçek IP öğrenilemedi; güvenlik için proxy isteği gönderilmedi.", .red)
+            return false
+        }
+        if yeni != gercekIPler {
+            kilit.lock()
+            dogrulanan.removeAll()
+            engelli.removeAll()
+            kilit.unlock()
+        }
+        gercekIPler = yeni
+        ipZamani = Date()
+        return true
+    }
+
+    private func gercekIPGeciyor(_ metin: String) -> Bool {
+        return gercekIPler.contains { ip in
+            let desen = "(?<![0-9.])" + NSRegularExpression.escapedPattern(for: ip) + "(?![0-9.])"
+            return metin.range(of: desen, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+    }
+
+    private func test(_ s: ProxXSecim, https: Bool) -> ProxXTest {
+        // http testinde proxy'nin eklediği başlıklar (X-Forwarded-For vb.) da görünür.
+        let adres = https ? "https://api.ipify.org" : "http://httpbin.org/get"
+        let cevap = getir(adres, proxy: s)
+        guard let metin = cevap.metin else { return .olu(cevap.hata) }
+        if gercekIPGeciyor(metin) { return .sizdiriyor }
+        if https {
+            let ip = metin.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isValidIP(ip) ? .temiz(ip) : .olu("geçersiz cevap")
+        }
+        guard let veri = metin.data(using: .utf8),
+              let json = (try? JSONSerialization.jsonObject(with: veri)) as? [String: Any],
+              let cikis = json["origin"] as? String else { return .olu("geçersiz cevap") }
+        return .temiz(cikis)
     }
 
     /// Proxy ölürse sıradakiyle yeniden dener. nil = proxy yok veya hepsi öldü (gerçek IP'ye düşülmez).
@@ -204,14 +338,14 @@ final class ProxXHavuz {
 
     func ozet() -> String {
         let t = toplam
-        if t == 0 { return "\(ProxXHavuz.turEtiketi) proxy listesi boş" }
-        return "\(t) \(ProxXHavuz.turEtiketi) proxy (https için canlı: \(canliSayisi(https: true)), http için canlı: \(canliSayisi(https: false)))"
+        if t == 0 { return "Proxy listesi boş" }
+        return "\(t) proxy (https için canlı: \(canliSayisi(https: true)), http için canlı: \(canliSayisi(https: false)))"
     }
 }
 
 // MARK: - Ortak arayüz (IP ve port ekranı aynı kutuyu kullanır)
 
-/// Proxy listesi düzenleme ekranı. Satırlar seçili türde yorumlanır.
+/// Proxy listesi düzenleme ekranı.
 struct ProxXListeEkrani: View {
     @Environment(\.presentationMode) var pm
     @State private var metin = ProxXHavuz.elleListe
@@ -220,7 +354,7 @@ struct ProxXListeEkrani: View {
     var body: some View {
         NavigationView {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Seçili tür: \(ProxXHavuz.turEtiketi). Her satıra bir proxy yaz (ip:port). Önek olsa da olmasa da satırlar bu türde okunur. Kimlik bilgili proxy desteklenmez.")
+                Text("Her satıra bir proxy yaz. Önekli satır (socks5://, http://, https://) o türde, öneksiz satır \(ProxXHavuz.turEtiketi) olarak okunur. Kimlik bilgili proxy desteklenmez.")
                     .font(.caption)
                 TextEditor(text: $metin)
                     .font(.system(size: 12, design: .monospaced))
@@ -262,7 +396,7 @@ struct ProxXAyarKutusu: View {
             .pickerStyle(.segmented)
             .onChange(of: tur) { v in ProxXHavuz.turKodu = v }
             if portEkrani && tur != "socks5" {
-                Text("Port taramasında yalnız SOCKS5 desteklenir. HTTP/HTTPS seçiliyken tarama başlamaz.")
+                Text("Port taraması yalnız SOCKS5 ile çalışır; türü SOCKS5 seç.")
                     .font(.caption2).foregroundColor(.orange)
             }
             Button("Proxy listesi") { listeAcik = true }
