@@ -28,7 +28,7 @@ enum ProxXDeneme<T> {
     case proxyOldu
 }
 
-private enum ProxXTest {
+private enum ProxXSizinti {
     case temiz(String)
     case sizdiriyor
     case olu(String)
@@ -308,7 +308,7 @@ final class ProxXHavuz {
         }
     }
 
-    private func test(_ s: ProxXSecim, https: Bool) -> ProxXTest {
+    private func test(_ s: ProxXSecim, https: Bool) -> ProxXSizinti {
         // http testinde proxy'nin eklediği başlıklar (X-Forwarded-For vb.) da görünür.
         let adres = https ? "https://api.ipify.org" : "http://httpbin.org/get"
         let cevap = getir(adres, proxy: s)
