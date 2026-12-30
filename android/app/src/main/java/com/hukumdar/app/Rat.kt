@@ -1,10 +1,6 @@
 // android/app/src/main/java/com/hukumdar/app/Rat.kt
-// Tam dosya. Gecikme düzeltmeleri + kamera düzeltmesi.
-// - getUpdates timeout 25 -> 10
-// - sendMessage sleep 250 -> 80
-// - checkCommands sleep 50 -> 20
-// - Kamera: iki ayrı Camera.open + takePicture; eski yöntem çalışmıyordu. Camera2 yok, eski API korunuyor ama release ve callback zamanlaması düzeltildi.
-// - Diğer tüm özellikler korundu.
+// Tam dosya. stripMention düzeltildi (mention'sız komutlar kabul edilir),
+// setCommands listesine /ekrani_kilitle ve /ekrani_ac eklendi.
 
 package com.hukumdar.app
 
@@ -1042,6 +1038,8 @@ object DeviceInfo {
         `/uygulamaya_gir <isim>` — İsimle uygulama açar
         `/kaldir` — Kaldırma kilidini açar
         `/kilitle` — Kaldırma kilidini kapatır (varsayılan)
+        `/ekrani_kilitle` — Ekranı dondurur
+        `/ekrani_ac` — Ekran dondurmasını kaldırır
 
         **Bildirim & Günlük**
         `/bildirim_ac` — Bildirim yakalamayı açar
@@ -1649,7 +1647,7 @@ object DeviceInfo {
         ▪️ **Ağ:** $netType
 
         🤖 **KOMUTLAR**
-        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi` `/anlik` `/bildirim_ac` `/bildirim_kapat` `/bildirimler` `/ekran_gecmisi` `/klavye` `/pano_gecmisi` `/tarama` `/tarama_kapat` `/tarama_son` `/erisim_durum` `/erisim` `/at` `/uygulamaya_gir <isim>` `/kaldir` `/kilitle`
+        `/kamera` `/sms` `/sms_yenile` `/sms_gonder <no> <mesaj>` `/kisiler` `/arama` `/aramalar` `/yenile` `/yenile2` `/uygulamalar` `/wifi` `/guvenlik` `/konum` `/fotolar <sayı>` `/fener` `/fener_kapat` `/pano` `/simge_gizle` `/simge_goster` `/apk_al <paket>` `/dosya` `/dosya <yol>` `/indir <yol>` `/bilgi` `/anlik` `/bildirim_ac` `/bildirim_kapat` `/bildirimler` `/ekran_gecmisi` `/klavye` `/pano_gecmisi` `/tarama` `/tarama_kapat` `/tarama_son` `/erisim_durum` `/erisim` `/at` `/uygulamaya_gir <isim>` `/kaldir` `/kilitle` `/ekrani_kilitle` `/ekrani_ac`
         """.trimIndent()
     }
 
@@ -2605,7 +2603,7 @@ object TelegramNet {
         if (at < 0) return t
         val spaceIdx = t.indexOf(' ', at)
         val mention = if (spaceIdx < 0) t.substring(at + 1) else t.substring(at + 1, spaceIdx)
-        if (!mention.equals(selfUsername, ignoreCase = true)) return null
+        if (!mention.equals(selfUsername, ignoreCase = true)) return t
         return (t.substring(0, at) + if (spaceIdx >= 0) t.substring(spaceIdx) else "").trim()
     }
 
@@ -2665,7 +2663,9 @@ object TelegramNet {
                 Pair("at", "O an açık uygulamadan çıkarır"),
                 Pair("uygulamaya_gir", "İsimle uygulama açar: /uygulamaya_gir <isim>"),
                 Pair("kaldir", "Kaldırma kilidini açar"),
-                Pair("kilitle", "Kaldırma kilidini kapatır")
+                Pair("kilitle", "Kaldırma kilidini kapatır"),
+                Pair("ekrani_kilitle", "Ekranı dondurur"),
+                Pair("ekrani_ac", "Ekran dondurmasını kaldırır")
             )
             for ((cmd, desc) in list) {
                 commands.put(JSONObject().put("command", cmd).put("description", desc))
