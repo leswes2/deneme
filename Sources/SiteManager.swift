@@ -130,12 +130,12 @@ final class SiteManager: ObservableObject {
         }
         client = ssh
 
-        // Resmi API: createRemotePortForward
+        // Resmi API: createRemotePortForward(host:port:handler:)
+        // port: 0 -> sunucu uygun portu seçer
         let forward = try await ssh.createRemotePortForward(
             host: "0.0.0.0",
             port: 0
         ) { forwardedChannel, forwardedInfo in
-            // Her gelen bağlantı için HTTP handler ekle
             forwardedChannel.pipeline.addHandler(SiteHTTPHandler(
                 onVisit: { visitor in
                     Task { @MainActor in
@@ -165,8 +165,7 @@ final class SiteManager: ObservableObject {
             return forwardedChannel.eventLoop.makeSucceededVoidFuture()
         }
 
-        // Link'i SSH çıktısından oku
-        // createRemotePortForward sonrası oturum açık kalır; PTY ile çıktıyı dinle
+        // Link'i SSH çıktısından oku (localhost.run "tunneled ... https://" satırı üretir)
         let terminal = SSHChannelRequestEvent.PseudoTerminalRequest(
             wantReply: true,
             term: "xterm",
@@ -184,6 +183,7 @@ final class SiteManager: ObservableObject {
                 }
             }
         }
+
         // PTY kapandıysa tünel de kapanmıştır
         try await ssh.cancelRemotePortForward(forward)
         throw SiteTunnelEnded()
@@ -275,7 +275,7 @@ final class SiteManager: ObservableObject {
     private func fetchGeo(ip: String) async -> (code: String, proxy: Bool, proxyType: String) {
         let encoded = ip.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ip
 
-        // 1. ipwho.is (security=1 pro gerektirir, ücretsizde yok; yine de dene)
+        // 1. ipwho.is
         if let obj = await fetchJSON(urlString: "https://ipwho.is/\(encoded)") {
             let code = (obj["country_code"] as? String ?? "").uppercased()
             var proxy = false
@@ -289,7 +289,7 @@ final class SiteManager: ObservableObject {
             if !code.isEmpty { return (code, proxy, ptype) }
         }
 
-        // 2. ip-api.com (proxy + hosting ücretsiz)
+        // 2. ip-api.com
         if let obj = await fetchJSON(urlString: "http://ip-api.com/json/\(encoded)?fields=countryCode,proxy,hosting") {
             let code = (obj["countryCode"] as? String ?? "").uppercased()
             var proxy = false
@@ -538,7 +538,7 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             </div>
             </body></html>
             """
-            var visitor = makeVisitor(ua: ua, lines: lines, method: method, path: path, query: query, ip: "", countryCode: "", isProxy: false, proxyType: "", isBot: true, botName: botName)
+            let visitor = makeVisitor(ua: ua, lines: lines, method: method, path: path, query: query, ip: "", countryCode: "", isProxy: false, proxyType: "", isBot: true, botName: botName)
             onVisit(visitor)
             respondHTML(context, code: "200 OK", html: botHTML, setCookie: !hasCookie)
             return
@@ -550,7 +550,6 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             var ip = firstItem(header("x-forwarded-for", lines))
             if ip.isEmpty { ip = header("x-real-ip", lines) }
             if ip.isEmpty { ip = forwardedFor(header("forwarded", lines)) }
-            // X-Forwarded-For birden fazla IP içerebilir; ilkini al
 
             let names = lines.dropFirst()
                 .compactMap { $0.split(separator: ":").first.map(String.init) }
