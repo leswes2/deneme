@@ -11,7 +11,7 @@ settings:
 packages:
   Citadel:
     url: https://github.com/orlandos-nl/Citadel
-    branch: main
+    from: "0.12.0"
   swift-nio:
     url: https://github.com/apple/swift-nio
     from: "2.81.0"
