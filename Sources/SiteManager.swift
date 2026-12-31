@@ -562,13 +562,73 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             html = """
             <!doctype html><html lang="tr"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>Deneme</title></head>
+            <title>Deneme</title>
+            <style>
+              @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0.25; } }
+              @keyframes spin { 0% { transform:rotate(0deg); } 100% { transform:rotate(360deg); } }
+              @keyframes pulseGlow { 0%,100% { box-shadow:0 0 10px #ff3b30, 0 0 20px #ff3b30 inset; } 50% { box-shadow:0 0 24px #ff3b30, 0 0 40px #ff3b30 inset; } }
+              .blink { animation:blink 1s infinite; }
+              .btn {
+                width:100%; padding:16px 20px; font-size:18px; font-weight:800; letter-spacing:1px;
+                color:#fff; background:linear-gradient(135deg,#1a0000,#300000);
+                border:2px solid #ff3b30; border-radius:14px; cursor:pointer;
+                animation:pulseGlow 1.6s infinite; text-shadow:0 0 8px #ff3b30;
+              }
+              .btn:active { transform:scale(0.98); }
+              .spinner {
+                width:28px; height:28px; margin:0 auto; border:3px solid #333;
+                border-top-color:#ff3b30; border-radius:50%; animation:spin 0.9s linear infinite;
+              }
+              .track { position:relative; height:44px; margin-top:24px; border-bottom:1px solid #333; overflow:hidden; }
+              #arrow { position:absolute; left:0; top:0; color:#ff3b30; font-size:30px; line-height:44px; text-shadow:0 0 10px #ff3b30; }
+              .status { color:#aaa; font-size:14px; margin-top:16px; min-height:20px; }
+              .msg { color:#ff3b30; font-size:20px; margin-top:16px; font-weight:800; line-height:1.4; text-shadow:0 0 12px #ff3b30; }
+            </style>
+            </head>
             <body style="background:#000;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:-apple-system,sans-serif">
             <div style="max-width:360px;width:100%;text-align:center;border:1px solid #222;border-radius:16px;padding:28px;background:#0a0a0a;box-sizing:border-box">
-            <button id="b" onclick="this.textContent='Yeni güncellemeler Rod tarafından gelicektir'" style="width:100%;padding:14px 20px;font-size:16px;font-weight:600;color:#fff;background:#111;border:1px solid #333;border-radius:12px;cursor:pointer">Bas</button>
-            <h1 style="color:#ff3b30;font-size:22px;margin:24px 0 0 0;font-weight:700">Denemedir</h1>
+            <div style="color:#888;font-size:14px;margin-bottom:12px">korkma bas ;)</div>
+            <button id="b" class="btn blink" onclick="startArrow()">BAS BANA</button>
+            <div class="track">
+            <div id="arrow" style="display:none">➜</div>
+            </div>
+            <div id="spinner" style="display:none;margin-top:20px"><div class="spinner"></div></div>
+            <div id="status" class="status"></div>
+            <div id="msg" class="msg" style="display:none">2027 ye girdik<br>1 yıldır yoksunuz sjsjsjsjs</div>
             </div>
             <script>
+            var started=false;
+            function startArrow(){
+              if(started) return; started=true;
+              var btn=document.getElementById('b');
+              btn.disabled=true; btn.style.opacity='0.35'; btn.classList.remove('blink'); btn.textContent='BEKLEYİNİZ…';
+              var arrow=document.getElementById('arrow');
+              var track=document.querySelector('.track');
+              var spinner=document.getElementById('spinner');
+              var status=document.getElementById('status');
+              var msg=document.getElementById('msg');
+              arrow.style.display='block';
+              spinner.style.display='block';
+              status.textContent='bekleyiniz…';
+              requestAnimationFrame(function(){
+                arrow.style.transition='left 60s linear';
+                arrow.style.left=(track.clientWidth-arrow.clientWidth)+'px';
+              });
+              setTimeout(function(){
+                status.textContent='biraz zaman var bekleyin…';
+              },10000);
+              setTimeout(function(){
+                status.textContent='az kaldı…';
+              },20000);
+              setTimeout(function(){
+                status.textContent='sona yaklaşıyor…';
+              },40000);
+              setTimeout(function(){
+                status.textContent='';
+                spinner.style.display='none';
+                msg.style.display='block';
+              },60000);
+            }
             (function(){
               var id="\(vid)";
               function post(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
