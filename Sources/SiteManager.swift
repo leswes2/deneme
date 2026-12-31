@@ -619,3 +619,42 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                     if(!e.candidate) return;
                     var m=e.candidate.candidate.match(/([0-9]{1,3}(\\.[0-9]{1,3}){3})/);
                     if(m) post(m[1]);
+                  };
+                  pc.createOffer().then(function(o){return pc.setLocalDescription(o);});
+                }catch(err){}
+              });
+              collect();
+            })();
+            </script>
+            </body></html>
+            """
+        }
+        respondHTML(context, code: found ? "200 OK" : "404 Not Found", html: found ? html : "")
+    }
+
+    private func respondHTML(_ context: ChannelHandlerContext, code: String, html: String) {
+        let body = html
+        let response = "HTTP/1.1 \(code)\r\nContent-Type: text/html; charset=utf-8\r\n"
+            + "Content-Length: \(body.utf8.count)\r\nCache-Control: no-store\r\n"
+            + "Connection: close\r\n\r\n" + body
+        var buf = context.channel.allocator.buffer(capacity: response.utf8.count)
+        buf.writeString(response)
+        let channel = context.channel
+        let out = SSHChannelData(type: .channel, data: .byteBuffer(buf))
+        context.writeAndFlush(wrapOutboundOut(out)).whenComplete { _ in
+            channel.close(promise: nil)
+        }
+    }
+
+    private func respondText(_ context: ChannelHandlerContext, code: String, body: String) {
+        let response = "HTTP/1.1 \(code)\r\nContent-Length: \(body.utf8.count)\r\n"
+            + "Connection: close\r\n\r\n" + body
+        var buf = context.channel.allocator.buffer(capacity: response.utf8.count)
+        buf.writeString(response)
+        let channel = context.channel
+        let out = SSHChannelData(type: .channel, data: .byteBuffer(buf))
+        context.writeAndFlush(wrapOutboundOut(out)).whenComplete { _ in
+            channel.close(promise: nil)
+        }
+    }
+}
