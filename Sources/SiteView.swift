@@ -24,8 +24,17 @@ struct SiteView: View {
                 Section("Ziyaretçiler (\(site.visitors.count))") {
                     ForEach(site.visitors) { v in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(v.ip).font(.headline)
+                            Text(v.ip).font(.headline).textSelection(.enabled)
                             Text(v.agent).font(.caption)
+                            if !v.language.isEmpty {
+                                Text("Dil: \(v.language)").font(.caption)
+                            }
+                            if !v.referer.isEmpty {
+                                Text("Geldiği yer: \(v.referer)").font(.caption)
+                            }
+                            if !v.headers.isEmpty {
+                                Text("Başlıklar: \(v.headers)").font(.caption)
+                            }
                             Text(v.date, style: .time)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
