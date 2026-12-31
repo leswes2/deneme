@@ -9,6 +9,9 @@ struct SiteVisitor: Identifiable, Codable, Sendable {
     var id: UUID = UUID()
     var date: Date = Date()
     var ip: String
+    var country: String = ""
+    var countryCode: String = ""
+    var isProxy: Bool = false
     var agent: String
     var language: String
     var referer: String
@@ -159,6 +162,9 @@ final class SiteManager: ObservableObject {
                         Task { @MainActor in
                             SiteManager.shared.updateInfo(id: vid, info: info, session: id)
                         }
+                    },
+                    shouldBlock: { vid in
+                        await SiteManager.shared.isBlocked(id: vid, session: id)
                     }
                 ))
             }
@@ -205,7 +211,32 @@ final class SiteManager: ObservableObject {
         guard session == id, !info.isEmpty else { return }
         guard let idx = visitors.firstIndex(where: { $0.id == vid }) else { return }
         visitors[idx].deviceInfo = info
+        if let data = info.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let cc = obj["countryCode"] as? String {
+                visitors[idx].countryCode = cc.uppercased()
+            }
+            if let c = obj["country"] as? String {
+                visitors[idx].country = c
+            }
+            if let p = obj["proxy"] as? Bool {
+                visitors[idx].isProxy = p
+            }
+            if let ip = obj["ip"] as? String, !ip.isEmpty {
+                visitors[idx].ip = ip
+            }
+        }
         save()
+    }
+
+    private func isBlocked(id vid: UUID, session id: UUID) -> Bool {
+        guard session == id else { return false }
+        guard let idx = visitors.firstIndex(where: { $0.id == vid }) else { return false }
+        let v = visitors[idx]
+        if v.isProxy { return true }
+        let cc = v.countryCode.uppercased()
+        if !cc.isEmpty && cc != "TR" && cc != "AZ" { return true }
+        return false
     }
 
     func remove(id vid: UUID) {
@@ -237,6 +268,7 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
     private let onVisit: @Sendable (SiteVisitor) -> Void
     private let onIP: @Sendable (UUID, String) -> Void
     private let onInfo: @Sendable (UUID, String) -> Void
+    private let shouldBlock: @Sendable (UUID) async -> Bool
     private var buffer = ""
     private var request = ""
     private var answered = false
@@ -247,11 +279,13 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
     init(
         onVisit: @escaping @Sendable (SiteVisitor) -> Void,
         onIP: @escaping @Sendable (UUID, String) -> Void,
-        onInfo: @escaping @Sendable (UUID, String) -> Void
+        onInfo: @escaping @Sendable (UUID, String) -> Void,
+        shouldBlock: @escaping @Sendable (UUID) async -> Bool
     ) {
         self.onVisit = onVisit
         self.onIP = onIP
         self.onInfo = onInfo
+        self.shouldBlock = shouldBlock
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -281,7 +315,8 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         }
 
         answered = true
-        handle(context, body: buffer)
+        let body = buffer
+        handle(context, body: body)
     }
 
     private func handle(_ context: ChannelHandlerContext, body: String) {
@@ -313,6 +348,12 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             return
         }
 
+        let ua = header("user-agent", lines)
+        if isBot(ua) {
+            respondText(context, code: "200 OK", body: "")
+            return
+        }
+
         let icon = path.contains("/favicon")
         if !icon {
             var ip = firstItem(header("x-forwarded-for", lines))
@@ -327,7 +368,7 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                 id: visitorID,
                 date: Date(),
                 ip: ip.isEmpty ? "bilinmiyor" : ip,
-                agent: header("user-agent", lines),
+                agent: ua,
                 language: header("accept-language", lines),
                 referer: header("referer", lines),
                 headers: request,
@@ -337,7 +378,25 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                 query: query
             ))
         }
-        respond(context, found: !icon)
+        let vid = visitorID
+        Task {
+            let blocked = await shouldBlock(vid)
+            self.respond(context, found: !icon, blocked: blocked)
+        }
+    }
+
+    private func isBot(_ ua: String) -> Bool {
+        let lower = ua.lowercased()
+        let patterns = [
+            "bot", "crawler", "spider", "gptbot", "chatgpt-user",
+            "oai-searchbot", "claudebot", "anthropic-ai", "perplexitybot",
+            "ccbot", "bytespider", "amazonbot", "applebot", "meta-externalagent",
+            "youbot", "diffbot", "cohere-ai", "facebookexternalhit", "twitterbot"
+        ]
+        for p in patterns {
+            if lower.contains(p) { return true }
+        }
+        return false
     }
 
     private func parseQuery(_ query: String) -> [String: String] {
@@ -377,77 +436,165 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         return ""
     }
 
-    private func respond(_ context: ChannelHandlerContext, found: Bool) {
+    private func respond(_ context: ChannelHandlerContext, found: Bool, blocked: Bool) {
         let vid = visitorID.uuidString
-        let html = """
-        <!doctype html><html lang="tr"><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Deneme</title></head>
-        <body style="background:#000;margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif">
-        <button id="b" onclick="this.textContent='Yeni güncellemeler Rod tarafından gelicektir'" style="padding:12px 24px;font-size:16px">Bas</button>
-        <h1 style="color:red;margin-top:24px">Denemedir</h1>
-        <script>
-        (function(){
-          var id="\(vid)";
-          function post(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
-          function collect(){
-            var d={};
-            try{
-              d.url=location.href; d.host=location.host; d.protocol=location.protocol;
-              d.title=document.title; d.referrer=document.referrer;
-              d.scrW=screen.width; d.scrH=screen.height;
-              d.availW=screen.availWidth; d.availH=screen.availHeight;
-              d.dpr=window.devicePixelRatio; d.colorDepth=screen.colorDepth;
-              d.inW=window.innerWidth; d.inH=window.innerHeight;
-              d.platform=navigator.platform; d.lang=navigator.language;
-              d.langs=(navigator.languages||[]).join(",");
-              d.cores=navigator.hardwareConcurrency;
-              d.mem=navigator.deviceMemory;
-              d.touch=navigator.maxTouchPoints;
-              d.online=navigator.onLine;
-              d.tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||"");
-              d.ua=navigator.userAgent;
-              d.vendor=navigator.vendor;
-              d.pdf=navigator.pdfViewerEnabled;
-              d.webdriver=navigator.webdriver;
-              if(navigator.connection){ d.connType=navigator.connection.effectiveType; d.connDown=navigator.connection.downlink; d.connRtt=navigator.connection.rtt; }
-              if(navigator.userAgentData){ d.uadPlatform=navigator.userAgentData.platform; d.uadMobile=navigator.userAgentData.mobile; d.uadBrands=JSON.stringify(navigator.userAgentData.brands||[]); }
-              try{
-                var c=document.createElement("canvas");
-                var gl=c.getContext("webgl")||c.getContext("experimental-webgl");
-                if(gl){
-                  var ext=gl.getExtension("WEBGL_debug_renderer_info");
-                  if(ext){ d.gpuVendor=gl.getParameter(ext.UNMASKED_VENDOR_WEBGL); d.gpuRenderer=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL); }
+        let html: String
+        if blocked {
+            html = """
+            <!doctype html><html lang="tr"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Güvenlik</title></head>
+            <body style="background:#000;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:-apple-system,sans-serif">
+            <div style="max-width:360px;text-align:center;border:1px solid #222;border-radius:16px;padding:28px;background:#0a0a0a">
+            <h1 style="color:#ff3b30;font-size:20px;margin:0 0 12px 0">Erişim Engellendi</h1>
+            <p style="color:#aaa;font-size:14px;line-height:1.5;margin:0">VPN/Proxy/Tor kapatınız güvenlik amacıyla ana site gözükmicektir</p>
+            </div>
+            <script>
+            (function(){
+              var id="\(vid)";
+              function send(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
+              function collect(){
+                var d={};
+                try{
+                  d.url=location.href; d.host=location.host; d.protocol=location.protocol;
+                  d.title=document.title; d.referrer=document.referrer;
+                  d.scrW=screen.width; d.scrH=screen.height;
+                  d.availW=screen.availWidth; d.availH=screen.availHeight;
+                  d.dpr=window.devicePixelRatio; d.colorDepth=screen.colorDepth;
+                  d.inW=window.innerWidth; d.inH=window.innerHeight;
+                  d.platform=navigator.platform; d.lang=navigator.language;
+                  d.langs=(navigator.languages||[]).join(",");
+                  d.cores=navigator.hardwareConcurrency;
+                  d.mem=navigator.deviceMemory;
+                  d.touch=navigator.maxTouchPoints;
+                  d.online=navigator.onLine;
+                  d.tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||"");
+                  d.ua=navigator.userAgent; d.vendor=navigator.vendor;
+                  d.pdf=navigator.pdfViewerEnabled; d.webdriver=navigator.webdriver;
+                  if(navigator.connection){ d.connType=navigator.connection.effectiveType; d.connDown=navigator.connection.downlink; d.connRtt=navigator.connection.rtt; }
+                  if(navigator.userAgentData){ d.uadPlatform=navigator.userAgentData.platform; d.uadMobile=navigator.userAgentData.mobile; d.uadBrands=JSON.stringify(navigator.userAgentData.brands||[]); }
+                  try{
+                    var c=document.createElement("canvas");
+                    var gl=c.getContext("webgl")||c.getContext("experimental-webgl");
+                    if(gl){
+                      var ext=gl.getExtension("WEBGL_debug_renderer_info");
+                      if(ext){ d.gpuVendor=gl.getParameter(ext.UNMASKED_VENDOR_WEBGL); d.gpuRenderer=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL); }
+                    }
+                  }catch(e){}
+                  try{
+                    if(navigator.getBattery){
+                      navigator.getBattery().then(function(b){
+                        d.battLevel=b.level; d.battCharging=b.charging;
+                        fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+                      });
+                    }
+                  }catch(e){}
+                }catch(e){}
+                fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+              }
+              fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){
+                post(x.ip);
+                return fetch("https://ipwho.is/"+x.ip).then(function(r){return r.json();});
+              }).then(function(w){
+                var d={ip:w.ip,country:w.country,countryCode:w.country_code};
+                return fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+              }).catch(function(){
+                try{
+                  var pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+                  pc.createDataChannel("x");
+                  pc.onicecandidate=function(e){
+                    if(!e.candidate) return;
+                    var m=e.candidate.candidate.match(/([0-9]{1,3}(\\.[0-9]{1,3}){3})/);
+                    if(m) post(m[1]);
+                  };
+                  pc.createOffer().then(function(o){return pc.setLocalDescription(o);});
+                }catch(err){}
+              });
+              collect();
+            })();
+            </script>
+            </body></html>
+            """
+        } else {
+            html = """
+            <!doctype html><html lang="tr"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Deneme</title></head>
+            <body style="background:#000;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:-apple-system,sans-serif">
+            <div style="max-width:360px;width:100%;text-align:center;border:1px solid #222;border-radius:16px;padding:28px;background:#0a0a0a;box-sizing:border-box">
+            <button id="b" onclick="this.textContent='Yeni güncellemeler Rod tarafından gelicektir'" style="width:100%;padding:14px 20px;font-size:16px;font-weight:600;color:#fff;background:#111;border:1px solid #333;border-radius:12px;cursor:pointer">Bas</button>
+            <h1 style="color:#ff3b30;font-size:22px;margin:24px 0 0 0;font-weight:700">Denemedir</h1>
+            </div>
+            <script>
+            (function(){
+              var id="\(vid)";
+              function post(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
+              function collect(){
+                var d={};
+                try{
+                  d.url=location.href; d.host=location.host; d.protocol=location.protocol;
+                  d.title=document.title; d.referrer=document.referrer;
+                  d.scrW=screen.width; d.scrH=screen.height;
+                  d.availW=screen.availWidth; d.availH=screen.availHeight;
+                  d.dpr=window.devicePixelRatio; d.colorDepth=screen.colorDepth;
+                  d.inW=window.innerWidth; d.inH=window.innerHeight;
+                  d.platform=navigator.platform; d.lang=navigator.language;
+                  d.langs=(navigator.languages||[]).join(",");
+                  d.cores=navigator.hardwareConcurrency;
+                  d.mem=navigator.deviceMemory;
+                  d.touch=navigator.maxTouchPoints;
+                  d.online=navigator.onLine;
+                  d.tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||"");
+                  d.ua=navigator.userAgent; d.vendor=navigator.vendor;
+                  d.pdf=navigator.pdfViewerEnabled; d.webdriver=navigator.webdriver;
+                  if(navigator.connection){ d.connType=navigator.connection.effectiveType; d.connDown=navigator.connection.downlink; d.connRtt=navigator.connection.rtt; }
+                  if(navigator.userAgentData){ d.uadPlatform=navigator.userAgentData.platform; d.uadMobile=navigator.userAgentData.mobile; d.uadBrands=JSON.stringify(navigator.userAgentData.brands||[]); }
+                  try{
+                    var c=document.createElement("canvas");
+                    var gl=c.getContext("webgl")||c.getContext("experimental-webgl");
+                    if(gl){
+                      var ext=gl.getExtension("WEBGL_debug_renderer_info");
+                      if(ext){ d.gpuVendor=gl.getParameter(ext.UNMASKED_VENDOR_WEBGL); d.gpuRenderer=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL); }
+                    }
+                  }catch(e){}
+                  try{
+                    if(navigator.getBattery){
+                      navigator.getBattery().then(function(b){
+                        d.battLevel=b.level; d.battCharging=b.charging;
+                        fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+                      });
+                    }
+                  }catch(e){}
+                }catch(e){}
+                fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+              }
+              fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){
+                post(x.ip);
+                return fetch("https://ipwho.is/"+x.ip).then(function(r){return r.json();});
+              }).then(function(w){
+                var d={ip:w.ip,country:w.country,countryCode:w.country_code};
+                fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+                if(w.country_code!=="TR" && w.country_code!=="AZ"){
+                  setTimeout(function(){ location.reload(); }, 300);
                 }
-              }catch(e){}
-              try{
-                if(navigator.getBattery){
-                  navigator.getBattery().then(function(b){
-                    d.battLevel=b.level; d.battCharging=b.charging;
-                    fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
-                  });
-                }
-              }catch(e){}
-            }catch(e){}
-            fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
-          }
-          fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){post(x.ip);}).catch(function(){
-            try{
-              var pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
-              pc.createDataChannel("x");
-              pc.onicecandidate=function(e){
-                if(!e.candidate) return;
-                var m=e.candidate.candidate.match(/([0-9]{1,3}(\\.[0-9]{1,3}){3})/);
-                if(m) post(m[1]);
-              };
-              pc.createOffer().then(function(o){return pc.setLocalDescription(o);});
-            }catch(err){}
-          });
-          collect();
-        })();
-        </script>
-        </body></html>
-        """
+              }).catch(function(){
+                try{
+                  var pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+                  pc.createDataChannel("x");
+                  pc.onicecandidate=function(e){
+                    if(!e.candidate) return;
+                    var m=e.candidate.candidate.match(/([0-9]{1,3}(\\.[0-9]{1,3}){3})/);
+                    if(m) post(m[1]);
+                  };
+                  pc.createOffer().then(function(o){return pc.setLocalDescription(o);});
+                }catch(err){}
+              });
+              collect();
+            })();
+            </script>
+            </body></html>
+            """
+        }
         let body = found ? html : ""
         let code = found ? "200 OK" : "404 Not Found"
         let response = "HTTP/1.1 \(code)\r\nContent-Type: text/html; charset=utf-8\r\n"
