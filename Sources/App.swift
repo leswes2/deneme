@@ -59,6 +59,7 @@ struct MainTabs: View {
         ("DDoS", "bolt.horizontal.fill"),
         ("Anonim", "eye.slash"),
         ("Kod", "curlybraces"),
+        ("Site", "globe.europe.africa"),
         ("Ayarlar", "gearshape")]
 
     @ViewBuilder private func page<C: View>(_ i: Int, @ViewBuilder _ c: () -> C) -> some View {
@@ -281,7 +282,8 @@ struct MainTabs: View {
             page(17) { ProxDDoSView() }
             page(18) { AnonimView() }
             page(19) { CodeRunnerView() }
-            page(20) { SettingsView() }
+            page(20) { SiteView() }
+            page(21) { SettingsView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !kbShown { bar.animation(Theme.spring, value: tab) }
