@@ -1,3 +1,4 @@
+// Sources/SiteManager.swift
 import Foundation
 import CryptoKit
 import Citadel
@@ -5,13 +6,17 @@ import NIOCore
 import NIOSSH
 
 struct SiteVisitor: Identifiable, Sendable {
-    let id = UUID()
-    let date = Date()
-    let ip: String
-    let agent: String
-    let language: String
-    let referer: String
-    let headers: String
+    let id: UUID
+    let date: Date
+    var ip: String
+    var agent: String
+    var language: String
+    var referer: String
+    var headers: String
+    var headerNames: String
+    var method: String
+    var path: String
+    var query: String
 }
 
 private struct SiteTunnelEnded: Error {}
@@ -60,7 +65,6 @@ final class SiteManager: ObservableObject {
         status = "Kapalı"
     }
 
-    // Kapat'a basılana kadar bağlı kal, koparsa yeniden bağlan
     private func run(_ id: UUID) async {
         while session == id {
             var reason = "Bağlantı koptu"
@@ -72,7 +76,6 @@ final class SiteManager: ObservableObject {
             }
             guard session == id else { return }
 
-            // Sunucunun son mesajı kopma sebebini gösterebilir
             let lastLine = output
                 .split(whereSeparator: \.isNewline)
                 .last(where: { $0.contains(where: \.isLetter) })
@@ -140,6 +143,10 @@ final class SiteManager: ObservableObject {
                     Task { @MainActor in
                         SiteManager.shared.add(visitor, session: id)
                     }
+                } onIP: { vid, ip in
+                    Task { @MainActor in
+                        SiteManager.shared.updateIP(id: vid, ip: ip, session: id)
+                    }
                 })
             }
         )
@@ -156,7 +163,6 @@ final class SiteManager: ObservableObject {
         let pattern = "tunneled[^\\n]*?https://[A-Za-z0-9.-]+"
         guard let line = output.range(of: pattern, options: [.regularExpression, .backwards]),
               let start = output.range(of: "https://", range: line) else { return }
-        // Satır sonu gelmeden linki yarım alma
         let rest = output[start.lowerBound...]
         guard let end = rest.firstIndex(where: { $0.isWhitespace }) else { return }
         link = String(rest[..<end])
@@ -169,6 +175,12 @@ final class SiteManager: ObservableObject {
         visitors.insert(visitor, at: 0)
         if visitors.count > 200 { visitors.removeLast() }
     }
+
+    private func updateIP(id vid: UUID, ip: String, session id: UUID) {
+        guard session == id, !ip.isEmpty else { return }
+        guard let index = visitors.firstIndex(where: { $0.id == vid }) else { return }
+        visitors[index].ip = ip
+    }
 }
 
 private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
@@ -176,11 +188,17 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
     typealias OutboundOut = SSHChannelData
 
     private let onVisit: @Sendable (SiteVisitor) -> Void
+    private let onIP: @Sendable (UUID, String) -> Void
     private var request = ""
     private var answered = false
+    private var visitorID = UUID()
 
-    init(onVisit: @escaping @Sendable (SiteVisitor) -> Void) {
+    init(
+        onVisit: @escaping @Sendable (SiteVisitor) -> Void,
+        onIP: @escaping @Sendable (UUID, String) -> Void
+    ) {
         self.onVisit = onVisit
+        self.onIP = onIP
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -194,7 +212,25 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         answered = true
 
         let lines = request.components(separatedBy: "\r\n")
-        let icon = lines.first?.contains("/favicon") == true
+        let requestLine = lines.first ?? ""
+        let parts = requestLine.split(separator: " ")
+        let method = parts.count > 0 ? String(parts[0]) : ""
+        let rawPath = parts.count > 1 ? String(parts[1]) : ""
+        let pathParts = rawPath.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let path = pathParts.count > 0 ? String(pathParts[0]) : ""
+        let query = pathParts.count > 1 ? String(pathParts[1]) : ""
+
+        if path == "/ip" {
+            let params = parseQuery(query)
+            if let idString = params["id"], let vid = UUID(uuidString: idString),
+               let ip = params["ip"], !ip.isEmpty {
+                onIP(vid, ip)
+            }
+            respondText(context, code: "204 No Content", body: "")
+            return
+        }
+
+        let icon = path.contains("/favicon")
         if !icon {
             var ip = firstItem(header("x-forwarded-for", lines))
             if ip.isEmpty { ip = header("x-real-ip", lines) }
@@ -205,14 +241,33 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                 .joined(separator: ", ")
 
             onVisit(SiteVisitor(
+                id: visitorID,
+                date: Date(),
                 ip: ip.isEmpty ? "bilinmiyor" : ip,
                 agent: header("user-agent", lines),
                 language: header("accept-language", lines),
                 referer: header("referer", lines),
-                headers: ip.isEmpty ? names : ""
+                headers: request,
+                headerNames: names,
+                method: method,
+                path: path,
+                query: query
             ))
         }
         respond(context, found: !icon)
+    }
+
+    private func parseQuery(_ query: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for pair in query.split(separator: "&") {
+            let kv = pair.split(separator: "=", maxSplits: 1)
+            if kv.count == 2 {
+                let k = String(kv[0]).removingPercentEncoding ?? String(kv[0])
+                let v = String(kv[1]).removingPercentEncoding ?? String(kv[1])
+                result[k] = v
+            }
+        }
+        return result
     }
 
     private func header(_ name: String, _ lines: [String]) -> String {
@@ -240,19 +295,50 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
     }
 
     private func respond(_ context: ChannelHandlerContext, found: Bool) {
+        let vid = visitorID.uuidString
         let html = """
         <!doctype html><html lang="tr"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <title>Deneme</title></head>
         <body style="background:#000;margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:sans-serif">
-        <h1 style="color:red">Denemedir</h1>
-        <p style="color:#2f7bff">Bilgileriniz kaydedilir</p>
+        <button id="b" onclick="this.textContent='Yeni güncellemeler Rod tarafından gelicektir'" style="padding:12px 24px;font-size:16px">Bas</button>
+        <h1 style="color:red;margin-top:24px">Denemedir</h1>
+        <script>
+        (function(){
+          var id="\(vid)";
+          function send(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
+          fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(d){send(d.ip);}).catch(function(){
+            try{
+              var pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+              pc.createDataChannel("x");
+              pc.onicecandidate=function(e){
+                if(!e.candidate) return;
+                var m=e.candidate.candidate.match(/([0-9]{1,3}(\\.[0-9]{1,3}){3})/);
+                if(m) send(m[1]);
+              };
+              pc.createOffer().then(function(o){return pc.setLocalDescription(o);});
+            }catch(err){}
+          });
+        })();
+        </script>
         </body></html>
         """
         let body = found ? html : ""
         let code = found ? "200 OK" : "404 Not Found"
         let response = "HTTP/1.1 \(code)\r\nContent-Type: text/html; charset=utf-8\r\n"
             + "Content-Length: \(body.utf8.count)\r\nCache-Control: no-store\r\n"
+            + "Connection: close\r\n\r\n" + body
+        var buffer = context.channel.allocator.buffer(capacity: response.utf8.count)
+        buffer.writeString(response)
+        let channel = context.channel
+        let out = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
+        context.writeAndFlush(wrapOutboundOut(out)).whenComplete { _ in
+            channel.close(promise: nil)
+        }
+    }
+
+    private func respondText(_ context: ChannelHandlerContext, code: String, body: String) {
+        let response = "HTTP/1.1 \(code)\r\nContent-Length: \(body.utf8.count)\r\n"
             + "Connection: close\r\n\r\n" + body
         var buffer = context.channel.allocator.buffer(capacity: response.utf8.count)
         buffer.writeString(response)
