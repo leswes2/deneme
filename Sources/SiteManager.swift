@@ -11,7 +11,6 @@ struct SiteVisitor: Identifiable, Codable, Sendable {
     var ip: String
     var country: String = ""
     var countryCode: String = ""
-    var isProxy: Bool = false
     var agent: String
     var language: String
     var referer: String
@@ -42,6 +41,8 @@ final class SiteManager: ObservableObject {
     private var lastReason = ""
     private var failures = 0
     private let storeKey = "site_visitors_v1"
+    private var countryCache: [String: String] = [:]
+    private var blockedIDs: Set<UUID> = []
 
     init() {
         load()
@@ -163,7 +164,10 @@ final class SiteManager: ObservableObject {
                             SiteManager.shared.updateInfo(id: vid, info: info, session: id)
                         }
                     },
-                    shouldBlock: { vid in
+                    lookupCountry: { ip in
+                        await SiteManager.shared.lookupCountry(ip: ip)
+                    },
+                    isBlocked: { vid in
                         await SiteManager.shared.isBlocked(id: vid, session: id)
                     }
                 ))
@@ -213,14 +217,11 @@ final class SiteManager: ObservableObject {
         visitors[idx].deviceInfo = info
         if let data = info.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let cc = obj["countryCode"] as? String {
+            if let cc = obj["countryCode"] as? String, !cc.isEmpty {
                 visitors[idx].countryCode = cc.uppercased()
             }
-            if let c = obj["country"] as? String {
+            if let c = obj["country"] as? String, !c.isEmpty {
                 visitors[idx].country = c
-            }
-            if let p = obj["proxy"] as? Bool {
-                visitors[idx].isProxy = p
             }
             if let ip = obj["ip"] as? String, !ip.isEmpty {
                 visitors[idx].ip = ip
@@ -229,23 +230,79 @@ final class SiteManager: ObservableObject {
         save()
     }
 
+    func lookupCountry(ip: String) async -> String {
+        let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "bilinmiyor" else { return "" }
+        if let cached = countryCache[trimmed] { return cached }
+
+        let code = await fetchCountry(ip: trimmed)
+        if !code.isEmpty {
+            countryCache[trimmed] = code
+        }
+        return code
+    }
+
+    private func fetchCountry(ip: String) async -> String {
+        let encoded = ip.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ip
+
+        // 1) ipwho.is
+        if let code = await fetchJSON(urlString: "https://ipwho.is/\(encoded)", key: "country_code") {
+            return code
+        }
+        // 2) ipinfo.io
+        if let code = await fetchJSON(urlString: "https://api.ipinfo.io/lite/\(encoded)", key: "country_code") {
+            return code
+        }
+        // 3) ipapi.co
+        if let code = await fetchJSON(urlString: "https://ipapi.co/\(encoded)/json/", key: "country_code") {
+            return code
+        }
+        // 4) ip-api.com (HTTP)
+        if let code = await fetchJSON(urlString: "http://ip-api.com/json/\(encoded)?fields=countryCode", key: "countryCode") {
+            return code
+        }
+        return ""
+    }
+
+    private func fetchJSON(urlString: String, key: String) async -> String? {
+        guard let url = URL(string: urlString) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3.0
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            if let code = obj[key] as? String, !code.isEmpty {
+                return code.uppercased()
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
     private func isBlocked(id vid: UUID, session id: UUID) -> Bool {
         guard session == id else { return false }
+        if blockedIDs.contains(vid) { return true }
         guard let idx = visitors.firstIndex(where: { $0.id == vid }) else { return false }
-        let v = visitors[idx]
-        if v.isProxy { return true }
-        let cc = v.countryCode.uppercased()
-        if !cc.isEmpty && cc != "TR" && cc != "AZ" { return true }
+        let cc = visitors[idx].countryCode.uppercased()
+        if !cc.isEmpty && cc != "TR" && cc != "AZ" {
+            blockedIDs.insert(vid)
+            return true
+        }
         return false
     }
 
     func remove(id vid: UUID) {
         visitors.removeAll { $0.id == vid }
+        blockedIDs.remove(vid)
         save()
     }
 
     func clear() {
         visitors = []
+        blockedIDs = []
         save()
     }
 
@@ -268,7 +325,8 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
     private let onVisit: @Sendable (SiteVisitor) -> Void
     private let onIP: @Sendable (UUID, String) -> Void
     private let onInfo: @Sendable (UUID, String) -> Void
-    private let shouldBlock: @Sendable (UUID) async -> Bool
+    private let lookupCountry: @Sendable (String) async -> String
+    private let isBlocked: @Sendable (UUID) async -> Bool
     private var buffer = ""
     private var request = ""
     private var answered = false
@@ -280,12 +338,14 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         onVisit: @escaping @Sendable (SiteVisitor) -> Void,
         onIP: @escaping @Sendable (UUID, String) -> Void,
         onInfo: @escaping @Sendable (UUID, String) -> Void,
-        shouldBlock: @escaping @Sendable (UUID) async -> Bool
+        lookupCountry: @escaping @Sendable (String) async -> String,
+        isBlocked: @escaping @Sendable (UUID) async -> Bool
     ) {
         self.onVisit = onVisit
         self.onIP = onIP
         self.onInfo = onInfo
-        self.shouldBlock = shouldBlock
+        self.lookupCountry = lookupCountry
+        self.isBlocked = isBlocked
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -306,6 +366,9 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             let parts = first.split(separator: " ")
             let rawPath = parts.count > 1 ? String(parts[1]) : ""
             isInfoRequest = rawPath.hasPrefix("/info")
+            if let vid = extractID(from: rawPath), let parsed = UUID(uuidString: vid) {
+                visitorID = parsed
+            }
         }
 
         if isInfoRequest {
@@ -316,10 +379,21 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
 
         answered = true
         let body = buffer
-        handle(context, body: body)
+        let vid = visitorID
+        Task {
+            let blocked = await self.isBlocked(vid)
+            self.handle(context, body: body, blocked: blocked)
+        }
     }
 
-    private func handle(_ context: ChannelHandlerContext, body: String) {
+    private func extractID(from rawPath: String) -> String? {
+        guard let qIndex = rawPath.firstIndex(of: "?") else { return nil }
+        let query = String(rawPath[rawPath.index(after: qIndex)...])
+        let params = parseQuery(query)
+        return params["id"]
+    }
+
+    private func handle(_ context: ChannelHandlerContext, body: String, blocked: Bool) {
         let lines = request.components(separatedBy: "\r\n")
         let first = lines.first ?? ""
         let parts = first.split(separator: " ")
@@ -334,6 +408,12 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             if let idStr = params["id"], let vid = UUID(uuidString: idStr),
                let ip = params["ip"], !ip.isEmpty {
                 onIP(vid, ip)
+                Task {
+                    let cc = await self.lookupCountry(ip)
+                    if !cc.isEmpty, cc != "TR", cc != "AZ" {
+                        await SiteManager.shared.markBlocked(id: vid)
+                    }
+                }
             }
             respondText(context, code: "204 No Content", body: "")
             return
@@ -350,7 +430,17 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
 
         let ua = header("user-agent", lines)
         if isBot(ua) {
-            respondText(context, code: "200 OK", body: "")
+            let botHTML = """
+            <!doctype html><html lang="tr"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Bot</title></head>
+            <body style="background:#000;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:-apple-system,sans-serif">
+            <div style="max-width:360px;text-align:center;border:1px solid #222;border-radius:16px;padding:28px;background:#0a0a0a">
+            <p style="color:#ff3b30;font-size:18px;line-height:1.5;margin:0">Aptal yapay zeka botu bu site senin icin gecerli değil</p>
+            </div>
+            </body></html>
+            """
+            respondHTML(context, code: "200 OK", html: botHTML)
             return
         }
 
@@ -364,25 +454,37 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                 .compactMap { $0.split(separator: ":").first.map(String.init) }
                 .joined(separator: ", ")
 
-            onVisit(SiteVisitor(
-                id: visitorID,
-                date: Date(),
-                ip: ip.isEmpty ? "bilinmiyor" : ip,
-                agent: ua,
-                language: header("accept-language", lines),
-                referer: header("referer", lines),
-                headers: request,
-                headerNames: names,
-                method: method,
-                path: path,
-                query: query
-            ))
+            let vid = visitorID
+            Task {
+                var countryCode = ""
+                if !ip.isEmpty, ip != "bilinmiyor" {
+                    countryCode = await self.lookupCountry(ip)
+                }
+                let visitor = SiteVisitor(
+                    id: vid,
+                    date: Date(),
+                    ip: ip.isEmpty ? "bilinmiyor" : ip,
+                    country: "",
+                    countryCode: countryCode,
+                    agent: ua,
+                    language: header("accept-language", lines),
+                    referer: header("referer", lines),
+                    headers: self.request,
+                    headerNames: names,
+                    method: method,
+                    path: path,
+                    query: query
+                )
+                self.onVisit(visitor)
+                if !countryCode.isEmpty, countryCode != "TR", countryCode != "AZ" {
+                    await SiteManager.shared.markBlocked(id: vid)
+                }
+                self.respond(context, found: !icon, blocked: blocked)
+            }
+            return
         }
-        let vid = visitorID
-        Task {
-            let blocked = await shouldBlock(vid)
-            self.respond(context, found: !icon, blocked: blocked)
-        }
+
+        respond(context, found: false, blocked: blocked)
     }
 
     private func isBot(_ ua: String) -> Bool {
@@ -446,13 +548,12 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             <title>Güvenlik</title></head>
             <body style="background:#000;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:-apple-system,sans-serif">
             <div style="max-width:360px;text-align:center;border:1px solid #222;border-radius:16px;padding:28px;background:#0a0a0a">
-            <h1 style="color:#ff3b30;font-size:20px;margin:0 0 12px 0">Erişim Engellendi</h1>
-            <p style="color:#aaa;font-size:14px;line-height:1.5;margin:0">VPN/Proxy/Tor kapatınız güvenlik amacıyla ana site gözükmicektir</p>
+            <p style="color:#ff3b30;font-size:18px;line-height:1.5;margin:0">Vpn/tor/proxy kapatınız aksi taktirde siteye giriş mümkün değildir</p>
             </div>
             <script>
             (function(){
               var id="\(vid)";
-              function send(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
+              function post(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
               function collect(){
                 var d={};
                 try{
@@ -492,13 +593,7 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                 }catch(e){}
                 fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
               }
-              fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){
-                post(x.ip);
-                return fetch("https://ipwho.is/"+x.ip).then(function(r){return r.json();});
-              }).then(function(w){
-                var d={ip:w.ip,country:w.country,countryCode:w.country_code};
-                return fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
-              }).catch(function(){
+              fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){post(x.ip);}).catch(function(){
                 try{
                   var pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
                   pc.createDataChannel("x");
@@ -568,16 +663,7 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                 }catch(e){}
                 fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
               }
-              fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){
-                post(x.ip);
-                return fetch("https://ipwho.is/"+x.ip).then(function(r){return r.json();});
-              }).then(function(w){
-                var d={ip:w.ip,country:w.country,countryCode:w.country_code};
-                fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
-                if(w.country_code!=="TR" && w.country_code!=="AZ"){
-                  setTimeout(function(){ location.reload(); }, 300);
-                }
-              }).catch(function(){
+              fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){post(x.ip);}).catch(function(){
                 try{
                   var pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
                   pc.createDataChannel("x");
@@ -595,8 +681,11 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             </body></html>
             """
         }
-        let body = found ? html : ""
-        let code = found ? "200 OK" : "404 Not Found"
+        respondHTML(context, code: found ? "200 OK" : "404 Not Found", html: found ? html : "")
+    }
+
+    private func respondHTML(_ context: ChannelHandlerContext, code: String, html: String) {
+        let body = html
         let response = "HTTP/1.1 \(code)\r\nContent-Type: text/html; charset=utf-8\r\n"
             + "Content-Length: \(body.utf8.count)\r\nCache-Control: no-store\r\n"
             + "Connection: close\r\n\r\n" + body
