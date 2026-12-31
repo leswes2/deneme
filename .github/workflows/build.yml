@@ -152,8 +152,7 @@ jobs:
       - name: 6b. Citadel branch'ini güncelle
         run: |
           rm -f DarkTools.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          rm -rf .build/workspace-state.json
-          swift package update
+          xcodebuild -resolvePackageDependencies -project DarkTools.xcodeproj -scheme DarkTools -disablePackageRepositoryCache
 
       - name: 7. Build (imzasiz)
         run: |
