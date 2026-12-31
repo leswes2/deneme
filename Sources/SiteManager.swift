@@ -4,12 +4,17 @@ import Citadel
 import NIOCore
 import NIOSSH
 
-struct SiteVisitor: Identifiable {
+struct SiteVisitor: Identifiable, Sendable {
     let id = UUID()
     let date = Date()
     let ip: String
     let agent: String
+    let language: String
+    let referer: String
+    let headers: String
 }
+
+private struct SiteTunnelEnded: Error {}
 
 @MainActor
 final class SiteManager: ObservableObject {
@@ -20,6 +25,7 @@ final class SiteManager: ObservableObject {
     @Published private(set) var status = "Kapalı"
     @Published private(set) var visitors: [SiteVisitor] = []
 
+    private let keepAlive = SiteKeepAlive()
     private var task: Task<Void, Never>?
     private var client: SSHClient?
     private var session = UUID()
@@ -29,88 +35,91 @@ final class SiteManager: ObservableObject {
         guard !running else { return }
         running = true
         status = "Bağlanıyor…"
+        keepAlive.start()
         let id = UUID()
         session = id
         task = Task { await run(id) }
     }
 
-    func stop(_ message: String = "Kapalı") {
+    func stop() {
         session = UUID()
         task?.cancel()
         task = nil
         let old = client
         client = nil
         Task { try? await old?.close() }
+        keepAlive.stop()
         running = false
         link = ""
         output = ""
         visitors = []
-        status = message
+        status = "Kapalı"
     }
 
+    // Kapat'a basılana kadar bağlı kal, koparsa yeniden bağlan
     private func run(_ id: UUID) async {
-        do {
-            let key = Curve25519.Signing.PrivateKey()
-            let ssh = try await SSHClient.connect(
-                host: "localhost.run",
-                port: 22,
-                authenticationMethod: .ed25519(username: "dark", privateKey: key),
-                hostKeyValidator: .acceptAnything(),
-                reconnect: .never
-            )
-            guard session == id else {
-                try? await ssh.close()
-                return
+        while session == id {
+            var reason = "Bağlantı koptu"
+            do {
+                try await connect(id)
+            } catch is SiteTunnelEnded {
+            } catch {
+                reason = "Hata: \(error)"
             }
-            client = ssh
-
-            try await ssh.withRemotePortForward(
-                host: "localhost",
-                port: 80,
-                onOpen: { _ in
-                    await self.waiting(session: id)
-
-                    let terminal = SSHChannelRequestEvent.PseudoTerminalRequest(
-                        wantReply: true,
-                        term: "xterm",
-                        terminalCharacterWidth: 200,
-                        terminalRowHeight: 50,
-                        terminalPixelWidth: 0,
-                        terminalPixelHeight: 0,
-                        terminalModes: .init([.ECHO: 0])
-                    )
-                    try await ssh.withPTY(terminal) { stream, _ in
-                        for try await chunk in stream {
-                            switch chunk {
-                            case .stdout(let buffer), .stderr(let buffer):
-                                await self.read(String(buffer: buffer), session: id)
-                            }
-                        }
-                    }
-                    await self.ended(session: id)
-                },
-                handleChannel: { channel, _ in
-                    channel.pipeline.addHandler(SiteHTTPHandler { ip, agent in
-                        Task { @MainActor in
-                            SiteManager.shared.add(ip: ip, agent: agent, session: id)
-                        }
-                    })
-                }
-            )
-            ended(session: id)
-        } catch {
-            if session == id { stop("Hata: \(error)") }
+            guard session == id else { return }
+            let old = client
+            client = nil
+            try? await old?.close()
+            guard session == id else { return }
+            link = ""
+            output = ""
+            status = "\(reason). Yeniden bağlanıyor…"
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
         }
+    }
+
+    private func connect(_ id: UUID) async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let ssh = try await SSHClient.connect(
+            host: "localhost.run",
+            port: 22,
+            authenticationMethod: .ed25519(username: "dark", privateKey: key),
+            hostKeyValidator: .acceptAnything(),
+            reconnect: .never
+        )
+        guard session == id else {
+            try? await ssh.close()
+            return
+        }
+        client = ssh
+
+        try await ssh.withRemotePortForward(
+            host: "localhost",
+            port: 80,
+            onOpen: { _ in
+                await self.waiting(session: id)
+                let stream = try await ssh.executeCommandStream("--inject-proxy-protocol-header")
+                for try await chunk in stream {
+                    switch chunk {
+                    case .stdout(let buffer), .stderr(let buffer):
+                        await self.read(String(buffer: buffer), session: id)
+                    }
+                }
+                throw SiteTunnelEnded()
+            },
+            handleChannel: { channel, _ in
+                channel.pipeline.addHandler(SiteHTTPHandler { visitor in
+                    Task { @MainActor in
+                        SiteManager.shared.add(visitor, session: id)
+                    }
+                })
+            }
+        )
     }
 
     private func waiting(session id: UUID) {
         guard session == id else { return }
         status = "Link bekleniyor…"
-    }
-
-    private func ended(session id: UUID) {
-        guard session == id else { return }
-        stop("Bağlantı kapandı")
     }
 
     private func read(_ text: String, session id: UUID) {
@@ -126,9 +135,9 @@ final class SiteManager: ObservableObject {
         status = "Açık"
     }
 
-    private func add(ip: String, agent: String, session id: UUID) {
+    private func add(_ visitor: SiteVisitor, session id: UUID) {
         guard session == id else { return }
-        visitors.insert(SiteVisitor(ip: ip, agent: agent), at: 0)
+        visitors.insert(visitor, at: 0)
         if visitors.count > 200 { visitors.removeLast() }
     }
 }
@@ -137,11 +146,11 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
     typealias InboundIn = SSHChannelData
     typealias OutboundOut = SSHChannelData
 
-    private let onVisit: @Sendable (String, String) -> Void
+    private let onVisit: @Sendable (SiteVisitor) -> Void
     private var request = ""
     private var answered = false
 
-    init(onVisit: @escaping @Sendable (String, String) -> Void) {
+    init(onVisit: @escaping @Sendable (SiteVisitor) -> Void) {
         self.onVisit = onVisit
     }
 
@@ -155,12 +164,34 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         guard request.contains("\r\n\r\n") else { return }
         answered = true
 
-        let lines = request.components(separatedBy: "\r\n")
+        var lines = request.components(separatedBy: "\r\n")
+
+        // Proxy Protocol v1: "PROXY TCP4 kaynakIP hedefIP kaynakPort hedefPort"
+        var proxyIP = ""
+        if let first = lines.first, first.hasPrefix("PROXY ") {
+            let parts = first.split(separator: " ")
+            if parts.count >= 3 { proxyIP = String(parts[2]) }
+            lines.removeFirst()
+        }
+
         let icon = lines.first?.contains("/favicon") == true
         if !icon {
-            let forwarded = header("x-forwarded-for", lines)
-            let ip = forwarded.split(separator: ",").first.map(String.init) ?? "bilinmiyor"
-            onVisit(ip, header("user-agent", lines))
+            var ip = proxyIP
+            if ip.isEmpty { ip = firstItem(header("x-forwarded-for", lines)) }
+            if ip.isEmpty { ip = header("x-real-ip", lines) }
+            if ip.isEmpty { ip = forwardedFor(header("forwarded", lines)) }
+
+            let names = lines.dropFirst()
+                .compactMap { $0.split(separator: ":").first.map(String.init) }
+                .joined(separator: ", ")
+
+            onVisit(SiteVisitor(
+                ip: ip.isEmpty ? "bilinmiyor" : ip,
+                agent: header("user-agent", lines),
+                language: header("accept-language", lines),
+                referer: header("referer", lines),
+                headers: ip.isEmpty ? names : ""
+            ))
         }
         respond(context, found: !icon)
     }
@@ -170,6 +201,20 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             let parts = line.split(separator: ":", maxSplits: 1)
             if parts.count == 2, parts[0].lowercased() == name {
                 return parts[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return ""
+    }
+
+    private func firstItem(_ value: String) -> String {
+        value.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    }
+
+    private func forwardedFor(_ value: String) -> String {
+        for part in firstItem(value).split(separator: ";") {
+            let pair = part.split(separator: "=", maxSplits: 1)
+            if pair.count == 2, pair[0].trimmingCharacters(in: .whitespaces).lowercased() == "for" {
+                return pair[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"[] "))
             }
         }
         return ""
