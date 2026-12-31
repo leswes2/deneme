@@ -11,6 +11,7 @@ struct SiteVisitor: Identifiable, Codable, Sendable {
     var ip: String
     var country: String = ""
     var countryCode: String = ""
+    var isProxy: Bool = false
     var agent: String
     var language: String
     var referer: String
@@ -245,19 +246,15 @@ final class SiteManager: ObservableObject {
     private func fetchCountry(ip: String) async -> String {
         let encoded = ip.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ip
 
-        // 1) ipwho.is
         if let code = await fetchJSON(urlString: "https://ipwho.is/\(encoded)", key: "country_code") {
             return code
         }
-        // 2) ipinfo.io
         if let code = await fetchJSON(urlString: "https://api.ipinfo.io/lite/\(encoded)", key: "country_code") {
             return code
         }
-        // 3) ipapi.co
         if let code = await fetchJSON(urlString: "https://ipapi.co/\(encoded)/json/", key: "country_code") {
             return code
         }
-        // 4) ip-api.com (HTTP)
         if let code = await fetchJSON(urlString: "http://ip-api.com/json/\(encoded)?fields=countryCode", key: "countryCode") {
             return code
         }
@@ -279,6 +276,14 @@ final class SiteManager: ObservableObject {
             return nil
         } catch {
             return nil
+        }
+    }
+
+    func markBlocked(id vid: UUID) {
+        blockedIDs.insert(vid)
+        if let idx = visitors.firstIndex(where: { $0.id == vid }) {
+            visitors[idx].isProxy = true
+            save()
         }
     }
 
@@ -466,6 +471,7 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                     ip: ip.isEmpty ? "bilinmiyor" : ip,
                     country: "",
                     countryCode: countryCode,
+                    isProxy: false,
                     agent: ua,
                     language: header("accept-language", lines),
                     referer: header("referer", lines),
