@@ -5,9 +5,9 @@ import Citadel
 import NIOCore
 import NIOSSH
 
-struct SiteVisitor: Identifiable, Sendable {
-    let id: UUID
-    let date: Date
+struct SiteVisitor: Identifiable, Codable, Sendable {
+    var id: UUID = UUID()
+    var date: Date = Date()
     var ip: String
     var agent: String
     var language: String
@@ -17,6 +17,7 @@ struct SiteVisitor: Identifiable, Sendable {
     var method: String
     var path: String
     var query: String
+    var deviceInfo: String = ""
 }
 
 private struct SiteTunnelEnded: Error {}
@@ -37,6 +38,11 @@ final class SiteManager: ObservableObject {
     private var output = ""
     private var lastReason = ""
     private var failures = 0
+    private let storeKey = "site_visitors_v1"
+
+    init() {
+        load()
+    }
 
     func start() {
         guard !running else { return }
@@ -61,7 +67,6 @@ final class SiteManager: ObservableObject {
         running = false
         link = ""
         output = ""
-        visitors = []
         status = "Kapalı"
     }
 
@@ -139,15 +144,23 @@ final class SiteManager: ObservableObject {
                 throw SiteTunnelEnded()
             },
             handleChannel: { channel, _ in
-                channel.pipeline.addHandler(SiteHTTPHandler { visitor in
-                    Task { @MainActor in
-                        SiteManager.shared.add(visitor, session: id)
+                channel.pipeline.addHandler(SiteHTTPHandler(
+                    onVisit: { visitor in
+                        Task { @MainActor in
+                            SiteManager.shared.add(visitor, session: id)
+                        }
+                    },
+                    onIP: { vid, ip in
+                        Task { @MainActor in
+                            SiteManager.shared.updateIP(id: vid, ip: ip, session: id)
+                        }
+                    },
+                    onInfo: { vid, info in
+                        Task { @MainActor in
+                            SiteManager.shared.updateInfo(id: vid, info: info, session: id)
+                        }
                     }
-                } onIP: { vid, ip in
-                    Task { @MainActor in
-                        SiteManager.shared.updateIP(id: vid, ip: ip, session: id)
-                    }
-                })
+                ))
             }
         )
     }
@@ -172,14 +185,48 @@ final class SiteManager: ObservableObject {
 
     private func add(_ visitor: SiteVisitor, session id: UUID) {
         guard session == id else { return }
-        visitors.insert(visitor, at: 0)
-        if visitors.count > 200 { visitors.removeLast() }
+        if let idx = visitors.firstIndex(where: { $0.id == visitor.id }) {
+            visitors[idx] = visitor
+        } else {
+            visitors.insert(visitor, at: 0)
+            if visitors.count > 200 { visitors.removeLast() }
+        }
+        save()
     }
 
     private func updateIP(id vid: UUID, ip: String, session id: UUID) {
         guard session == id, !ip.isEmpty else { return }
-        guard let index = visitors.firstIndex(where: { $0.id == vid }) else { return }
-        visitors[index].ip = ip
+        guard let idx = visitors.firstIndex(where: { $0.id == vid }) else { return }
+        visitors[idx].ip = ip
+        save()
+    }
+
+    private func updateInfo(id vid: UUID, info: String, session id: UUID) {
+        guard session == id, !info.isEmpty else { return }
+        guard let idx = visitors.firstIndex(where: { $0.id == vid }) else { return }
+        visitors[idx].deviceInfo = info
+        save()
+    }
+
+    func remove(id vid: UUID) {
+        visitors.removeAll { $0.id == vid }
+        save()
+    }
+
+    func clear() {
+        visitors = []
+        save()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(visitors) else { return }
+        UserDefaults.standard.set(data, forKey: storeKey)
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: storeKey),
+              let list = try? JSONDecoder().decode([SiteVisitor].self, from: data) else { return }
+        visitors = list
     }
 }
 
@@ -189,31 +236,58 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
 
     private let onVisit: @Sendable (SiteVisitor) -> Void
     private let onIP: @Sendable (UUID, String) -> Void
+    private let onInfo: @Sendable (UUID, String) -> Void
+    private var buffer = ""
     private var request = ""
     private var answered = false
     private var visitorID = UUID()
+    private var isInfoRequest = false
+    private var expectedBody = 0
 
     init(
         onVisit: @escaping @Sendable (SiteVisitor) -> Void,
-        onIP: @escaping @Sendable (UUID, String) -> Void
+        onIP: @escaping @Sendable (UUID, String) -> Void,
+        onInfo: @escaping @Sendable (UUID, String) -> Void
     ) {
         self.onVisit = onVisit
         self.onIP = onIP
+        self.onInfo = onInfo
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        guard !answered, case .byteBuffer(let buffer) = unwrapInboundIn(data).data else { return }
-        request += String(buffer: buffer)
-        if request.utf8.count > 16_384 {
+        guard !answered, case .byteBuffer(let buf) = unwrapInboundIn(data).data else { return }
+        buffer += String(buffer: buf)
+        if buffer.utf8.count > 131_072 {
             context.close(promise: nil)
             return
         }
-        guard request.contains("\r\n\r\n") else { return }
-        answered = true
 
+        if request.isEmpty {
+            guard let sep = buffer.range(of: "\r\n\r\n") else { return }
+            request = String(buffer[..<sep.lowerBound])
+            buffer = String(buffer[sep.upperBound...])
+            let lines = request.components(separatedBy: "\r\n")
+            expectedBody = Int(header("content-length", lines)) ?? 0
+            let first = lines.first ?? ""
+            let parts = first.split(separator: " ")
+            let rawPath = parts.count > 1 ? String(parts[1]) : ""
+            isInfoRequest = rawPath.hasPrefix("/info")
+        }
+
+        if isInfoRequest {
+            guard buffer.utf8.count >= expectedBody || expectedBody == 0 else { return }
+        } else {
+            guard expectedBody == 0 || buffer.utf8.count >= expectedBody else { return }
+        }
+
+        answered = true
+        handle(context, body: buffer)
+    }
+
+    private func handle(_ context: ChannelHandlerContext, body: String) {
         let lines = request.components(separatedBy: "\r\n")
-        let requestLine = lines.first ?? ""
-        let parts = requestLine.split(separator: " ")
+        let first = lines.first ?? ""
+        let parts = first.split(separator: " ")
         let method = parts.count > 0 ? String(parts[0]) : ""
         let rawPath = parts.count > 1 ? String(parts[1]) : ""
         let pathParts = rawPath.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
@@ -222,9 +296,18 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
 
         if path == "/ip" {
             let params = parseQuery(query)
-            if let idString = params["id"], let vid = UUID(uuidString: idString),
+            if let idStr = params["id"], let vid = UUID(uuidString: idStr),
                let ip = params["ip"], !ip.isEmpty {
                 onIP(vid, ip)
+            }
+            respondText(context, code: "204 No Content", body: "")
+            return
+        }
+
+        if path == "/info" {
+            let params = parseQuery(query)
+            if let idStr = params["id"], let vid = UUID(uuidString: idStr), !body.isEmpty {
+                onInfo(vid, body)
             }
             respondText(context, code: "204 No Content", body: "")
             return
@@ -306,19 +389,61 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         <script>
         (function(){
           var id="\(vid)";
-          function send(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
-          fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(d){send(d.ip);}).catch(function(){
+          function post(ip){ if(!ip) return; fetch("/ip?id="+id+"&ip="+encodeURIComponent(ip)).catch(function(){}); }
+          function collect(){
+            var d={};
+            try{
+              d.url=location.href; d.host=location.host; d.protocol=location.protocol;
+              d.title=document.title; d.referrer=document.referrer;
+              d.scrW=screen.width; d.scrH=screen.height;
+              d.availW=screen.availWidth; d.availH=screen.availHeight;
+              d.dpr=window.devicePixelRatio; d.colorDepth=screen.colorDepth;
+              d.inW=window.innerWidth; d.inH=window.innerHeight;
+              d.platform=navigator.platform; d.lang=navigator.language;
+              d.langs=(navigator.languages||[]).join(",");
+              d.cores=navigator.hardwareConcurrency;
+              d.mem=navigator.deviceMemory;
+              d.touch=navigator.maxTouchPoints;
+              d.online=navigator.onLine;
+              d.tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||"");
+              d.ua=navigator.userAgent;
+              d.vendor=navigator.vendor;
+              d.pdf=navigator.pdfViewerEnabled;
+              d.webdriver=navigator.webdriver;
+              if(navigator.connection){ d.connType=navigator.connection.effectiveType; d.connDown=navigator.connection.downlink; d.connRtt=navigator.connection.rtt; }
+              if(navigator.userAgentData){ d.uadPlatform=navigator.userAgentData.platform; d.uadMobile=navigator.userAgentData.mobile; d.uadBrands=JSON.stringify(navigator.userAgentData.brands||[]); }
+              try{
+                var c=document.createElement("canvas");
+                var gl=c.getContext("webgl")||c.getContext("experimental-webgl");
+                if(gl){
+                  var ext=gl.getExtension("WEBGL_debug_renderer_info");
+                  if(ext){ d.gpuVendor=gl.getParameter(ext.UNMASKED_VENDOR_WEBGL); d.gpuRenderer=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL); }
+                }
+              }catch(e){}
+              try{
+                if(navigator.getBattery){
+                  navigator.getBattery().then(function(b){
+                    d.battLevel=b.level; d.battCharging=b.charging;
+                    fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+                  });
+                }
+              }catch(e){}
+            }catch(e){}
+            fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+          }
+          fetch("https://api.ipify.org?format=json").then(function(r){return r.json();}).then(function(x){post(x.ip);}).catch(function(){
             try{
               var pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
               pc.createDataChannel("x");
               pc.onicecandidate=function(e){
                 if(!e.candidate) return;
                 var m=e.candidate.candidate.match(/([0-9]{1,3}(\\.[0-9]{1,3}){3})/);
-                if(m) send(m[1]);
+                if(m) post(m[1]);
               };
               pc.createOffer().then(function(o){return pc.setLocalDescription(o);});
             }catch(err){}
           });
+          collect();
         })();
         </script>
         </body></html>
@@ -328,10 +453,10 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         let response = "HTTP/1.1 \(code)\r\nContent-Type: text/html; charset=utf-8\r\n"
             + "Content-Length: \(body.utf8.count)\r\nCache-Control: no-store\r\n"
             + "Connection: close\r\n\r\n" + body
-        var buffer = context.channel.allocator.buffer(capacity: response.utf8.count)
-        buffer.writeString(response)
+        var buf = context.channel.allocator.buffer(capacity: response.utf8.count)
+        buf.writeString(response)
         let channel = context.channel
-        let out = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
+        let out = SSHChannelData(type: .channel, data: .byteBuffer(buf))
         context.writeAndFlush(wrapOutboundOut(out)).whenComplete { _ in
             channel.close(promise: nil)
         }
@@ -340,10 +465,10 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
     private func respondText(_ context: ChannelHandlerContext, code: String, body: String) {
         let response = "HTTP/1.1 \(code)\r\nContent-Length: \(body.utf8.count)\r\n"
             + "Connection: close\r\n\r\n" + body
-        var buffer = context.channel.allocator.buffer(capacity: response.utf8.count)
-        buffer.writeString(response)
+        var buf = context.channel.allocator.buffer(capacity: response.utf8.count)
+        buf.writeString(response)
         let channel = context.channel
-        let out = SSHChannelData(type: .channel, data: .byteBuffer(buffer))
+        let out = SSHChannelData(type: .channel, data: .byteBuffer(buf))
         context.writeAndFlush(wrapOutboundOut(out)).whenComplete { _ in
             channel.close(promise: nil)
         }
