@@ -64,36 +64,53 @@ final class SiteManager: ObservableObject {
             }
             client = ssh
 
-            _ = try await ssh.createRemotePortForward(host: "localhost", port: 80) { channel, _ in
-                channel.pipeline.addHandler(SiteHTTPHandler { ip, agent in
-                    Task { @MainActor in
-                        SiteManager.shared.add(ip: ip, agent: agent, session: id)
-                    }
-                })
-            }
-            status = "Link bekleniyor…"
+            try await ssh.withRemotePortForward(
+                host: "localhost",
+                port: 80,
+                onOpen: { _ in
+                    await self.waiting(session: id)
 
-            let terminal = SSHChannelRequestEvent.PseudoTerminalRequest(
-                wantReply: true,
-                term: "xterm",
-                terminalCharacterWidth: 200,
-                terminalRowHeight: 50,
-                terminalPixelWidth: 0,
-                terminalPixelHeight: 0,
-                terminalModes: .init([.ECHO: 0])
-            )
-            try await ssh.withPTY(terminal) { stream, _ in
-                for try await chunk in stream {
-                    switch chunk {
-                    case .stdout(let buffer), .stderr(let buffer):
-                        await self.read(String(buffer: buffer), session: id)
+                    let terminal = SSHChannelRequestEvent.PseudoTerminalRequest(
+                        wantReply: true,
+                        term: "xterm",
+                        terminalCharacterWidth: 200,
+                        terminalRowHeight: 50,
+                        terminalPixelWidth: 0,
+                        terminalPixelHeight: 0,
+                        terminalModes: .init([.ECHO: 0])
+                    )
+                    try await ssh.withPTY(terminal) { stream, _ in
+                        for try await chunk in stream {
+                            switch chunk {
+                            case .stdout(let buffer), .stderr(let buffer):
+                                await self.read(String(buffer: buffer), session: id)
+                            }
+                        }
                     }
+                    await self.ended(session: id)
+                },
+                handleChannel: { channel, _ in
+                    channel.pipeline.addHandler(SiteHTTPHandler { ip, agent in
+                        Task { @MainActor in
+                            SiteManager.shared.add(ip: ip, agent: agent, session: id)
+                        }
+                    })
                 }
-            }
-            if session == id { stop("Bağlantı kapandı") }
+            )
+            ended(session: id)
         } catch {
             if session == id { stop("Hata: \(error)") }
         }
+    }
+
+    private func waiting(session id: UUID) {
+        guard session == id else { return }
+        status = "Link bekleniyor…"
+    }
+
+    private func ended(session id: UUID) {
+        guard session == id else { return }
+        stop("Bağlantı kapandı")
     }
 
     private func read(_ text: String, session id: UUID) {
