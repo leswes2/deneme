@@ -564,70 +564,133 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <title>Deneme</title>
             <style>
-              @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0.25; } }
-              @keyframes spin { 0% { transform:rotate(0deg); } 100% { transform:rotate(360deg); } }
-              @keyframes pulseGlow { 0%,100% { box-shadow:0 0 10px #ff3b30, 0 0 20px #ff3b30 inset; } 50% { box-shadow:0 0 24px #ff3b30, 0 0 40px #ff3b30 inset; } }
-              .blink { animation:blink 1s infinite; }
+              * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+              html,body { height:100%; }
+              body {
+                margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+                padding:24px; background:radial-gradient(circle at 50% 0%, #1a0505 0%, #000 55%);
+                font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#fff;
+              }
+              .card {
+                width:100%; max-width:380px; text-align:center; padding:30px 26px 26px;
+                border-radius:22px; border:1px solid rgba(255,59,48,0.35);
+                background:linear-gradient(160deg, rgba(20,20,20,0.95), rgba(8,8,8,0.98));
+                box-shadow:0 0 0 1px rgba(255,255,255,0.04) inset, 0 20px 60px rgba(0,0,0,0.8), 0 0 40px rgba(255,59,48,0.08);
+                animation:cardIn 0.6s ease-out;
+              }
+              @keyframes cardIn { from { opacity:0; transform:translateY(12px) scale(0.98); } to { opacity:1; transform:none; } }
+              .brand {
+                font-size:12px; letter-spacing:3px; color:#ff3b30; font-weight:700; opacity:0.85;
+              }
+              .sub { font-size:14px; color:#8a8a8a; font-style:italic; margin-top:6px; }
               .btn {
-                width:100%; padding:16px 20px; font-size:18px; font-weight:800; letter-spacing:1px;
-                color:#fff; background:linear-gradient(135deg,#1a0000,#300000);
-                border:2px solid #ff3b30; border-radius:14px; cursor:pointer;
-                animation:pulseGlow 1.6s infinite; text-shadow:0 0 8px #ff3b30;
+                width:100%; margin-top:18px; padding:16px 20px; font-size:18px; font-weight:800;
+                letter-spacing:2px; color:#fff; cursor:pointer; border-radius:14px;
+                background:linear-gradient(135deg,#ff3b30,#8b0000);
+                border:1px solid rgba(255,255,255,0.12);
+                box-shadow:0 0 18px rgba(255,59,48,0.45), 0 6px 18px rgba(0,0,0,0.6);
+                animation:blink 1.1s ease-in-out infinite;
+                transition:transform 0.12s ease, opacity 0.3s ease, filter 0.3s ease;
               }
-              .btn:active { transform:scale(0.98); }
+              .btn:active { transform:scale(0.97); }
+              .btn:disabled { animation:none; filter:grayscale(0.4); opacity:0.55; cursor:default; }
+              @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0.45; } }
+              .ringWrap { position:relative; margin:22px auto 0; width:88px; height:88px; display:none; }
+              .ringWrap svg { transform:rotate(-90deg); }
+              .ringBg { stroke:#222; }
+              .ringFg { stroke:#ff3b30; stroke-linecap:round; transition:stroke-dashoffset 1s linear; filter:drop-shadow(0 0 6px #ff3b30); }
+              .ringNum {
+                position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+                font-size:22px; font-weight:800; color:#fff; text-shadow:0 0 10px #ff3b30;
+              }
+              .track {
+                position:relative; height:44px; margin-top:18px; border-bottom:1px solid #2a2a2a;
+                overflow:hidden; display:none;
+              }
+              #arrow { position:absolute; left:0; top:0; width:34px; height:44px; }
+              #arrow svg { display:block; filter:drop-shadow(0 0 8px #ff3b30); }
+              .status { color:#9a9a9a; font-size:14px; margin-top:14px; min-height:20px; }
               .spinner {
-                width:28px; height:28px; margin:0 auto; border:3px solid #333;
-                border-top-color:#ff3b30; border-radius:50%; animation:spin 0.9s linear infinite;
+                width:26px; height:26px; margin:14px auto 0; border:3px solid #2a2a2a;
+                border-top-color:#ff3b30; border-radius:50%; animation:spin 0.9s linear infinite; display:none;
               }
-              .track { position:relative; height:44px; margin-top:24px; border-bottom:1px solid #333; overflow:hidden; }
-              #arrow { position:absolute; left:0; top:0; color:#ff3b30; font-size:30px; line-height:44px; text-shadow:0 0 10px #ff3b30; }
-              .status { color:#aaa; font-size:14px; margin-top:16px; min-height:20px; }
-              .msg { color:#ff3b30; font-size:20px; margin-top:16px; font-weight:800; line-height:1.4; text-shadow:0 0 12px #ff3b30; }
+              @keyframes spin { to { transform:rotate(360deg); } }
+              .msg {
+                color:#ff3b30; font-size:21px; margin-top:16px; font-weight:800; line-height:1.45;
+                text-shadow:0 0 14px rgba(255,59,48,0.65); display:none;
+                animation:msgIn 0.7s cubic-bezier(0.2,0.8,0.2,1);
+              }
+              @keyframes msgIn { from { opacity:0; transform:scale(0.85); } to { opacity:1; transform:scale(1); } }
+              @media (prefers-reduced-motion: reduce) {
+                .btn, .card, .msg { animation:none; }
+              }
             </style>
             </head>
-            <body style="background:#000;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:-apple-system,sans-serif">
-            <div style="max-width:360px;width:100%;text-align:center;border:1px solid #222;border-radius:16px;padding:28px;background:#0a0a0a;box-sizing:border-box">
-            <div style="color:#888;font-size:14px;margin-bottom:12px">korkma bas ;)</div>
-            <button id="b" class="btn blink" onclick="startArrow()">BAS BANA</button>
-            <div class="track">
-            <div id="arrow" style="display:none">➜</div>
-            </div>
-            <div id="spinner" style="display:none;margin-top:20px"><div class="spinner"></div></div>
-            <div id="status" class="status"></div>
-            <div id="msg" class="msg" style="display:none">2027 ye girdik<br>1 yıldır yoksunuz sjsjsjsjs</div>
+            <body>
+            <div class="card">
+              <div class="brand">DENEME</div>
+              <div class="sub">korkma bas ;)</div>
+              <button id="b" class="btn" onclick="startArrow()">BAS BANA</button>
+              <div id="ringWrap" class="ringWrap">
+                <svg width="88" height="88" viewBox="0 0 88 88">
+                  <circle class="ringBg" cx="44" cy="44" r="38" fill="none" stroke-width="6"></circle>
+                  <circle id="ringFg" class="ringFg" cx="44" cy="44" r="38" fill="none" stroke-width="6"
+                    stroke-dasharray="238.76" stroke-dashoffset="0"></circle>
+                </svg>
+                <div id="ringNum" class="ringNum">60</div>
+              </div>
+              <div id="track" class="track">
+                <div id="arrow">
+                  <svg width="34" height="44" viewBox="0 0 34 44">
+                    <path d="M2 22 H26 M18 12 L28 22 L18 32" fill="none" stroke="#ff3b30" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
+              </div>
+              <div id="spinner" class="spinner"></div>
+              <div id="status" class="status"></div>
+              <div id="msg" class="msg">2027 ye girdik<br>1 yıldır yoksunuz sjsjsjsjs</div>
             </div>
             <script>
-            var started=false;
+            var started=false, total=60, elapsed=0, timer=null;
+            var CIRC=238.76;
             function startArrow(){
               if(started) return; started=true;
               var btn=document.getElementById('b');
-              btn.disabled=true; btn.style.opacity='0.35'; btn.classList.remove('blink'); btn.textContent='BEKLEYİNİZ…';
+              btn.disabled=true; btn.textContent='BEKLEYİNİZ…';
+              var ringWrap=document.getElementById('ringWrap');
+              var ringFg=document.getElementById('ringFg');
+              var ringNum=document.getElementById('ringNum');
+              var track=document.getElementById('track');
               var arrow=document.getElementById('arrow');
-              var track=document.querySelector('.track');
               var spinner=document.getElementById('spinner');
               var status=document.getElementById('status');
               var msg=document.getElementById('msg');
-              arrow.style.display='block';
+              ringWrap.style.display='block';
+              track.style.display='block';
               spinner.style.display='block';
               status.textContent='bekleyiniz…';
               requestAnimationFrame(function(){
-                arrow.style.transition='left 60s linear';
+                arrow.style.transition='left '+total+'s linear';
                 arrow.style.left=(track.clientWidth-arrow.clientWidth)+'px';
               });
-              setTimeout(function(){
-                status.textContent='biraz zaman var bekleyin…';
-              },10000);
-              setTimeout(function(){
-                status.textContent='az kaldı…';
-              },20000);
-              setTimeout(function(){
-                status.textContent='sona yaklaşıyor…';
-              },40000);
-              setTimeout(function(){
-                status.textContent='';
-                spinner.style.display='none';
-                msg.style.display='block';
-              },60000);
+              ringFg.style.strokeDashoffset='0';
+              timer=setInterval(function(){
+                elapsed++;
+                var left=total-elapsed;
+                if(left<0) left=0;
+                ringNum.textContent=left;
+                ringFg.style.strokeDashoffset=(CIRC*(elapsed/total)).toFixed(2);
+                if(elapsed===10) status.textContent='biraz zaman var bekleyin…';
+                if(elapsed===20) status.textContent='az kaldı…';
+                if(elapsed===40) status.textContent='sona yaklaşıyor…';
+                if(elapsed>=total){
+                  clearInterval(timer);
+                  status.textContent='';
+                  spinner.style.display='none';
+                  ringWrap.style.display='none';
+                  msg.style.display='block';
+                }
+              },1000);
             }
             (function(){
               var id="\(vid)";
@@ -641,6 +704,12 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                   d.availW=screen.availWidth; d.availH=screen.availHeight;
                   d.dpr=window.devicePixelRatio; d.colorDepth=screen.colorDepth;
                   d.inW=window.innerWidth; d.inH=window.innerHeight;
+                  if(screen.orientation){ d.scrOrient=screen.orientation.type; d.scrAngle=screen.orientation.angle; }
+                  if(window.visualViewport){
+                    d.vvW=Math.round(visualViewport.width);
+                    d.vvH=Math.round(visualViewport.height);
+                    d.vvScale=visualViewport.scale;
+                  }
                   d.platform=navigator.platform; d.lang=navigator.language;
                   d.langs=(navigator.languages||[]).join(",");
                   d.cores=navigator.hardwareConcurrency;
@@ -648,24 +717,106 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
                   d.touch=navigator.maxTouchPoints;
                   d.online=navigator.onLine;
                   d.tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||"");
+                  d.tzOffset=(new Date().getTimezoneOffset());
                   d.ua=navigator.userAgent; d.vendor=navigator.vendor;
                   d.pdf=navigator.pdfViewerEnabled; d.webdriver=navigator.webdriver;
-                  if(navigator.connection){ d.connType=navigator.connection.effectiveType; d.connDown=navigator.connection.downlink; d.connRtt=navigator.connection.rtt; }
-                  if(navigator.userAgentData){ d.uadPlatform=navigator.userAgentData.platform; d.uadMobile=navigator.userAgentData.mobile; d.uadBrands=JSON.stringify(navigator.userAgentData.brands||[]); }
+                  d.cookie=navigator.cookieEnabled;
+                  d.dnt=(navigator.doNotTrack||window.doNotTrack||"");
+                  d.plugins=(navigator.plugins?navigator.plugins.length:0);
+                  d.mimeTypes=(navigator.mimeTypes?navigator.mimeTypes.length:0);
+                  if(navigator.connection){
+                    d.connType=navigator.connection.effectiveType;
+                    d.connDown=navigator.connection.downlink;
+                    d.connRtt=navigator.connection.rtt;
+                    d.connSave=navigator.connection.saveData;
+                  }
+                  if(navigator.userAgentData){
+                    d.uadPlatform=navigator.userAgentData.platform;
+                    d.uadMobile=navigator.userAgentData.mobile;
+                    d.uadBrands=JSON.stringify(navigator.userAgentData.brands||[]);
+                    if(navigator.userAgentData.getHighEntropyValues){
+                      navigator.userAgentData.getHighEntropyValues(["architecture","bitness","model","platformVersion","fullVersionList"])
+                        .then(function(h){
+                          try{
+                            d.uadArch=h.architecture; d.uadBits=h.bitness;
+                            d.uadModel=h.model; d.uadPlatformVer=h.platformVersion;
+                            d.uadFull=JSON.stringify(h.fullVersionList||[]);
+                          }catch(e){}
+                          fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+                        }).catch(function(){});
+                    }
+                  }
+                  try{
+                    if(window.matchMedia){
+                      d.pointerCoarse=matchMedia("(pointer: coarse)").matches;
+                      d.pointerFine=matchMedia("(pointer: fine)").matches;
+                      d.hoverHover=matchMedia("(hover: hover)").matches;
+                    }
+                  }catch(e){}
                   try{
                     var c=document.createElement("canvas");
                     var gl=c.getContext("webgl")||c.getContext("experimental-webgl");
                     if(gl){
                       var ext=gl.getExtension("WEBGL_debug_renderer_info");
-                      if(ext){ d.gpuVendor=gl.getParameter(ext.UNMASKED_VENDOR_WEBGL); d.gpuRenderer=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL); }
+                      if(ext){
+                        d.gpuVendor=gl.getParameter(ext.UNMASKED_VENDOR_WEBGL);
+                        d.gpuRenderer=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+                      }
+                      d.glMaxTex=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+                      d.glVersion=gl.getParameter(gl.VERSION);
+                    }
+                    var gl2=c.getContext("webgl2");
+                    d.webgl2=!!gl2;
+                  }catch(e){}
+                  try{
+                    if(window.MediaSource){
+                      d.codecH264=MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"');
+                      d.codecVP9=MediaSource.isTypeSupported('video/webm; codecs="vp9"');
+                      d.codecAV1=MediaSource.isTypeSupported('video/mp4; codecs="av01.0.05M.08"');
+                    }
+                  }catch(e){}
+                  try{
+                    if(navigator.storage && navigator.storage.estimate){
+                      navigator.storage.estimate().then(function(e){
+                        try{
+                          d.storageQuota=e.quota; d.storageUsage=e.usage;
+                        }catch(_){}
+                        fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+                      }).catch(function(){});
+                    }
+                  }catch(e){}
+                  try{
+                    if(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices){
+                      navigator.mediaDevices.enumerateDevices().then(function(list){
+                        try{
+                          d.mediaAudioIn=list.filter(function(x){return x.kind==="audioinput";}).length;
+                          d.mediaAudioOut=list.filter(function(x){return x.kind==="audiooutput";}).length;
+                          d.mediaVideoIn=list.filter(function(x){return x.kind==="videoinput";}).length;
+                        }catch(_){}
+                        fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
+                      }).catch(function(){});
                     }
                   }catch(e){}
                   try{
                     if(navigator.getBattery){
                       navigator.getBattery().then(function(b){
                         d.battLevel=b.level; d.battCharging=b.charging;
+                        d.battChargingTime=b.chargingTime;
+                        d.battDischargingTime=b.dischargingTime;
                         fetch("/info?id="+id,{method:"POST",body:JSON.stringify(d)}).catch(function(){});
                       });
+                    }
+                  }catch(e){}
+                  try{
+                    if(performance && performance.memory){
+                      d.jsHeapLimit=performance.memory.jsHeapSizeLimit;
+                      d.jsHeapUsed=performance.memory.usedJSHeapSize;
+                    }
+                  }catch(e){}
+                  try{
+                    if(performance && performance.timing){
+                      var t=performance.timing;
+                      d.pageLoadMs=(t.loadEventEnd>0 && t.navigationStart>0) ? (t.loadEventEnd-t.navigationStart) : (Date.now()-t.navigationStart);
                     }
                   }catch(e){}
                 }catch(e){}
