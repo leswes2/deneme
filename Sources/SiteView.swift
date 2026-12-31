@@ -3,7 +3,6 @@ import UIKit
 
 struct SiteView: View {
     @ObservedObject private var site = SiteManager.shared
-    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack {
@@ -35,11 +34,6 @@ struct SiteView: View {
                 }
             }
             .navigationTitle("Site")
-        }
-        .onChange(of: phase) { p in
-            if p == .background && site.running {
-                site.stop("Arka plana geçildi, kapatıldı")
-            }
         }
     }
 }
