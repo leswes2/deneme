@@ -11,7 +11,10 @@ settings:
 packages:
   Citadel:
     url: https://github.com/orlandos-nl/Citadel
-    from: "0.7.0"
+    from: "0.12.0"
+  swift-nio:
+    url: https://github.com/apple/swift-nio
+    from: "2.81.0"
   YouTubeKit:
     url: https://github.com/alexeichhorn/YouTubeKit
     from: "0.4.10"
@@ -33,6 +36,8 @@ targets:
         optional: true
     dependencies:
       - package: Citadel
+      - package: swift-nio
+        product: NIOCore
       - package: YouTubeKit
       - package: CocoaMQTT
       - target: KlavyeKeyboard
