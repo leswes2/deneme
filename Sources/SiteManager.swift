@@ -30,11 +30,15 @@ final class SiteManager: ObservableObject {
     private var client: SSHClient?
     private var session = UUID()
     private var output = ""
+    private var lastReason = ""
+    private var failures = 0
 
     func start() {
         guard !running else { return }
         running = true
         status = "Bağlanıyor…"
+        lastReason = ""
+        failures = 0
         keepAlive.start()
         let id = UUID()
         session = id
@@ -67,14 +71,27 @@ final class SiteManager: ObservableObject {
                 reason = "Hata: \(error)"
             }
             guard session == id else { return }
+
+            // Sunucunun son mesajı kopma sebebini gösterebilir
+            let lastLine = output
+                .split(whereSeparator: \.isNewline)
+                .last(where: { $0.contains(where: \.isLetter) })
+            if link.isEmpty, let lastLine {
+                reason += " (\(lastLine.suffix(150)))"
+            }
+            lastReason = reason
+
             let old = client
             client = nil
             try? await old?.close()
             guard session == id else { return }
+
             link = ""
             output = ""
-            status = "\(reason). Yeniden bağlanıyor…"
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            failures += 1
+            let wait = min(failures * 5, 30)
+            status = "\(reason). \(wait) sn sonra yeniden bağlanacak."
+            try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
         }
     }
 
@@ -98,11 +115,22 @@ final class SiteManager: ObservableObject {
             port: 80,
             onOpen: { _ in
                 await self.waiting(session: id)
-                let stream = try await ssh.executeCommandStream("--inject-proxy-protocol-header")
-                for try await chunk in stream {
-                    switch chunk {
-                    case .stdout(let buffer), .stderr(let buffer):
-                        await self.read(String(buffer: buffer), session: id)
+
+                let terminal = SSHChannelRequestEvent.PseudoTerminalRequest(
+                    wantReply: true,
+                    term: "xterm",
+                    terminalCharacterWidth: 200,
+                    terminalRowHeight: 50,
+                    terminalPixelWidth: 0,
+                    terminalPixelHeight: 0,
+                    terminalModes: .init([.ECHO: 0])
+                )
+                try await ssh.withPTY(terminal) { stream, _ in
+                    for try await chunk in stream {
+                        switch chunk {
+                        case .stdout(let buffer), .stderr(let buffer):
+                            await self.read(String(buffer: buffer), session: id)
+                        }
                     }
                 }
                 throw SiteTunnelEnded()
@@ -119,7 +147,7 @@ final class SiteManager: ObservableObject {
 
     private func waiting(session id: UUID) {
         guard session == id else { return }
-        status = "Link bekleniyor…"
+        status = lastReason.isEmpty ? "Link bekleniyor…" : "Link bekleniyor… (önceki: \(lastReason))"
     }
 
     private func read(_ text: String, session id: UUID) {
@@ -133,6 +161,7 @@ final class SiteManager: ObservableObject {
         guard let end = rest.firstIndex(where: { $0.isWhitespace }) else { return }
         link = String(rest[..<end])
         status = "Açık"
+        failures = 0
     }
 
     private func add(_ visitor: SiteVisitor, session id: UUID) {
@@ -164,20 +193,10 @@ private final class SiteHTTPHandler: ChannelInboundHandler, @unchecked Sendable 
         guard request.contains("\r\n\r\n") else { return }
         answered = true
 
-        var lines = request.components(separatedBy: "\r\n")
-
-        // Proxy Protocol v1: "PROXY TCP4 kaynakIP hedefIP kaynakPort hedefPort"
-        var proxyIP = ""
-        if let first = lines.first, first.hasPrefix("PROXY ") {
-            let parts = first.split(separator: " ")
-            if parts.count >= 3 { proxyIP = String(parts[2]) }
-            lines.removeFirst()
-        }
-
+        let lines = request.components(separatedBy: "\r\n")
         let icon = lines.first?.contains("/favicon") == true
         if !icon {
-            var ip = proxyIP
-            if ip.isEmpty { ip = firstItem(header("x-forwarded-for", lines)) }
+            var ip = firstItem(header("x-forwarded-for", lines))
             if ip.isEmpty { ip = header("x-real-ip", lines) }
             if ip.isEmpty { ip = forwardedFor(header("forwarded", lines)) }
 
