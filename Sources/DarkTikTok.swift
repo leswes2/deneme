@@ -40,26 +40,6 @@ enum TTStore {
 }
 
 enum TTService {
-    static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1"
-
-    static func html(_ url: String) async throws -> String {
-        guard let u = URL(string: url) else { throw TTError.parse }
-        var r = URLRequest(url: u)
-        r.timeoutInterval = 20
-        r.setValue(ua, forHTTPHeaderField: "User-Agent")
-        r.setValue("tr-TR,tr;q=0.9,en-US;q=0.8", forHTTPHeaderField: "Accept-Language")
-        r.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
-        r.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
-        do {
-            let (d, resp) = try await URLSession.shared.data(for: r)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 404 { throw TTError.notFound }
-            if code != 200 { throw TTError.blocked(code) }
-            return String(decoding: d, as: UTF8.self)
-        } catch let e as TTError { throw e }
-        catch { throw TTError.net(error.localizedDescription) }
-    }
-
     static func parse(_ html: String) -> [String: Any]? {
         let p = "<script id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\"[^>]*>(.*?)</script>"
         guard let re = try? NSRegularExpression(pattern: p, options: [.dotMatchesLineSeparators]),
@@ -164,16 +144,16 @@ enum TTService {
         guard let t = e as? TTError else { return e.localizedDescription }
         switch t {
         case .blocked(let c): return "veri yok (TikTok engelledi, kod \(c); biraz sonra dene)"
-        case .captcha: return "veri yok (bot doğrulaması istendi)"
+        case .captcha: return "veri yok (bot doğrulaması tamamlanmadı)"
         case .notFound: return "veri yok (kullanıcı/ID bulunamadı)"
-        case .parse: return "veri yok (sayfa okunamadı)"
+        case .parse: return "veri yok (profil verisi 2 denemede de gelmedi)"
         case .net(let s): return "veri yok (bağlantı: \(s))"
         }
     }
 
-    func run(_ raw: String) async {
+    func run(_ raw: String, web: TTWeb) async {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "@", with: "")
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty, !loading else { return }
         loading = true; err = nil; cards = []
         defer { loading = false }
         let isID = q.allSatisfy { $0.isNumber }
@@ -185,11 +165,8 @@ enum TTService {
         }
         let url = (isID && target == q) ? "https://www.tiktok.com/share/user/\(q)" : "https://www.tiktok.com/@\(target)"
         do {
-            let h = try await TTService.html(url)
-            guard let d = TTService.parse(h) else {
-                let l = h.lowercased()
-                throw (l.contains("captcha") || l.contains("verify")) ? TTError.captcha : TTError.parse
-            }
+            let h = try await web.html(url)
+            guard let d = TTService.parse(h) else { throw TTError.parse }
             if let sc = ttN(d["statusCode"]), sc != 0 { throw TTError.notFound }
             var c = TTService.cards(detail: d)
             if !notes.isEmpty { c.insert(TTCard(title: "Not", rows: notes), at: 0) }
@@ -211,6 +188,7 @@ enum TTService {
 
 struct TTView: View {
     @StateObject private var vm = TTVM()
+    @StateObject private var web = TTWeb()
     @State private var input = ""
 
     var body: some View {
@@ -222,8 +200,8 @@ struct TTView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .padding(12).background(Color.white.opacity(0.08)).cornerRadius(10)
                     .foregroundColor(.white)
-                    .onSubmit { Task { await vm.run(input) } }
-                Button { Task { await vm.run(input) } } label: {
+                    .onSubmit { Task { await vm.run(input, web: web) } }
+                Button { Task { await vm.run(input, web: web) } } label: {
                     Text(vm.loading ? "Sorgulanıyor..." : "Sorgula").bold()
                         .frame(maxWidth: .infinity).padding(12)
                         .background(Color.red.opacity(0.85)).foregroundColor(.white).cornerRadius(10)
@@ -253,5 +231,11 @@ struct TTView: View {
             .padding(16)
         }
         .background(Color(red: 0.05, green: 0.06, blue: 0.09).ignoresSafeArea())
+        .sheet(isPresented: $web.captcha) {
+            VStack {
+                Text("Doğrulamayı tamamla").font(.headline).padding()
+                if let w = web.webView { TTCaptchaView(webView: w) }
+            }
+        }
     }
 }
